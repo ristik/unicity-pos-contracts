@@ -25,6 +25,7 @@ via_ir = true
 # untouched: the restriction names only src/p85.
 #
 # The v2 bridge verifier (src/nb2/verifier) is size-first for the same reason: it exceeds EIP-170 at 200 runs.
+# Publish native NB2 v1.1 artifacts with script/nb2/build-artifacts.sh, which uses a separate compilation unit.
 
 additional_compiler_profiles = [{ name = "p85", optimizer_runs = 1 }]
 compilation_restrictions = [
