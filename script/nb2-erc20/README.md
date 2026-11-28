@@ -11,7 +11,8 @@ Run the checks with Foundry 1.8.1 and Solidity 0.8.37.
 python3 script/nb2-erc20/generate.py --check
 forge fmt --check
 FOUNDRY_OUT=out-fixture FOUNDRY_CACHE_PATH=cache-fixture forge test --match-path 'test/nb2/erc20/*.sol'
-forge build --force --sizes src/nb2/erc20 src/nb2/NativeBridgeVault11.sol
+forge build --force --sizes src/nb2/erc20
+bash script/nb2/build-artifacts.sh
 python3 script/nb2-erc20/measure-activation.py
 python3 script/nb2-erc20/compare-native.py /path/to/baseline .
 ```
@@ -22,8 +23,8 @@ receipt identifies which transaction created the pair. The script also
 measures a later idempotent lookup with empty initcodes.
 Use `--sdk-root <fixture-root-trust-pin>` to export the production ERC20
 profile's deployed graph and the receipt for two activations in one transaction.
-The native hash comparison rebuilds both checkouts on the same production
-target before reading their artifacts.
+The measurement reads the shared `FlatReceipts` artifact from `out-nb2`. The
+native hash comparison uses the same isolated build on both checkouts.
 
 The binary proof fixtures come from the ERC20 vectors at bft-core
 `5bf749649d1f61c8ac81c1fc9983019833462115`. Run the Go oracle with

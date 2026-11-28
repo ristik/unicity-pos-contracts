@@ -8,34 +8,20 @@ import sys
 
 NATIVE = ["FlatReceipts", "FlatLineage", "NativeBridgeVerifier11", "NativeBridgeRecovery11",
           "NativeBridgeVault11", "NativeBridgeVault11Ordinary"]
-
-
-def hashes(checkout, contract):
-    source = "NativeBridgeVault11" if contract.endswith("Ordinary") else contract
-    path = checkout / "out" / f"{source}.sol" / f"{contract}.json"
-    artifact = json.loads(path.read_text())
-    return {
-        field: subprocess.check_output(
-            ["cast", "keccak", artifact[field]["object"]], text=True
-        ).strip()
-        for field in ("bytecode", "deployedBytecode")
-    }
+BUILD = Path(__file__).resolve().parents[1] / "nb2" / "build-artifacts.sh"
 
 
 def main():
     base, candidate = map(Path, sys.argv[1:])
-    for checkout in (base, candidate):
-        subprocess.run(
-            ["forge", "build", "--force", "src/nb2/NativeBridgeVault11.sol"],
-            cwd=checkout,
-            check=True,
-            stdout=sys.stderr,
-        )
+    old, new = (
+        json.loads(subprocess.check_output(["bash", BUILD, checkout], text=True))
+        for checkout in (base, candidate)
+    )
     result = {}
     for name in NATIVE:
-        result[name] = hashes(candidate, name)
-        if hashes(base, name) != result[name]:
+        if old[name] != new[name]:
             raise SystemExit(f"UCT artifact drift in {name}")
+        result[name] = dict(zip(("bytecode", "deployedBytecode"), new[name], strict=True))
     print(json.dumps(result, indent=2))
 
 

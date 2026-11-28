@@ -27,6 +27,8 @@ def artifact(name, field):
     fixture = name in ("HostileToken", "ERC20ActivationBatch")
     source = "ERC20Bridge.t.sol" if fixture else f"{name}.sol"
     build = "out-fixture" if fixture and (ROOT / "out-fixture").exists() else "out"
+    if name == "FlatReceipts":
+        build = "out-nb2"
     path = ROOT / build / source / f"{name}.json"
     return json.loads(path.read_text())[field]["object"]
 
