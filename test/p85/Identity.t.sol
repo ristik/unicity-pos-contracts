@@ -3,17 +3,113 @@ pragma solidity 0.8.37;
 
 import {P85Base} from "./P85Base.sol";
 import {StakeCustody} from "../../src/p85/StakeCustody.sol";
+import {CustodyGenesis} from "../../src/p85/CustodyGenesis.sol";
 import {CustodyStorage} from "../../src/p85/CustodyStorage.sol";
 import {ElectionPolicy, ElectionStorage} from "../../src/p85/ElectionPolicy.sol";
 import {KeyLib} from "../../src/p85/KeyLib.sol";
 import {FixedPolicy} from "../../src/p85/FixedPolicy.sol";
 import {Limits} from "../../src/p85/P85Types.sol";
 
+contract ForeignCustodyStorage is CustodyStorage {
+    constructor(bytes32 network_, uint64 nextStakingID_) CustodyStorage(address(0)) {
+        initialized = true;
+        network = network_;
+        nextStakingID = nextStakingID_;
+    }
+
+    function register(
+        address implementation,
+        bytes calldata key,
+        bytes calldata pop,
+        address withdrawal
+    ) external returns (uint64) {
+        (bool ok, bytes memory result) = implementation.delegatecall(
+            abi.encodeCall(CustodyGenesis.register, (key, pop, withdrawal))
+        );
+        if (!ok) {
+            assembly ("memory-safe") {
+                revert(add(result, 32), mload(result))
+            }
+        }
+        return abi.decode(result, (uint64));
+    }
+}
+
 /// @notice Registration, key uniqueness, bonding, roles and retirement requests.
 contract IdentityTest is P85Base {
     address internal stranger = makeAddr("stranger");
 
     // --- register ---------------------------------------------------------------------------------
+
+    function test_registerRefusesAChangedCustodyImplementation() public {
+        address owner = vm.addr(0x9001);
+        address withdrawal = vm.addr(0x9201);
+        bytes memory key = compressed(0x9101);
+        bytes memory pop = sign(0x9101, registerDigest(owner, withdrawal, key, 0));
+        vm.etch(custody.GENESIS_IMPL(), hex"60006000f3");
+
+        vm.prank(owner);
+        vm.expectRevert(CustodyStorage.InvalidGenesis.selector);
+        custody.register(key, pop, withdrawal);
+    }
+
+    function test_directIdentityCallsRequireAnInitializedImplementation() public {
+        CustodyGenesis implementation = CustodyGenesis(custody.GENESIS_IMPL());
+        assertFalse(implementation.initialized());
+
+        vm.expectRevert(CustodyStorage.NotInitialized.selector);
+        implementation.register(hex"", hex"", address(1));
+
+        vm.expectRevert(CustodyStorage.NotInitialized.selector);
+        implementation.proposeRootKey(gid(0), hex"", hex"");
+    }
+
+    function test_foreignDelegationRejectsACustodyBoundRegistrationProof() public {
+        address owner = vm.addr(0x9001);
+        address withdrawal = vm.addr(0x9201);
+        bytes memory key = compressed(0x9101);
+        bytes32 keyHash = keccak256(key);
+        uint64 lastID = custody.nextStakingID();
+        uint64 nonce = custody.registerNonce(owner);
+        address implementation = custody.GENESIS_IMPL();
+        ForeignCustodyStorage foreign = new ForeignCustodyStorage(NETWORK, lastID);
+        assertEq(foreign.registerNonce(owner), nonce);
+
+        bytes memory custodyPop = sign(0x9101, registerDigest(owner, withdrawal, key, nonce));
+        vm.prank(owner);
+        vm.expectRevert(CustodyStorage.BadPossessionProof.selector);
+        foreign.register(implementation, key, custodyPop, withdrawal);
+        assertEq(foreign.nextStakingID(), lastID);
+        assertEq(foreign.registerNonce(owner), nonce);
+
+        bytes32 foreignDigest = keccak256(
+            abi.encode(
+                keccak256("unicity.p85.pop.register"),
+                NETWORK,
+                block.chainid,
+                address(foreign),
+                owner,
+                withdrawal,
+                keyHash,
+                nonce
+            )
+        );
+        bytes memory foreignPop = sign(0x9101, foreignDigest);
+        vm.prank(owner);
+        uint64 id = foreign.register(implementation, key, foreignPop, withdrawal);
+        assertEq(id, lastID + 1);
+        (address foreignOwner,, bytes32 foreignKey,,,,,,) = foreign.positions(id);
+        assertEq(foreignOwner, owner);
+        assertEq(foreignKey, keyHash);
+
+        assertEq(custody.nextStakingID(), lastID);
+        assertEq(custody.registerNonce(owner), nonce);
+        (address custodyOwner,,,,,,,,) = custody.positions(id);
+        assertEq(custodyOwner, address(0));
+        (uint64 keyID, uint8 role) = custody.keyOwner(keyHash);
+        assertEq(keyID, 0);
+        assertEq(role, 0);
+    }
 
     function test_registerAllocatesNeverReusedIDsAndTombstonesTheKey() public {
         uint64 id = register(0x9001, 0x9101, vm.addr(0x9201));
@@ -214,6 +310,17 @@ contract IdentityTest is P85Base {
                 roleNonce
             )
         );
+    }
+
+    function test_proposeRootKeyRefusesAChangedCustodyImplementation() public {
+        uint64 id = gid(0);
+        bytes memory key = compressed(0x9301);
+        bytes memory pop = sign(0x9301, _rootKeyDigest(id, key));
+        vm.etch(custody.GENESIS_IMPL(), hex"60006000f3");
+
+        vm.prank(vm.addr(ownerPk(0)));
+        vm.expectRevert(CustodyStorage.InvalidGenesis.selector);
+        custody.proposeRootKey(id, key, pop);
     }
 
     function test_proposeRootKeyStagesAUniqueKey() public {
