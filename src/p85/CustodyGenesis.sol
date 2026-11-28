@@ -40,7 +40,7 @@ import {VRC} from "../vr/VRConstants.sol";
 import {CustodyStorage} from "./CustodyStorage.sol";
 
 /// @title CustodyGenesis
-/// @notice Fixed implementation for custody genesis, binding interning and election reservations.
+/// @notice Fixed implementation for custody genesis, identity updates, binding interning and election reservations.
 /// StakeCustody authenticates this runtime before delegating the call in its own storage.
 // forge-lint: disable-next-line(locked-ether)
 contract CustodyGenesis is CustodyStorage {
@@ -164,6 +164,64 @@ contract CustodyGenesis is CustodyStorage {
         lastAckedAssignment = genesisAssignmentID;
         initialized = true;
         emit Initialized(manifestHash);
+    }
+
+    /// @notice Register a new identity owned by the caller, proving possession of its root key.
+    function register(bytes calldata rootKey, bytes calldata pop, address withdrawal)
+        external
+        returns (uint64 id)
+    {
+        if (!initialized) revert NotInitialized();
+        if (withdrawal == address(0)) revert ZeroAddress();
+        bytes32 digest = keccak256(
+            abi.encode(
+                POP_REGISTER,
+                network,
+                block.chainid,
+                address(this),
+                msg.sender,
+                withdrawal,
+                keccak256(rootKey),
+                registerNonce[msg.sender]
+            )
+        );
+        _requireRootKeyProof(rootKey, digest, pop);
+        registerNonce[msg.sender]++;
+        id = ++nextStakingID;
+        bytes32 keyHash = _claimKey(rootKey, id, ROLE_ROOT);
+        positions[id] = Position({
+            owner: msg.sender,
+            withdrawal: withdrawal,
+            rootKeyHash: keyHash,
+            stagedRootKeyHash: bytes32(0),
+            generation: 1,
+            roleNonce: 0,
+            openLots: 0,
+            lotCount: 0,
+            retirementRequested: false
+        });
+        emit Registered(id, msg.sender, keyHash, withdrawal);
+    }
+
+    /// @notice Stage a future root key; it activates only with committed membership.
+    function proposeRootKey(uint64 id, bytes calldata key, bytes calldata pop) external {
+        if (!initialized) revert NotInitialized();
+        Position storage p = _owned(id);
+        bytes32 digest = keccak256(
+            abi.encode(
+                POP_ROOT_KEY,
+                network,
+                block.chainid,
+                address(this),
+                id,
+                p.generation,
+                keccak256(key),
+                p.roleNonce
+            )
+        );
+        _requireRootKeyProof(key, digest, pop);
+        bytes32 keyHash = _claimKey(key, id, ROLE_ROOT);
+        p.stagedRootKeyHash = keyHash;
     }
 
     /// @notice Save the exact delegation version for subsequent reservations and evidence.
@@ -355,6 +413,10 @@ contract CustodyGenesis is CustodyStorage {
             }
         }
         emit TermAnchored(assignmentID, p0, t0);
+    }
+
+    function _requireRootKeyProof(bytes memory key, bytes32 digest, bytes memory pop) private view {
+        if (!KeyLib.verify(key, digest, pop)) revert BadPossessionProof();
     }
 
     function _anchorLot(Lot storage l, uint64 hold, uint64 window, uint64 time) private {

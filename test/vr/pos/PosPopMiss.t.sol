@@ -124,6 +124,7 @@ contract PosPopMissTest is PosBase {
     function test_aMissNeverShortensALaterPark() public {
         _join();
         bytes32 r1 = _electFromStake();
+        assertEq(_publishResult2(r1), VRC.PUB_PUBLISHED);
         vm.prank(ADAPTER);
         election.parkMissed(r1, 0x01, progress + 10 * PARK);
         uint64 far = election.parkedUntil(1);
@@ -171,11 +172,12 @@ contract PosPopMissTest is PosBase {
         assertEq(election.parkedUntil(5), 0, "the joiner's bit 4 is clear");
     }
 
-    function test_aMissOfAnUnpublishedResultParksToo() public {
-        _join();
+    function test_aMissOfAnUnpublishedResultDoesNotParkTheNamedIncumbent() public {
+        Joiner memory j = _join();
         bytes32 r1 = _electFromStake();
         uint64 p = _expireMissed(r1, 0, 0x02);
-        assertEq(election.parkedUntil(2), p + PARK);
+        assertEq(election.parkedUntil(2), 0);
+        assertEq(election.parkedUntil(j.id), p + PARK, "ordinary expiry still parks the joiner");
     }
 
     function test_aForeignResultParksNothing() public {
@@ -187,7 +189,8 @@ contract PosPopMissTest is PosBase {
             assertEq(election.parkedUntil(id), 0);
         }
         // the foreign id consumed nothing
-        uint64 p = _expireMissed(r1, 0, 0x01);
+        assertEq(_publishResult2(r1), VRC.PUB_PUBLISHED);
+        uint64 p = _expireMissed(r1, 0x1f, 0x01);
         assertEq(election.parkedUntil(1), p + PARK);
     }
 
