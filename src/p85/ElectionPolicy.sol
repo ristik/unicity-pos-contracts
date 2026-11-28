@@ -1203,13 +1203,12 @@ contract ElectionPublication is ElectionStorage {
         }
     }
 
-    /// @notice The hook caller only: a root-certified PoPMissed record of `resultID` at root progress `p` (bft-core#1319). Bit i of
-    /// `missedBitmap` is the i-th frozen member, parked for `PARK_PERIOD` from `p`, incumbents included. Applied once per result, independent
-    /// of `parkExpired`. Bits at or beyond the frozen length are ignored; a foreign or unknown result changes nothing. Only `_eligible` reads
-    /// the park: signing, stake, exit and claim rights are untouched.
+    /// @notice The hook caller only: a root-certified PoPMissed record for a published result at root progress `p` (bft-core#1319). Bit i
+    /// of `missedBitmap` is the i-th frozen member, parked for `PARK_PERIOD` from `p`, incumbents included. Applied once per result,
+    /// independent of `parkExpired`. Bits at or beyond the frozen length are ignored. Only `_eligible` reads the park.
     function parkMissed(bytes32 resultID, uint16 missedBitmap, uint64 p) external whenInitialized {
         if (msg.sender != hookCaller) revert NotSystem();
-        if (_results[resultID].assignmentID == bytes32(0) || _missedFor[resultID]) return;
+        if (!_publications[resultID].published || _missedFor[resultID]) return;
         _missedFor[resultID] = true;
         Frozen[] memory f = frozenMembers(resultID);
         uint64 until = p + PARK_PERIOD;

@@ -421,6 +421,12 @@ abstract contract CustodyStorage is ReentrancyGuard {
 
     // --- shared internals ---------------------------------------------------------------------
 
+    function _owned(uint64 id) internal view returns (Position storage p) {
+        p = positions[id];
+        if (p.owner == address(0)) revert UnknownIdentity();
+        if (p.owner != msg.sender) revert NotOwner();
+    }
+
     function _claimKey(bytes memory key, uint64 id, uint8 role) internal returns (bytes32 keyHash) {
         if (key.length != KeyLib.KEY_LENGTH) revert InvalidRootKey();
         keyHash = keccak256(key);

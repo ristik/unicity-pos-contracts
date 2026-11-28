@@ -27,10 +27,10 @@ import {
     AssignmentSeat
 } from "./P85Types.sol";
 import {IRootRecords, IPolicySource, IEvidence, IElectionPolicy, CaseView} from "./IP85.sol";
-import {KeyLib} from "./KeyLib.sol";
 import {Quantize} from "./Quantize.sol";
 import {VRLiability} from "../vr/VRLiability.sol";
 
+import {CustodyGenesis} from "./CustodyGenesis.sol";
 import {CustodyStorage} from "./CustodyStorage.sol";
 
 /// @title StakeCustody
@@ -43,15 +43,20 @@ import {CustodyStorage} from "./CustodyStorage.sol";
 ///
 /// Conservation after every successful call (section 3):
 ///     balance = F + E + D + C + U,  F + E + D = sum(remaining),  C = sum(credits),  U >= 0.
-/// The fixed implementation handles genesis and election reservation in custody's storage.
+/// The fixed implementation handles genesis, election reservations and identity updates in custody's storage.
 /// Custody authenticates its runtime before every delegation.
 contract StakeCustody is CustodyStorage {
     /// @notice This custody's liability-holder index in its validator-registry generation (design section 3.9.1: P85 custody is holder 0
     /// of the PoS-prototype generation). A HolderRetirement record of any other holder is a no-op here.
     uint8 public constant HOLDER_INDEX = 0;
-    /// @notice The implementation for genesis and election reservation.
+    /// @notice The fixed implementation for genesis, election reservations and identity updates.
     address public immutable GENESIS_IMPL;
     bytes32 private immutable GENESIS_IMPL_CODE_HASH;
+
+    // The identity entry points bubble these errors from KeyLib through the fixed implementation.
+    error BadKeyLength();
+    error BadKeyPrefix();
+    error KeyNotOnCurve();
 
     /// @param factory_ the deployment factory that will initialize this module, fixed at construction. The module is deployed first so
     /// the factory's own creation code stays small; only that factory can initialize it, and it can do so once.
@@ -92,9 +97,13 @@ contract StakeCustody is CustodyStorage {
         _delegate();
     }
 
-    function _delegate() private {
-        address impl = GENESIS_IMPL;
+    function _implementation() private view returns (address impl) {
+        impl = GENESIS_IMPL;
         if (impl.codehash != GENESIS_IMPL_CODE_HASH) revert InvalidGenesis();
+    }
+
+    function _delegate() private {
+        address impl = _implementation();
         // The fixed implementation validates each entry point's caller and state.
         // forge-lint: disable-next-line(controlled-delegatecall)
         assembly ("memory-safe") {
@@ -118,41 +127,16 @@ contract StakeCustody is CustodyStorage {
 
     // --- registration, keys, roles ------------------------------------------------------------
 
-    /// @notice Register a new identity owned by the caller, proving possession of its root key.
+    /// @notice Register a new identity with a root-key possession proof in the fixed implementation.
     function register(bytes calldata rootKey, bytes calldata pop, address withdrawal)
         external
         whenInitialized
         returns (uint64 id)
     {
-        if (withdrawal == address(0)) revert ZeroAddress();
-        bytes32 digest = keccak256(
-            abi.encode(
-                POP_REGISTER,
-                network,
-                block.chainid,
-                address(this),
-                msg.sender,
-                withdrawal,
-                keccak256(rootKey),
-                registerNonce[msg.sender]
-            )
+        id = abi.decode(
+            _callIdentity(abi.encodeCall(CustodyGenesis.register, (rootKey, pop, withdrawal))),
+            (uint64)
         );
-        _requireRootKeyProof(rootKey, digest, pop);
-        registerNonce[msg.sender]++;
-        id = ++nextStakingID;
-        bytes32 keyHash = _claimKey(rootKey, id, ROLE_ROOT);
-        positions[id] = Position({
-            owner: msg.sender,
-            withdrawal: withdrawal,
-            rootKeyHash: keyHash,
-            stagedRootKeyHash: bytes32(0),
-            generation: 1,
-            roleNonce: 0,
-            openLots: 0,
-            lotCount: 0,
-            retirementRequested: false
-        });
-        emit Registered(id, msg.sender, keyHash, withdrawal);
     }
 
     /// @notice Create a lot for the value actually received. A new generation opens only when
@@ -173,27 +157,22 @@ contract StakeCustody is CustodyStorage {
         emit Bonded(id, p.generation, lotID, msg.value);
     }
 
-    /// @notice Stage a future root key; it activates only with committed membership.
+    /// @notice Stage a root key through the fixed implementation until committed membership activates it.
     function proposeRootKey(uint64 id, bytes calldata key, bytes calldata pop)
         external
         whenInitialized
     {
-        Position storage p = _owned(id);
-        bytes32 digest = keccak256(
-            abi.encode(
-                POP_ROOT_KEY,
-                network,
-                block.chainid,
-                address(this),
-                id,
-                p.generation,
-                keccak256(key),
-                p.roleNonce
-            )
-        );
-        _requireRootKeyProof(key, digest, pop);
-        bytes32 keyHash = _claimKey(key, id, ROLE_ROOT);
-        p.stagedRootKeyHash = keyHash;
+        _callIdentity(abi.encodeCall(CustodyGenesis.proposeRootKey, (id, key, pop)));
+    }
+
+    function _callIdentity(bytes memory data) private returns (bytes memory) {
+        address impl = _implementation();
+        // forge-lint: disable-next-line(controlled-delegatecall)
+        (bool ok, bytes memory result) = impl.delegatecall(data);
+        if (!ok) {
+            assembly ("memory-safe") { revert(add(result, 32), mload(result)) }
+        }
+        return result;
     }
 
     /// @notice Role changes (CustodyGenesis.proposeRoles / acceptRoles, run in this storage): the owner proposes a role tuple at the
@@ -716,16 +695,6 @@ contract StakeCustody is CustodyStorage {
     }
 
     // --- internals ----------------------------------------------------------------------------
-
-    function _owned(uint64 id) private view returns (Position storage p) {
-        p = positions[id];
-        if (p.owner == address(0)) revert UnknownIdentity();
-        if (p.owner != msg.sender) revert NotOwner();
-    }
-
-    function _requireRootKeyProof(bytes memory key, bytes32 digest, bytes memory pop) private view {
-        if (!KeyLib.verify(key, digest, pop)) revert BadPossessionProof();
-    }
 
     function _unlockIncumbent(bytes32 incumbentAssignmentID) private {
         if (_compact()) {
