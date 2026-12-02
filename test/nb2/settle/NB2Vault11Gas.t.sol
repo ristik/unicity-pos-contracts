@@ -28,14 +28,18 @@ contract NB2Vault11GasTest is ProdHarness {
             deployCodeTo(
                 "NativeBridgeVault11.sol:NativeBridgeVault11",
                 abi.encode(
-                    gr.gamma, address(gr.recovery), address(gr.recovery).codehash, gr.profile
+                    gr.gamma,
+                    address(gr.recovery),
+                    address(gr.recovery).codehash,
+                    gr.profile,
+                    uint64(0)
                 ),
                 VAULT_ADDRESS
             );
         } else {
             deployCodeTo(
                 "NativeBridgeVault11.sol:NativeBridgeVault11Ordinary",
-                abi.encode(gr.gamma, gr.profile),
+                abi.encode(gr.gamma, gr.profile, uint64(0)),
                 VAULT_ADDRESS
             );
         }

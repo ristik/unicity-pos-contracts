@@ -19,13 +19,14 @@ import {NB2Gap} from "./NB2Gap.sol";
 ///           slot 0                    A = n << 200 | c << 152 | m << 144 | Q   (56, 48, 8 and 144 bits)
 ///           slot 1 + (j mod 2)        H_j, the archive heads by parity: slot 1 + (c mod 2) is H_c, the other H_{c-1}
 ///           slot 3 + p                T_p, the tag word of buffer p: tag i = bucket(S_p[i]) at bit log2(B) * i
+///           slot 5                    block of the last successful seal, when seal spacing is enabled
 ///           slot 16 + p * K + i       S_p[i], the i-th identifier paid into buffer p (0 <= i < K)
 ///
 ///         p = c mod 2 is the current buffer. Every admitted (K, B) has K * log2(B) <= 256, so one tag word per buffer. Live
 ///         positions are i < m (current) and i < K (previous, when c > 0); cells and tags beyond are stale and never cleared.
-///         The construction writes A = 0 (unchanged) and H_0 only. A full cycle of two segments writes at most 2K + 5 distinct
-///         words (A, two heads, two tag words, 2K identifiers) and never a new one after that. The reentrancy guard is the
-///         transient slot 0.
+///         Construction writes only H_0. A full cycle of two segments writes at most 2K + 6 distinct words
+///         (A, two heads, two tag words, 2K identifiers and the seal block when enabled).
+///         The reentrancy guard is the transient slot 0.
 abstract contract NB2VaultBase {
     // -------------------------------------------------------------------------------------------- constants (sections 3, 13)
     bytes32 internal constant ARCHIVE_GENESIS =
@@ -43,6 +44,7 @@ abstract contract NB2VaultBase {
     uint256 internal constant SLOT_A = 0;
     uint256 internal constant SLOT_HEAD = 1;
     uint256 internal constant SLOT_TAGS = 3;
+    uint256 internal constant SLOT_LAST_SEAL = 5;
     uint256 internal constant SLOT_IDS = 16;
 
     uint256 internal constant Q_MASK = (1 << 144) - 1;
@@ -60,6 +62,7 @@ abstract contract NB2VaultBase {
     address internal immutable VERIFIER;
     uint256 internal immutable QMAX;
     uint256 internal immutable K;
+    uint256 internal immutable SEAL_SPACING;
     uint256 internal immutable LOGK;
     uint256 internal immutable LOGB;
     uint256 internal immutable GLEN;
@@ -97,6 +100,7 @@ abstract contract NB2VaultBase {
     error ZeroAmount();
     error LiabilityUnderflow(uint256 outstanding, uint256 amount);
     error SegmentCounterExhausted();
+    error SealTooSoon(uint256 nextEligibleBlock);
     error PayoutFailed();
 
     // -------------------------------------------------------------------------------------------- events (section 13.2)
@@ -109,7 +113,15 @@ abstract contract NB2VaultBase {
     /// @param gamma the exact Γ bytes (section 4.1)
     /// @param kSet the build's admitted K values as a bit mask (bit k set: K = k admitted)
     /// @param bSet the build's admitted B values as a bit mask
-    constructor(bytes memory gamma, uint256 kSet, uint256 bSet, uint256 version) {
+    /// @param version the admitted Γ version
+    /// @param sealSpacing minimum execution blocks between seals. Zero disables spacing.
+    constructor(
+        bytes memory gamma,
+        uint256 kSet,
+        uint256 bSet,
+        uint256 version,
+        uint64 sealSpacing
+    ) {
         NB2Config.Config memory c = NB2Config.decode(gamma, kSet, bSet, version);
         NB2Config.checkEnvironment(c, address(this));
         uint256 logk = 0;
@@ -123,6 +135,7 @@ abstract contract NB2VaultBase {
         VERIFIER = c.verifier;
         QMAX = c.qmax;
         K = c.k;
+        SEAL_SPACING = sealSpacing;
         LOGK = logk;
         LOGB = logb;
         // A decoded Γ is at most 378 bytes: twelve words hold it (config()).
@@ -299,6 +312,21 @@ abstract contract NB2VaultBase {
         m += 1;
         if (m == K) {
             if (c >= C_MAX) revert SegmentCounterExhausted();
+            if (SEAL_SPACING != 0) {
+                uint256 height = block.number;
+                // The segment counter also distinguishes the first seal from a seal at block zero.
+                if (c != 0) {
+                    uint256 last;
+                    assembly ("memory-safe") {
+                        last := sload(SLOT_LAST_SEAL)
+                    }
+                    uint256 nextEligible = last + SEAL_SPACING;
+                    if (height < nextEligible) revert SealTooSoon(nextEligible);
+                }
+                assembly ("memory-safe") {
+                    sstore(SLOT_LAST_SEAL, height)
+                }
+            }
             _seal(p, c, eta);
             c += 1;
             m = 0;

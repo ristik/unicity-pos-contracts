@@ -7,6 +7,7 @@ import {NB2Gap} from "../../NB2Gap.sol";
 import {ERC20Config} from "../ERC20Config.sol";
 
 /// @notice ERC20 specialization of the native NB2 bounded settlement core.
+/// @dev When spacing is enabled, persistent slot 5 holds the last seal block.
 abstract contract ERC20VaultBase {
     // -------------------------------------------------------------------------------------------- constants (sections 3, 13)
     bytes32 internal constant ARCHIVE_GENESIS =
@@ -23,6 +24,7 @@ abstract contract ERC20VaultBase {
     uint256 internal constant SLOT_A = 0;
     uint256 internal constant SLOT_HEAD = 1;
     uint256 internal constant SLOT_TAGS = 3;
+    uint256 internal constant SLOT_LAST_SEAL = 5;
     uint256 internal constant SLOT_IDS = 16;
 
     uint256 internal constant Q_MASK = (1 << 144) - 1;
@@ -40,6 +42,7 @@ abstract contract ERC20VaultBase {
     address internal immutable VERIFIER;
     uint256 internal immutable QMAX;
     uint256 internal immutable K;
+    uint256 internal immutable SEAL_SPACING;
     uint256 internal immutable LOGK;
     uint256 internal immutable LOGB;
     uint256 internal immutable GLEN;
@@ -80,6 +83,7 @@ abstract contract ERC20VaultBase {
     error ZeroAmount();
     error LiabilityUnderflow(uint256 outstanding, uint256 amount);
     error SegmentCounterExhausted();
+    error SealTooSoon(uint256 nextEligibleBlock);
     error PayoutFailed();
 
     // -------------------------------------------------------------------------------------------- events (section 13.2)
@@ -90,7 +94,8 @@ abstract contract ERC20VaultBase {
     event SegmentSealed(uint64 indexed segment, bytes32 headBefore, bytes32 headAfter, bytes ids);
 
     /// @param gamma the exact Γ bytes (section 4.1)
-    constructor(bytes memory gamma) {
+    /// @param sealSpacing minimum execution blocks between seals. Zero disables spacing.
+    constructor(bytes memory gamma, uint64 sealSpacing) {
         ERC20Config.Config memory full = ERC20Config.decode(gamma);
         ERC20Config.checkEnvironment(full, address(this));
         NB2Config.Config memory c = full.base;
@@ -107,6 +112,7 @@ abstract contract ERC20VaultBase {
         VERIFIER = c.verifier;
         QMAX = c.qmax;
         K = c.k;
+        SEAL_SPACING = sealSpacing;
         LOGK = logk;
         LOGB = logb;
         // The ERC20 decoder bounds Γ to fifteen words (config()).
@@ -252,6 +258,21 @@ abstract contract ERC20VaultBase {
         m += 1;
         if (m == K) {
             if (c >= C_MAX) revert SegmentCounterExhausted();
+            if (SEAL_SPACING != 0) {
+                uint256 height = block.number;
+                // The segment counter also distinguishes the first seal from a seal at block zero.
+                if (c != 0) {
+                    uint256 last;
+                    assembly ("memory-safe") {
+                        last := sload(SLOT_LAST_SEAL)
+                    }
+                    uint256 nextEligible = last + SEAL_SPACING;
+                    if (height < nextEligible) revert SealTooSoon(nextEligible);
+                }
+                assembly ("memory-safe") {
+                    sstore(SLOT_LAST_SEAL, height)
+                }
+            }
             _seal(p, c, eta);
             c += 1;
             m = 0;

@@ -59,8 +59,9 @@ abstract contract ERC20VaultRecovered is ERC20VaultBase {
         bytes memory gamma,
         address recovery,
         bytes32 recoveryRuntime,
-        bytes32 expectedProfile
-    ) ERC20VaultBase(gamma) {
+        bytes32 expectedProfile,
+        uint64 sealSpacing
+    ) ERC20VaultBase(gamma, sealSpacing) {
         ERC20Config.Config memory full = ERC20Config.decode(gamma);
         NB2Config.Config memory c = full.base;
         if (

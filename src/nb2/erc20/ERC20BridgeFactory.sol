@@ -20,6 +20,7 @@ contract ERC20BridgeFactory is IERC20ActivationContext {
     bytes32 private immutable EXECUTION_GENESIS;
     bytes32 public immutable GENERATION;
     bytes32 public immutable PINS;
+    uint64 public immutable SEAL_SPACING;
     bytes32 private immutable PROFILE;
     ERC20BridgeVerifier private immutable ORDINARY;
     bytes32 private immutable ORDINARY_HASH;
@@ -52,6 +53,7 @@ contract ERC20BridgeFactory is IERC20ActivationContext {
         bytes32 vaultTemplate;
         bytes32 recoveryTemplate;
         FlatBindings.ReleaseInputs inputs;
+        uint64 sealSpacing;
     }
 
     constructor(ERC20Config.Chain memory chain, Release memory release) {
@@ -72,6 +74,7 @@ contract ERC20BridgeFactory is IERC20ActivationContext {
         ORDINARY_HASH = release.ordinaryHash;
         VAULT_INITCODE_HASH = release.vaultTemplate;
         RECOVERY_INITCODE_HASH = release.recoveryTemplate;
+        SEAL_SPACING = release.sealSpacing;
         _release = release.inputs;
         PINS = FlatBindings.pins(
             release.inputs,
@@ -170,7 +173,8 @@ contract ERC20BridgeFactory is IERC20ActivationContext {
         if (_activating == address(0) || msg.sender != _vault || _recoveryHash == 0) {
             revert ConstructorOnly();
         }
-        return ERC20Context.Vault(config(_activating), _recovery, _recoveryHash, PROFILE);
+        return
+            ERC20Context.Vault(config(_activating), _recovery, _recoveryHash, PROFILE, SEAL_SPACING);
     }
 
     function _predict(bytes32 salt, bytes32 hash) private view returns (address) {

@@ -9,6 +9,6 @@ import {NB2VaultBase} from "./NB2VaultBase.sol";
 ///         deploy it for real value.
 contract NativeBridgeVaultV2Test is NB2VaultBase {
     constructor(bytes memory gamma)
-        NB2VaultBase(gamma, (1 << 4) | (1 << 8), (1 << 2) | (1 << 4), 1)
+        NB2VaultBase(gamma, (1 << 4) | (1 << 8), (1 << 2) | (1 << 4), 1, 0)
     {}
 }

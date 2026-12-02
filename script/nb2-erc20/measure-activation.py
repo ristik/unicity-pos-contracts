@@ -88,10 +88,10 @@ def run(node, chain_id, widest, sdk_root):
         network, evm, shard, agg, qmax = 65535, 2 ** 32 - 1, "0x" + "ff" * 32 + "80", 2 ** 32 - 2, 2 ** 144 - 1
     factory_args = encode(
         "f((uint16,bytes32,bytes32,uint32,bytes,uint32,uint144),"
-        "(address,bytes32,bytes32,bytes32,bytes32,bytes32,(bytes32,bytes32,bytes32,bytes32,bytes32,bytes32)))",
+        "(address,bytes32,bytes32,bytes32,bytes32,bytes32,(bytes32,bytes32,bytes32,bytes32,bytes32,bytes32),uint64))",
         f"({network},{sdk_root or zero},{genesis},{evm},{shard},{agg},{qmax})",
         "(" + ",".join([ordinary, codehash(ordinary), profile, generation,
-            cast("keccak", vault), cast("keccak", recovery), "(" + ",".join([zero] * 6) + ")"]) + ")",
+            cast("keccak", vault), cast("keccak", recovery), "(" + ",".join([zero] * 6) + ")", "0"]) + ")",
     )
     factory = deploy(endpoint, sender, "ERC20BridgeFactory", factory_args)
     token = deploy(endpoint, sender, "HostileToken")

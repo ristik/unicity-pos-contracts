@@ -14,7 +14,9 @@ bash script/nb2/build-artifacts.sh --check # rebuilds and compares against the c
 
 The script builds five entry points and their imports with Foundry 1.8.1 and Solidity 0.8.37. The dedicated configuration uses Cancun, via-IR, one optimizer run and no bytecode metadata. An offline build can point `NB2_SOLC` at the pinned compiler binary. The Solidity sources and compiler settings for the rest of the repository stay outside this build unit.
 
-The manifest stores the Keccak-256 hashes of creation bytecode and the runtime template, in that order. Runtime templates still contain the placeholders for constructor immutables. The five published `scripts/nb2-t7/pins.json` pairs in bft-core match the isolated output. The manifest also records `NativeBridgeVault11Ordinary` for the native artifact comparison in the ERC20 checks. [Keccak manifest](../artifacts/nb2-v1.1-keccaks.json)
+The manifest stores the Keccak-256 hashes of creation bytecode and the runtime template, in that order. Runtime templates contain placeholders for constructor immutables. The manifest also records `NativeBridgeVault11Ordinary` for the native artifact comparison in the ERC20 checks. [Keccak manifest](../artifacts/nb2-v1.1-keccaks.json)
+
+The native v1.1 vault constructors take a final `uint64 sealSpacing` argument in execution blocks. Zero disables the rule. The first seal is immediate. Later closing payments can revert with `SealTooSoon(nextEligibleBlock)`. A successful seal records its actual block in slot 5. Pin the chosen spacing and the deployed runtime hash in the release.
 
 Point the bft-core NB2 qualification tools at `out-nb2/` when picking up this build. `drive.sh` accepts `NB2_ARTIFACTS` and `check-qualification.py` accepts `--artifacts`. The bridge tools image can copy the isolated native artifacts into its artifact directory for the deployer. A coordinated pin bump is the place to switch those consumers together.
 
