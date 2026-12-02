@@ -18,8 +18,8 @@ import {EchoVerifierV2} from "../NB2TestBase.sol";
 contract CorpusVault11 is NativeBridgeVault11 {
     Vm private constant VM = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
-    constructor(bytes memory g, address r, bytes32 rt, bytes32 p)
-        NativeBridgeVault11(g, r, rt, p)
+    constructor(bytes memory g, address r, bytes32 rt, bytes32 p, uint64 sealSpacing)
+        NativeBridgeVault11(g, r, rt, p, sealSpacing)
     {}
 
     function _bindRecovery(address, bytes32, NB2Config.Config memory)
@@ -144,7 +144,7 @@ contract NB2SettleTest is FlatHarness {
         bytes32 profile = sha256(vm.readFileBinary(string.concat(DIR, "semantic-profile.bin")));
         deployCodeTo(
             "NB2Settle.t.sol:CorpusVault11",
-            abi.encode(gamma, RECOVERY, keccak256(hex"600300"), profile),
+            abi.encode(gamma, RECOVERY, keccak256(hex"600300"), profile, uint64(0)),
             VAULT
         );
         vault = NativeBridgeVault11(payable(VAULT));

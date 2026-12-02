@@ -36,7 +36,7 @@ contract NB2Vault11BuildTest is ProdHarness {
     function _vault(bytes memory g, address recovery, bytes32 runtime, bytes32 profile) private {
         deployCodeTo(
             "NativeBridgeVault11.sol:NativeBridgeVault11",
-            abi.encode(g, recovery, runtime, profile),
+            abi.encode(g, recovery, runtime, profile, uint64(0)),
             VAULT_ADDRESS
         );
     }
@@ -170,7 +170,7 @@ contract NB2Vault11BuildTest is ProdHarness {
     {
         deployCodeTo(
             "NativeBridgeVault11.sol:NativeBridgeVault11Test",
-            abi.encode(g, recovery, runtime, profile),
+            abi.encode(g, recovery, runtime, profile, uint64(0)),
             VAULT_ADDRESS
         );
     }
@@ -193,7 +193,8 @@ contract NB2Vault11BuildTest is ProdHarness {
                 g,
                 recovery,
                 recovery.codehash,
-                sha256(vm.readFileBinary(string.concat(DIR, "semantic-profile.bin")))
+                sha256(vm.readFileBinary(string.concat(DIR, "semantic-profile.bin"))),
+                uint64(0)
             ),
             where
         );

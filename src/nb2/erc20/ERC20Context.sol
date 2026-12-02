@@ -17,6 +17,7 @@ library ERC20Context {
         address recovery;
         bytes32 recoveryHash;
         bytes32 profile;
+        uint64 sealSpacing;
     }
 }
 

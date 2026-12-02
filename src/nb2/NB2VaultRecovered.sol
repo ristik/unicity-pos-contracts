@@ -59,8 +59,9 @@ abstract contract NB2VaultRecovered is NB2VaultBase {
         uint256 bSet,
         address recovery,
         bytes32 recoveryRuntime,
-        bytes32 expectedProfile
-    ) NB2VaultBase(gamma, kSet, bSet, 2) {
+        bytes32 expectedProfile,
+        uint64 sealSpacing
+    ) NB2VaultBase(gamma, kSet, bSet, 2, sealSpacing) {
         NB2Config.Config memory c = NB2Config.decode(gamma, kSet, bSet, 2);
         if (
             c.profile != expectedProfile || expectedProfile == 0 || recovery == address(0)

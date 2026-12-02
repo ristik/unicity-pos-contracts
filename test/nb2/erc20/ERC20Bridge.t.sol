@@ -176,6 +176,10 @@ contract ERC20BridgeTest is Test {
         );
         vaultInit = vm.getCode("ERC20BridgeVault.sol:ERC20BridgeVault");
         recoveryInit = vm.getCode("ERC20BridgeRecovery.sol:ERC20BridgeRecovery");
+        _deployFactory(0);
+    }
+
+    function _deployFactory(uint64 sealSpacing) private {
         ERC20Config.Chain memory chain = ERC20Config.Chain(
             3, sha256("erc20 root"), sha256("erc20 execution"), 8, hex"80", 7, 10 ** 27
         );
@@ -192,11 +196,12 @@ contract ERC20BridgeTest is Test {
             ERC20BridgeFactory.Release(
                 ordinary,
                 address(ordinary).codehash,
-                profile,
+                ordinary.PROFILE_HASH(),
                 sha256("erc20 generation"),
                 keccak256(vaultInit),
                 keccak256(recoveryInit),
-                inputs
+                inputs,
+                sealSpacing
             )
         );
     }
@@ -487,6 +492,100 @@ contract ERC20BridgeTest is Test {
         assertEq(m, 0);
         assertEq(q, 6);
         assertEq(token.balanceOf(RECIPIENT), 64);
+    }
+
+    function _fillToClosingPayment(ERC20BridgeVault vault, uint64 segment) private {
+        for (uint256 i = 1; i < 64; ++i) {
+            FlatVerdict memory vd = _verdict(vault, uint256(segment) * 64 + i, 1);
+            vd.minSegment = segment;
+            _ordinary(vault, vd);
+        }
+    }
+
+    function _custodyDigest(ERC20BridgeVault vault, HostileToken token)
+        private
+        view
+        returns (bytes32)
+    {
+        (uint64 n, uint64 c, uint16 m, uint256 q, bytes32 head, bytes32 prev) = vault.state();
+        return keccak256(
+            abi.encode(
+                n, c, m, q, head, prev, token.balanceOf(address(vault)), token.balanceOf(RECIPIENT)
+            )
+        );
+    }
+
+    function testSealSpacingAcrossRoutesAndAfterIdle() public {
+        _deployFactory(11);
+        HostileToken token = new HostileToken();
+        ERC20BridgeVault vault = _activate(token);
+        _deposit(vault, 256, 256);
+        vm.roll(1);
+        _fillToClosingPayment(vault, 0);
+        _ordinary(vault, _verdict(vault, 64, 1)); // First seal succeeds before block 11.
+        _fillToClosingPayment(vault, 1); // The next 63 payments succeed in that same block.
+
+        FlatVerdict memory vd = _verdict(vault, 128, 1);
+        vd.minSegment = 1;
+        bytes memory packet = _recoveredPacket(vault, vd);
+        bytes32 before_ = _custodyDigest(vault, token);
+        vm.roll(11);
+        vm.expectRevert(abi.encodeWithSelector(ERC20VaultBase.SealTooSoon.selector, 12));
+        _recovered(vault, packet);
+        assertEq(_custodyDigest(vault, token), before_);
+
+        vm.roll(12);
+        token.configure(HostileToken.Mode.Standard, false, RECIPIENT);
+        vm.expectRevert(ERC20BridgeVault.TokenCallFailed.selector);
+        _recovered(vault, packet);
+        assertEq(_custodyDigest(vault, token), before_);
+        token.configure(HostileToken.Mode.Standard, false, address(0));
+        vm.prank(address(0xb1d));
+        _recovered(vault, packet);
+        assertEq(token.balanceOf(RECIPIENT), 128);
+
+        before_ = _custodyDigest(vault, token);
+        bytes memory replay = abi.encodeWithSelector(ERC20VaultBase.AlreadyPaid.selector, vd.eta);
+        vm.expectRevert(replay);
+        _recovered(vault, packet);
+        _ordinary(vault, vd, replay);
+        assertEq(_custodyDigest(vault, token), before_);
+
+        vm.roll(1_000);
+        _fillToClosingPayment(vault, 2);
+        FlatVerdict memory afterIdle = _verdict(vault, 192, 1);
+        afterIdle.minSegment = 2;
+        _ordinary(vault, afterIdle);
+        _fillToClosingPayment(vault, 3);
+        FlatVerdict memory next = _verdict(vault, 256, 1);
+        next.minSegment = 3;
+        before_ = _custodyDigest(vault, token);
+        _ordinary(vault, next, abi.encodeWithSelector(ERC20VaultBase.SealTooSoon.selector, 1_011));
+        assertEq(_custodyDigest(vault, token), before_);
+        vm.roll(1_011);
+        _ordinary(vault, next);
+        (, uint64 c, uint16 m, uint256 q) = _state(vault);
+        assertEq(c, 4);
+        assertEq(m, 0);
+        assertEq(q, 0);
+        assertEq(token.balanceOf(RECIPIENT), 256);
+    }
+
+    function testZeroSealSpacingAllowsConsecutiveSealsInOneBlock() public {
+        HostileToken token = new HostileToken();
+        ERC20BridgeVault vault = _activate(token);
+        _deposit(vault, 128, 128);
+        _fillToClosingPayment(vault, 0);
+        _ordinary(vault, _verdict(vault, 64, 1));
+        _fillToClosingPayment(vault, 1);
+        FlatVerdict memory vd = _verdict(vault, 128, 1);
+        vd.minSegment = 1;
+        _recovered(vault, _recoveredPacket(vault, vd));
+        (, uint64 c, uint16 m, uint256 q) = _state(vault);
+        assertEq(c, 2);
+        assertEq(m, 0);
+        assertEq(q, 0);
+        assertEq(token.balanceOf(RECIPIENT), 128);
     }
 
     function testPauseAndProxyUpgradeRetainTheSameBurn() public {

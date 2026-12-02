@@ -3,6 +3,12 @@
 Ticket ristik/bft-core#1101. Spec: bft-core `docs/design/native-bridge-v2.md` sections 6, 7, 8, 11.2 and 14 (protocol 9).
 Vectors: native-bridge-plugins `protocol/vectors/nb2/nb2-vectors.json`, pinned in `test/nb2/vectors/` by its sha256.
 
+## Bridge campaign vaults
+
+The funded qualification scope covers `NativeBridgeVault11` for native UCT and factory-activated `ERC20BridgeVault` deployments, including WUCT. Those vaults support configurable seal spacing. [bft-core testnet bridge generation](https://github.com/ristik/bft-core/blob/dc3621253cc88d50b00a16900e4c611d6a8d5621/deploy/testnet/bridge_receipts.py#L36-L38)
+
+`NativeBridgeVaultV2` and `NativeBridgeVaultV2Test` fix seal spacing at zero. These unpaced builds are outside funded qualification. The V2 gas snapshot measures the zero-spacing path.
+
 ## Native NB2 v1.1 release artifacts
 
 Use the same build to produce release bytecode and check its pins. Put `forge`, `cast` and `jq` on `PATH`.
@@ -14,7 +20,9 @@ bash script/nb2/build-artifacts.sh --check # rebuilds and compares against the c
 
 The script builds five entry points and their imports with Foundry 1.8.1 and Solidity 0.8.37. The dedicated configuration uses Cancun, via-IR, one optimizer run and no bytecode metadata. An offline build can point `NB2_SOLC` at the pinned compiler binary. The Solidity sources and compiler settings for the rest of the repository stay outside this build unit.
 
-The manifest stores the Keccak-256 hashes of creation bytecode and the runtime template, in that order. Runtime templates still contain the placeholders for constructor immutables. The five published `scripts/nb2-t7/pins.json` pairs in bft-core match the isolated output. The manifest also records `NativeBridgeVault11Ordinary` for the native artifact comparison in the ERC20 checks. [Keccak manifest](../artifacts/nb2-v1.1-keccaks.json)
+The manifest stores the Keccak-256 hashes of creation bytecode and the runtime template, in that order. Runtime templates contain placeholders for constructor immutables. The manifest also records `NativeBridgeVault11Ordinary` for the native artifact comparison in the ERC20 checks. [Keccak manifest](../artifacts/nb2-v1.1-keccaks.json)
+
+The native v1.1 vault constructors take a final `uint64 sealSpacing` argument in execution blocks. Zero disables the rule. The first seal is immediate. Later closing payments can revert with `SealTooSoon(nextEligibleBlock)`. A successful seal records its actual block in slot 5. Pin the chosen spacing and the deployed runtime hash in the release.
 
 Point the bft-core NB2 qualification tools at `out-nb2/` when picking up this build. `drive.sh` accepts `NB2_ARTIFACTS` and `check-qualification.py` accepts `--artifacts`. The bridge tools image can copy the isolated native artifacts into its artifact directory for the deployer. A coordinated pin bump is the place to switch those consumers together.
 

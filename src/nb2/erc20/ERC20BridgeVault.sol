@@ -6,7 +6,7 @@ import {ERC20VaultRecovered} from "./generated/ERC20VaultRecovered.sol";
 
 abstract contract ERC20VaultActivation is ERC20VaultRecovered {
     constructor(ERC20Context.Vault memory ctx)
-        ERC20VaultRecovered(ctx.gamma, ctx.recovery, ctx.recoveryHash, ctx.profile)
+        ERC20VaultRecovered(ctx.gamma, ctx.recovery, ctx.recoveryHash, ctx.profile, ctx.sealSpacing)
     {}
 }
 

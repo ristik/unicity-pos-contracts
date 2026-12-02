@@ -38,6 +38,10 @@ The Go oracle checks the signed witnesses against fixture authorities.
 
 Deploy or reuse the pinned FlatReceipts implementation and deploy the ERC20
 lineage, ordinary verifier and factory under the selected release pins.
+Set the factory release's final `uint64 sealSpacing` field to the minimum
+number of execution blocks between successful seals. The factory fixes it
+for every vault it activates and exposes it as `SEAL_SPACING()`. Zero
+disables the rule and is the setting used by the activation measurement.
 Derive Γ from `factory.config(token)` after checking the selected chain and
 factory. Submit `activate` with the two complete, argument-free templates.
 Record the certified `ERC20Activated` locator and both runtime hashes for the

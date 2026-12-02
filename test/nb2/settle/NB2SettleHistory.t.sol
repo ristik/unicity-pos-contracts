@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.37;
 
+import {Vm} from "forge-std/Vm.sol";
 import {NativeBridgeVault11} from "../../../src/nb2/NativeBridgeVault11.sol";
 import {NB2VaultBase} from "../../../src/nb2/NB2VaultBase.sol";
 import {EchoVerifierV2, NB2Ref} from "../NB2TestBase.sol";
@@ -38,19 +39,22 @@ contract NB2SettleHistoryTest is FlatHarness {
 
     function setUp() public override {
         super.setUp();
+        _loadTrust(_path("root"));
+    }
+
+    function _deployVault(uint64 sealSpacing) private {
         vm.etch(address(0xf201), address(receipts).code);
         vm.etch(VERIFIER, hex"600000");
         bytes32 profile = sha256(vm.readFileBinary(string.concat(DIR, "semantic-profile.bin")));
         deployCodeTo(
             "NB2Settle.t.sol:CorpusVault11",
-            abi.encode(gamma, RECOVERY, keccak256(hex"600300"), profile),
+            abi.encode(gamma, RECOVERY, keccak256(hex"600300"), profile, sealSpacing),
             VAULT
         );
         vault = NativeBridgeVault11(payable(VAULT));
         vm.etch(VERIFIER, type(EchoVerifierV2).runtimeCode);
         d = vault.domain();
         heads.push(NB2Ref.genesis(d, K));
-        _loadTrust(_path("root"));
         // Fund the vault through the deposit entry point.
         vm.deal(address(this), 10_000_000);
         bytes memory owner =
@@ -170,6 +174,7 @@ contract NB2SettleHistoryTest is FlatHarness {
 
     function testPaidTargetRotatedOutOfBothBuffersCannotBeDebitedAgain() external {
         vm.pauseGasMetering();
+        _deployVault(0);
         _toSegmentSeven();
         // The ordinary route pays the target in segment 7 (signed start 7), then the history rotates twice.
         _pay(TARGET);
@@ -235,6 +240,7 @@ contract NB2SettleHistoryTest is FlatHarness {
 
     function _controlSettlesThroughTheColdRoute(bool wrap) internal {
         vm.pauseGasMetering();
+        _deployVault(0);
         low = wrap;
         _payMany(7 * K);
         _payMany(2 * K + 1); // segments 7 and 8 sealed, none containing the target
@@ -289,5 +295,59 @@ contract NB2SettleHistoryTest is FlatHarness {
 
     function testUnpaidTargetSettlesThroughARegularGap() external {
         _controlSettlesThroughTheColdRoute(false);
+    }
+
+    function _expectRefusal(bytes memory callData, bytes memory reason) private {
+        bytes32 before_ = _digest();
+        (bool ok, bytes memory out) = VAULT.call(callData);
+        assertFalse(ok);
+        assertEq(out, reason);
+        assertEq(_digest(), before_, "refusal left custody unchanged");
+    }
+
+    function testSealSpacingAcrossOrdinaryAndCertifiedRecovery() external {
+        vm.pauseGasMetering();
+        uint64 spacing = 11;
+        vm.roll(0);
+        _deployVault(spacing);
+        _payMany(K); // The first seal is immediate, even at block zero.
+        _payMany(K - 1); // Non-closing payments continue in the same block.
+        _expectRefusal(
+            _ordinary(_id(), 1, ""),
+            abi.encodeWithSelector(NB2VaultBase.SealTooSoon.selector, uint256(spacing))
+        );
+        for (uint256 next = 1; next <= 6; ++next) {
+            vm.roll(next * spacing);
+            _payMany(1);
+            _payMany(K - 1);
+        }
+        _checkMirror();
+        assertEq(c, 7);
+        bytes memory recovered = _cold(0, "");
+        vm.roll(7 * spacing - 1);
+        _expectRefusal(
+            recovered,
+            abi.encodeWithSelector(NB2VaultBase.SealTooSoon.selector, 7 * uint256(spacing))
+        );
+        vm.roll(7 * spacing);
+        uint256 balance = RECIPIENT.balance;
+        (,,, uint256 liability,,) = vault.state();
+        vm.recordLogs();
+        vm.prank(address(0xb1d));
+        (bool ok, bytes memory out) = VAULT.call(recovered);
+        assertTrue(ok, vm.toString(out));
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(logs.length, 2);
+        assertEq(logs[0].topics[0], keccak256("Paid(bytes32,address,uint256)"));
+        assertEq(logs[0].topics[1], TARGET);
+        (, uint64 segment, uint16 population, uint256 remaining,,) = vault.state();
+        assertEq(segment, 8);
+        assertEq(population, 0);
+        assertEq(remaining, liability - 100);
+        assertEq(RECIPIENT.balance, balance + 100);
+
+        bytes memory replay = abi.encodeWithSelector(NB2VaultBase.AlreadyPaid.selector, TARGET);
+        _expectRefusal(recovered, replay);
+        _expectRefusal(_ordinary(TARGET, 7, ""), replay);
     }
 }

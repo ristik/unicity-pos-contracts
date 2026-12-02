@@ -45,7 +45,8 @@ def base(source):
                      "    bytes32 internal immutable G11;\n    bytes32 internal immutable G12;\n"
                      "    bytes32 internal immutable G13;\n    bytes32 internal immutable G14;")
     source = between(source, "    /// @param kSet", "        uint256 logk",
-                     """    constructor(bytes memory gamma) {
+                     """    /// @param sealSpacing minimum execution blocks between seals. Zero disables spacing.
+    constructor(bytes memory gamma, uint64 sealSpacing) {
         ERC20Config.Config memory full = ERC20Config.decode(gamma);
         ERC20Config.checkEnvironment(full, address(this));
         NB2Config.Config memory c = full.base;
@@ -69,7 +70,8 @@ def base(source):
     source = between(source, "    function _pay", "    // -------------------------------------------------------------------------------------------- sealing",
                      "    function _pay(address recipient, uint256 amount) internal virtual;\n\n")
     source = between(source, "/// @notice", "abstract contract ERC20VaultBase",
-                     "/// @notice ERC20 specialization of the native NB2 bounded settlement core.\n")
+                     "/// @notice ERC20 specialization of the native NB2 bounded settlement core.\n"
+                     "/// @dev When spacing is enabled, persistent slot 5 holds the last seal block.\n")
     return source
 
 
@@ -82,9 +84,9 @@ def recovered(source):
     source = replace(source, "abstract contract NB2VaultRecovered is NB2VaultBase",
                      "abstract contract ERC20VaultRecovered is ERC20VaultBase")
     source = replace(source, "        uint256 kSet,\n        uint256 bSet,\n", "")
-    source = replace(source, ") NB2VaultBase(gamma, kSet, bSet, 2) {\n"
+    source = replace(source, ") NB2VaultBase(gamma, kSet, bSet, 2, sealSpacing) {\n"
                      "        NB2Config.Config memory c = NB2Config.decode(gamma, kSet, bSet, 2);",
-                     ") ERC20VaultBase(gamma) {\n"
+                     ") ERC20VaultBase(gamma, sealSpacing) {\n"
                      "        ERC20Config.Config memory full = ERC20Config.decode(gamma);\n"
                      "        NB2Config.Config memory c = full.base;")
     source = replace(source, "_bindRecovery(recovery, recoveryRuntime, c);",
