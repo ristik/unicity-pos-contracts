@@ -3,6 +3,12 @@
 Ticket ristik/bft-core#1101. Spec: bft-core `docs/design/native-bridge-v2.md` sections 6, 7, 8, 11.2 and 14 (protocol 9).
 Vectors: native-bridge-plugins `protocol/vectors/nb2/nb2-vectors.json`, pinned in `test/nb2/vectors/` by its sha256.
 
+## Bridge campaign vaults
+
+The funded qualification scope covers `NativeBridgeVault11` for native UCT and factory-activated `ERC20BridgeVault` deployments, including WUCT. Those vaults support configurable seal spacing. [bft-core testnet bridge generation](https://github.com/ristik/bft-core/blob/dc3621253cc88d50b00a16900e4c611d6a8d5621/deploy/testnet/bridge_receipts.py#L36-L38)
+
+`NativeBridgeVaultV2` and `NativeBridgeVaultV2Test` fix seal spacing at zero. These unpaced builds are outside funded qualification. The V2 gas snapshot measures the zero-spacing path.
+
 ## Native NB2 v1.1 release artifacts
 
 Use the same build to produce release bytecode and check its pins. Put `forge`, `cast` and `jq` on `PATH`.
