@@ -25,6 +25,8 @@ contract ERC20BridgeFactory is IERC20ActivationContext {
     ERC20BridgeVerifier private immutable ORDINARY;
     bytes32 private immutable ORDINARY_HASH;
 
+    /// @notice Receipt rule v2 reads this mapping at base slot 0. Vaults have role 3 and recoveries role 4.
+    mapping(address => uint256) public childRole;
     bytes private _prefix;
     bytes private _suffix;
     FlatBindings.ReleaseInputs private _release;
@@ -154,6 +156,8 @@ contract ERC20BridgeFactory is IERC20ActivationContext {
         _recoveryHash = recovery.codehash;
         if (_create(vaultInitcode, _vaultSalt(token)) != vault) revert InvalidActivation();
         // The vault constructor checks the recovery runtime and all Γ bindings.
+        childRole[vault] = 3;
+        childRole[recovery] = 4;
         emit ERC20Activated(token, vault, recovery, domain, vault.codehash, _recoveryHash);
         _activating = address(0);
         _vault = address(0);
