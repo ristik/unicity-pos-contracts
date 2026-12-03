@@ -13,6 +13,8 @@ from merging it. The native bridge is v2 (`src/nb2/`: the vault and its Solidity
 [`docs/nb2-verifier.md`](docs/nb2-verifier.md); bft-core `docs/design/native-bridge-v2.md`). The protocol 6/7
 `BridgeVault` and `TokenVerifier` (`src/bridge/`) were removed with that bridge (bft-core#1106).
 
+**To issue your own token and bridge it,** start with [`src/issuer`](src/issuer/README.md).
+
 ## Ownership and process
 
 Owner: @ristik. Work is tracked in [ristik/bft-core](https://github.com/ristik/bft-core) — this
@@ -58,6 +60,7 @@ bash script/seal-registry-artifact.sh && git diff --exit-code artifacts/    # ar
 bash script/t2t3-artifact.sh && git diff --exit-code artifacts/t2t3-test-v1.json
 bash script/vesting-vault-artifact.sh && git diff --exit-code artifacts/vesting-vault-test-v1.json
 bash script/p85-interface-manifest.sh && git diff --exit-code artifacts/p85-pr2-interface.json
+bash script/erc20-issuer/build-artifacts.sh --check
 ```
 
 OpenZeppelin Contracts is pinned as a submodule at v5.4.0 (commit recorded in `foundry.lock`). The
