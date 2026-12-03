@@ -25,6 +25,8 @@ jobs:
         run: python3 script/nb2-erc20/generate.py --check
       - name: Native NB2 release artifact hashes are current
         run: bash script/nb2/build-artifacts.sh --check
+      - name: ERC20 issuer template artifact is current
+        run: bash script/erc20-issuer/build-artifacts.sh --check
       - name: VR suite against the PoS-capable build
         run: VR_BUILD=pos forge test --match-path "test/vr/*" --no-match-path "test/vr/pos/*"
       - name: forge build
