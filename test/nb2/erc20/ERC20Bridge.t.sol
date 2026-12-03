@@ -333,6 +333,29 @@ contract ERC20BridgeTest is Test {
         assertEq(logs[0].emitter, address(factory));
     }
 
+    function testChildRoleStorageLayout() public {
+        HostileToken token = new HostileToken();
+        (address vault, address recovery) = factory.predict(address(token));
+        bytes32 vaultSlot = keccak256(abi.encode(vault, uint256(0)));
+        bytes32 recoverySlot = keccak256(abi.encode(recovery, uint256(0)));
+        vm.expectRevert(ERC20BridgeFactory.BadTemplate.selector);
+        factory.activate(address(token), "", recoveryInit);
+        assertEq(vm.load(address(factory), vaultSlot), bytes32(0));
+        assertEq(vm.load(address(factory), recoverySlot), bytes32(0));
+
+        factory.activate(address(token), vaultInit, recoveryInit);
+        assertEq(vm.load(address(factory), vaultSlot), bytes32(uint256(3)));
+        assertEq(vm.load(address(factory), recoverySlot), bytes32(uint256(4)));
+        assertEq(factory.childRole(vault), 3);
+        assertEq(factory.childRole(recovery), 4);
+        assertEq(factory.childRole(address(token)), 0);
+
+        vm.record();
+        factory.activate(address(token), "", "");
+        (, bytes32[] memory writes) = vm.accesses(address(factory));
+        assertEq(writes.length, 0);
+    }
+
     function testIsolationSplitAndBothRaceOrders() public {
         HostileToken tokenA = new HostileToken();
         HostileToken tokenB = new HostileToken();
