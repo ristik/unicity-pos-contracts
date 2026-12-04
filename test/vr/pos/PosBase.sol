@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
 
+import {NodeIdText} from "../NodeIdText.sol";
 import {P85Flow} from "../../p85/P85Flow.sol";
 import {MockRootRecords} from "../../p85/MockRootRecords.sol";
 import {ValidatorRegistry} from "../../../src/vr/ValidatorRegistry.sol";
@@ -115,15 +116,30 @@ abstract contract PosBase is P85Flow {
         for (uint256 i; i < N_GENESIS; ++i) {
             g.identities[i].owner = vm.addr(ownerPk(i));
             g.identities[i].binding = Registration({
-                rootNodeID: string.concat("root-", string(abi.encodePacked(bytes1(uint8(97 + i))))),
+                rootNodeID: NodeIdText.peerId(
+                    string.concat("root-", string(abi.encodePacked(bytes1(uint8(97 + i)))))
+                ),
                 rootKey: _rootKey(i),
-                evmNodeID: string.concat("evm-", string(abi.encodePacked(bytes1(uint8(97 + i))))),
+                evmNodeID: NodeIdText.peerId(
+                    string.concat("evm-", string(abi.encodePacked(bytes1(uint8(97 + i)))))
+                ),
                 evmKey: compressed(evmPk(i)),
                 payee: vm.addr(payeePk(i)),
                 nonce: 0
             });
             g.identities[i].rawWeight = uint64(GENESIS_BOND / (100 * UCT));
         }
+    }
+
+    /// @dev VR admits canonical peer IDs only, and custody names the same nodes.
+    function nodeWord(string memory prefix, uint256 i) internal pure override returns (bytes32) {
+        return keccak256(
+            bytes(
+                NodeIdText.peerId(
+                    string.concat(prefix, string(abi.encodePacked(bytes1(uint8(97 + i)))))
+                )
+            )
+        );
     }
 
     /// @dev Custody's exposure id on a VR generation: the deployment domain is VR.
@@ -288,9 +304,9 @@ abstract contract PosBase is P85Flow {
         address owner = vm.addr(j.ownerPk);
         string memory tag = vm.toString(n);
         Registration memory r = Registration({
-            rootNodeID: string.concat("root-j", tag),
+            rootNodeID: NodeIdText.peerId(string.concat("root-j", tag)),
             rootKey: compressed(j.rootPk),
-            evmNodeID: string.concat("evm-j", tag),
+            evmNodeID: NodeIdText.peerId(string.concat("evm-j", tag)),
             evmKey: compressed(j.evmPk),
             payee: j.payee,
             nonce: vr.registrationNonce(owner)

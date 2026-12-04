@@ -188,23 +188,20 @@ contract VRGovernanceFacet is VRShared {
         uint8 e = _shape(r.rootNodeID, r.rootKey, r.evmNodeID, r.evmKey, r.payee);
         if (e != 0) revert RegistrationRefused(e);
         if (r.nonce != $.registrationNonce[msg.sender]) revert RegistrationRefused(REG_NONCE);
-        bytes32 rk = keccak256(r.rootKey);
-        bytes32 ek = keccak256(r.evmKey);
-        if ($.keyOwner[rk] != 0 || $.keyOwner[ek] != 0) revert RegistrationRefused(REG_KEY_IN_USE);
+        id = $.counters.identityCount + 1;
+        e = _claim(id, r);
+        if (e != 0) revert RegistrationRefused(e);
         bytes32 digest = _digest(VRC.REGISTER_DOMAIN, 0, r);
         if (!KeyLib.verify(r.rootKey, digest, rootPoP) || !KeyLib.verify(r.evmKey, digest, evmPoP))
         {
             revert RegistrationRefused(REG_BAD_POP);
         }
         $.registrationNonce[msg.sender] = r.nonce + 1;
-        id = $.counters.identityCount + 1;
         $.counters.identityCount = id;
         VRLayout.Identity storage idn = $.identities[id];
         idn.owner = msg.sender;
         idn.generation = 1;
         idn.currentRef = _storeBinding(r.rootNodeID, r.rootKey, r.evmNodeID, r.evmKey, r.payee);
-        $.keyOwner[rk] = (uint256(id) << 8) | 1;
-        $.keyOwner[ek] = (uint256(id) << 8) | 2;
         emit Registered(id, msg.sender, idn.currentRef);
     }
 
@@ -222,18 +219,15 @@ contract VRGovernanceFacet is VRShared {
         uint8 e = _shape(r.rootNodeID, r.rootKey, r.evmNodeID, r.evmKey, r.payee);
         if (e != 0) revert RegistrationRefused(e);
         if (r.nonce != idn.bindingNonce) revert RegistrationRefused(REG_NONCE);
-        bytes32 rk = keccak256(r.rootKey);
-        bytes32 ek = keccak256(r.evmKey);
-        uint256 ro = $.keyOwner[rk];
-        uint256 eo = $.keyOwner[ek];
-        if (
-            (ro != 0 && ro != ((uint256(id) << 8) | 1))
-                || (eo != 0 && eo != ((uint256(id) << 8) | 2))
-        ) {
-            revert RegistrationRefused(REG_KEY_IN_USE);
-        }
-        bytes32 ref =
-            _ref(keccak256(bytes(r.rootNodeID)), rk, keccak256(bytes(r.evmNodeID)), ek, r.payee);
+        e = _claim(id, r);
+        if (e != 0) revert RegistrationRefused(e);
+        bytes32 ref = _ref(
+            keccak256(bytes(r.rootNodeID)),
+            keccak256(r.rootKey),
+            keccak256(bytes(r.evmNodeID)),
+            keccak256(r.evmKey),
+            r.payee
+        );
         if (ref == idn.currentRef) revert RegistrationRefused(REG_UNCHANGED);
         bytes32 digest = _digest(VRC.BINDING_DOMAIN, id, r);
         if (!KeyLib.verify(r.rootKey, digest, rootPoP) || !KeyLib.verify(r.evmKey, digest, evmPoP))
@@ -243,8 +237,6 @@ contract VRGovernanceFacet is VRShared {
         idn.bindingNonce = r.nonce + 1;
         _storeBinding(r.rootNodeID, r.rootKey, r.evmNodeID, r.evmKey, r.payee);
         idn.stagedRef = ref;
-        $.keyOwner[rk] = (uint256(id) << 8) | 1;
-        $.keyOwner[ek] = (uint256(id) << 8) | 2;
         emit BindingProposed(id, r.nonce, ref);
     }
 

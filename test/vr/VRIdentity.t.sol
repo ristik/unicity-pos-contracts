@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
 
+import {NodeIdText} from "./NodeIdText.sol";
 import {VRBase} from "./VRBase.sol";
 import {VRShared} from "../../src/vr/VRShared.sol";
 import {VRC} from "../../src/vr/VRConstants.sol";
@@ -45,7 +46,7 @@ contract VRIdentityTest is VRBase {
         assertEq(v.generation, 1);
         assertEq(v.current.rootKey, k.rootKey);
         assertEq(v.current.rootKeyHash, keccak256(k.rootKey));
-        assertEq(v.current.rootNodeWord, keccak256("root-alice"));
+        assertEq(v.current.rootNodeWord, keccak256(bytes(NodeIdText.peerId("root-alice"))));
         assertEq(vr.ownerOf(id), ALICE);
         assertEq(vr.registrationNonce(ALICE), 1);
     }
@@ -168,14 +169,19 @@ contract VRIdentityTest is VRBase {
         bytes32 b = _propose(3, _freshKeys(), "three-b", address(0xB003));
         assertTrue(b != x);
         // the captured preimages stay retrievable (FD-16)
-        assertEq(vr.binding(x).rootNodeID, "root-three-x");
-        assertEq(vr.output(a).members[2].rootNodeWord, keccak256("root-three-x"));
+        assertEq(vr.binding(x).rootNodeID, NodeIdText.peerId("root-three-x"));
+        assertEq(
+            vr.output(a).members[2].rootNodeWord,
+            keccak256(bytes(NodeIdText.peerId("root-three-x")))
+        );
         _acknowledge(a, 0);
         IdentityView memory v = vr.identity(3);
         assertEq(v.currentRef, x, "A's captured binding is installed");
         assertEq(v.generation, 2);
         assertEq(v.stagedRef, b, "B stays staged");
-        assertEq(vr.committee()[2].rootNodeWord, keccak256("root-three-x"));
+        assertEq(
+            vr.committee()[2].rootNodeWord, keccak256(bytes(NodeIdText.peerId("root-three-x")))
+        );
     }
 
     function test_capturedStagingIsCleared() public {
