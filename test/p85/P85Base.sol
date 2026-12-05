@@ -636,7 +636,7 @@ abstract contract P85Base is Test {
 
     /// @dev The node-id word of the test genesis entity i: keccak256 of its peer id "root-a", "evm-b", ... (the names bft-core's
     /// fixtures give the same entities), so the root can recompute the frozen binding hash from the names it is shown.
-    function nodeWord(string memory prefix, uint256 i) internal pure returns (bytes32) {
+    function nodeWord(string memory prefix, uint256 i) internal pure virtual returns (bytes32) {
         return
             keccak256(bytes(string.concat(prefix, string(abi.encodePacked(bytes1(uint8(97 + i)))))));
     }

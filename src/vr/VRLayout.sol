@@ -194,7 +194,7 @@ library VRLayout {
         mapping(uint8 => mapping(uint64 => mapping(uint64 => bool))) retired; // V+37
         // ---- V+38 .. V+63: VR-internal ----
         mapping(uint64 => Identity) identities; // V+38
-        mapping(bytes32 => uint256) keyOwner; // V+39: keyHash => id << 8 | role (1 root, 2 evm)
+        mapping(bytes32 => uint256) keyOwner; // V+39: key hash or node ID word => id << 8 | role (1 root key, 2 EVM key, 3 root node, 4 EVM node)
         mapping(address => uint64) registrationNonce; // V+40
         mapping(bytes32 => BindingRecord) bindings; // V+41
         Seat[] committee; // V+42: the committee in force, ascending id

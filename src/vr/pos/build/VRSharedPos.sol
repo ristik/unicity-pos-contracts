@@ -12,7 +12,8 @@ import {VRC} from "../../VRConstants.sol";
 import {VRCodec} from "../../VRCodec.sol";
 import {VRChanges} from "../../VRChanges.sol";
 import {VRLayout} from "../../VRLayout.sol";
-import {Member, IElectionModule, IVRSteps} from "../../VRTypes.sol";
+import {NodeId} from "../../NodeId.sol";
+import {Member, Registration, IElectionModule, IVRSteps} from "../../VRTypes.sol";
 import {Quantize} from "../../../p85/Quantize.sol";
 import {Continuity} from "../../../p85/Continuity.sol";
 
@@ -84,6 +85,7 @@ abstract contract VRSharedPos {
     uint8 internal constant REG_KEY_IN_USE = 6;
     uint8 internal constant REG_BAD_POP = 7;
     uint8 internal constant REG_UNCHANGED = 8;
+    uint8 internal constant REG_NODE_IN_USE = 9;
 
     // ---- record anomaly codes ----
     uint8 internal constant AN_MALFORMED = 1;
@@ -506,7 +508,29 @@ abstract contract VRSharedPos {
         ) return REG_KEY_SHAPE;
         if (keccak256(rootKey) == keccak256(evmKey)) return REG_EQUAL_KEYS;
         if (payee == address(0)) return REG_ZERO_PAYEE;
+        if (!NodeId.valid(rootNodeID) || !NodeId.valid(evmNodeID)) return REG_NODE_ID;
         return 0;
+    }
+
+    /// @dev Gives a binding's two keys (roles 1 root, 2 EVM) and two node IDs (roles 3 root, 4 EVM) to an identity for good, each in one
+    /// role. The roots refuse a committee in which two validators name the same node, so VR must not elect one. Returns 0 or the code.
+    function _claim(uint64 id, Registration memory r) internal returns (uint8) {
+        if (!_own(keccak256(r.rootKey), id, 1) || !_own(keccak256(r.evmKey), id, 2)) {
+            return REG_KEY_IN_USE;
+        }
+        if (
+            !_own(keccak256(bytes(r.rootNodeID)), id, 3)
+                || !_own(keccak256(bytes(r.evmNodeID)), id, 4)
+        ) return REG_NODE_IN_USE;
+        return 0;
+    }
+
+    function _own(bytes32 word, uint64 id, uint8 role) private returns (bool) {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        uint256 tag = (uint256(id) << 8) | role;
+        uint256 owner = $.keyOwner[word];
+        if (owner == 0) $.keyOwner[word] = tag;
+        return owner == 0 || owner == tag;
     }
 
     function _ref(bytes32 rn, bytes32 rk, bytes32 en, bytes32 ek, address payee)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
 
+import {NodeIdText} from "../NodeIdText.sol";
 import {PosBase} from "./PosBase.sol";
 import {VRC} from "../../../src/vr/VRConstants.sol";
 import {VRCodec} from "../../../src/vr/VRCodec.sol";
@@ -433,9 +434,9 @@ contract PosLifecycleTest is PosBase {
     function _rotatedEvm(uint256 i, uint256 newEvmPk) internal returns (Registration memory r) {
         string memory letter = string(abi.encodePacked(bytes1(uint8(97 + i))));
         r = Registration({
-            rootNodeID: string.concat("root-", letter),
+            rootNodeID: NodeIdText.peerId(string.concat("root-", letter)),
             rootKey: _rootKey(i),
-            evmNodeID: string.concat("evm-", letter, "-", vm.toString(newEvmPk)),
+            evmNodeID: NodeIdText.peerId(string.concat("evm-", letter, "-", vm.toString(newEvmPk))),
             evmKey: compressed(newEvmPk),
             payee: vm.addr(payeePk(i)),
             nonce: 0
@@ -660,9 +661,9 @@ contract PosLifecycleTest is PosBase {
         bondFor(j.id, 1_000 * UCT);
         assertEq(_custodyGeneration(j.id), 2, "the re-bond opens custody generation 2");
         Registration memory same = Registration({
-            rootNodeID: string.concat("root-j", vm.toString(uint256(1))),
+            rootNodeID: NodeIdText.peerId(string.concat("root-j", vm.toString(uint256(1)))),
             rootKey: compressed(j.rootPk),
-            evmNodeID: string.concat("evm-j", vm.toString(uint256(1))),
+            evmNodeID: NodeIdText.peerId(string.concat("evm-j", vm.toString(uint256(1)))),
             evmKey: compressed(j.evmPk),
             payee: j.payee,
             nonce: 0

@@ -139,11 +139,7 @@ contract ValidatorRegistry is VRShared {
             KeyLib.toAddress(r.rootKey); // on the curve
             KeyLib.toAddress(r.evmKey);
             uint64 id = uint64(i + 1);
-            bytes32 rk = keccak256(r.rootKey);
-            bytes32 ek = keccak256(r.evmKey);
-            if ($.keyOwner[rk] != 0 || $.keyOwner[ek] != 0) revert BadGenesis(9);
-            $.keyOwner[rk] = (uint256(id) << 8) | 1;
-            $.keyOwner[ek] = (uint256(id) << 8) | 2;
+            if (_claim(id, r) != 0) revert BadGenesis(9);
             VRLayout.Identity storage idn = $.identities[id];
             idn.owner = gi.owner;
             idn.generation = 1;

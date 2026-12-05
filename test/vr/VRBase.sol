@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
 
+import {NodeIdText} from "./NodeIdText.sol";
 import {Test, Vm} from "forge-std/Test.sol";
 import {ValidatorRegistry} from "../../src/vr/ValidatorRegistry.sol";
 import {VRGovernanceFacet} from "../../src/vr/VRGovernanceFacet.sol";
@@ -64,9 +65,9 @@ abstract contract VRBase is Test {
         pure
         returns (Registration memory r)
     {
-        r.rootNodeID = string.concat("root-", tag);
+        r.rootNodeID = NodeIdText.peerId(string.concat("root-", tag));
         r.rootKey = k.rootKey;
-        r.evmNodeID = string.concat("evm-", tag);
+        r.evmNodeID = NodeIdText.peerId(string.concat("evm-", tag));
         r.evmKey = k.evmKey;
         r.payee = payee;
         r.nonce = nonce;
