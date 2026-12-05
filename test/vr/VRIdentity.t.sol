@@ -101,7 +101,7 @@ contract VRIdentityTest is VRBase {
             r.nonce = uint64(vm.parseJsonUint(json, string.concat(p, ".input.nonce")));
             string memory e = vm.parseJsonString(json, string.concat(p, ".expect.error"));
             uint8 code;
-            if (_has(e, "node id length")) code = 1;
+            if (_has(e, "node id")) code = 1;
             else if (_has(e, "rootKey == evmKey")) code = 3;
             else if (_has(e, "key")) code = 2;
             else if (_has(e, "zero payee")) code = 4;
@@ -110,7 +110,7 @@ contract VRIdentityTest is VRBase {
             vr.register(r, "", "");
             ++n;
         }
-        assertEq(n, 5, "digest.registrationShape vector count");
+        assertEq(n, 7, "digest.registrationShape vector count");
     }
 
     function _has(string memory s, string memory sub) internal pure returns (bool) {

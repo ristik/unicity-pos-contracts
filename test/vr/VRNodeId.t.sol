@@ -84,6 +84,27 @@ contract VRNodeIdTest is VRBase {
         assertEq(NodeId.valid(string(s)), want);
     }
 
+    /// nodeId.text in bft-core's encoding.json: texts that go-libp2p writes and texts it doesn't, judged by bft-core's
+    /// vrregistration.ValidNodeID. VR agrees on every one.
+    function test_nodeIdVectors() public view {
+        string memory json =
+            vm.readFile(string.concat(vm.projectRoot(), "/test/vr/fixtures/encoding.json"));
+        string[] memory ops = abi.decode(vm.parseJson(json, ".vectors[*].op"), (string[]));
+        uint256 n;
+        uint256 valid;
+        for (uint256 i = 0; i < ops.length; ++i) {
+            if (keccak256(bytes(ops[i])) != keccak256("nodeId.text")) continue;
+            string memory p = string.concat(".vectors[", vm.toString(i), "]");
+            string memory text = vm.parseJsonString(json, string.concat(p, ".input.text"));
+            bool want = vm.parseJsonBool(json, string.concat(p, ".expect.valid"));
+            assertEq(NodeId.valid(text), want, vm.parseJsonString(json, string.concat(p, ".name")));
+            ++n;
+            if (want) ++valid;
+        }
+        assertEq(n, 18, "nodeId.text vector count");
+        assertEq(valid, 4, "valid nodeId.text vectors");
+    }
+
     function _sign(Keys memory k, bytes32 domain, address who, uint64 id, Registration memory r)
         internal
         view
