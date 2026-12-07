@@ -9,6 +9,7 @@ import {VRC} from "./VRConstants.sol";
 import {VRCodec} from "./VRCodec.sol";
 import {VRLayout} from "./VRLayout.sol";
 import {VRShared} from "./VRShared.sol";
+import {IVRNativeCustody} from "./VRNativeCustody.sol";
 import {Member} from "./VRTypes.sol";
 import {Quantize} from "../p85/Quantize.sol";
 
@@ -33,7 +34,11 @@ contract VRRepairFacet is VRShared {
     }
 
     /// @notice The registry-native output (VR's `elect`, under its lock, with the module Faulted or Stalled).
-    function electNative(bytes32 origin, uint64 p) external onlyDelegated returns (uint8) {
+    function electNative(bytes32 origin, uint64 p) external returns (uint8) {
+        if (
+            address(this) == SELF || _tload(LOCK_SLOT) != 1
+                || (msg.sender != VRC.SYSTEM_CALLER && msg.sender != address(this))
+        ) revert NotSelf();
         return _electNative(origin, p);
     }
 
@@ -118,6 +123,21 @@ contract VRRepairFacet is VRShared {
             return VRC.ELECT_NOT_DUE;
         }
         Member[] memory ms = _nativeMembers(rid, removed);
+        address custody = $.standing.custody;
+        if (custody != address(0) && $.holders[0].module == $.activeModule) {
+            if ($.holders[0].holder != custody || custody.codehash != $.holders[0].holderCodeHash) {
+                revert StepFailed();
+            }
+            // custody is the pinned holder checked by code hash above, so its return data is trusted
+            // forge-lint: disable-start(return-bomb)
+            bytes32[] memory lots =
+                IVRNativeCustody(custody).reserveNative{gas: CAP_ELECT}(rid, attempt, ms);
+            // forge-lint: disable-end(return-bomb)
+            if (lots.length != ms.length) revert StepFailed();
+            for (uint256 i = 0; i < ms.length; ++i) {
+                ms[i].exposureDigest = lots[i];
+            }
+        }
         _publish(rid, $.outputs[rid], ms);
         return VRC.ELECT_RESERVED;
     }

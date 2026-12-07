@@ -78,6 +78,7 @@ abstract contract CustodyStorage is ReentrancyGuard {
     error ManifestMismatch();
     error InvalidGenesis();
     error NotElection();
+    error NotRegistry();
     error NotEvidence();
     error NotOwner();
     error UnknownIdentity();
@@ -389,27 +390,32 @@ abstract contract CustodyStorage is ReentrancyGuard {
     function _foldCompact(bytes32 assignmentID, bool referenceSeats) internal {
         bytes32 source = _source(assignmentID);
         uint256[] storage seats = _seats[source];
-        bytes32 exposureDigest = EXPOSURE_DIGEST_DOMAIN;
-        bytes32 keyDigest = KEY_DIGEST_DOMAIN;
+        // The two running digests (exposure, key) live in memory and each seat folds in its own frame: inlined into the
+        // larger reserve paths, the loop with both digests on the stack is too deep for the IR code generator.
+        bytes32[2] memory digests = [EXPOSURE_DIGEST_DOMAIN, KEY_DIGEST_DOMAIN];
         for (uint256 i = 0; i < seats.length; ++i) {
-            AssignmentSeat memory m = _readSeat(assignmentID, source, seats[i]);
-            SeatBinding memory b = m.binding;
-            if (referenceSeats) _referenceSeat(b.id, b.generation, m.lotID, m.exposureID);
-            exposureDigest = keccak256(
-                abi.encode(
-                    exposureDigest,
-                    m.exposureID,
-                    b.id,
-                    m.weight,
-                    m.rawWeight,
-                    b.payee,
-                    m.memberDigest
-                )
-            );
-            keyDigest = keccak256(abi.encode(keyDigest, b.id, b.rootKeyHash, b.evmKeyHash));
+            _foldSeat(digests, assignmentID, source, seats[i], referenceSeats);
         }
-        assignments[assignmentID].exposureDigest = exposureDigest;
-        assignments[assignmentID].keyDigest = keyDigest;
+        assignments[assignmentID].exposureDigest = digests[0];
+        assignments[assignmentID].keyDigest = digests[1];
+    }
+
+    function _foldSeat(
+        bytes32[2] memory digests,
+        bytes32 assignmentID,
+        bytes32 source,
+        uint256 seat,
+        bool referenceSeats
+    ) private {
+        AssignmentSeat memory m = _readSeat(assignmentID, source, seat);
+        SeatBinding memory b = m.binding;
+        if (referenceSeats) _referenceSeat(b.id, b.generation, m.lotID, m.exposureID);
+        digests[0] = keccak256(
+            abi.encode(
+                digests[0], m.exposureID, b.id, m.weight, m.rawWeight, b.payee, m.memberDigest
+            )
+        );
+        digests[1] = keccak256(abi.encode(digests[1], b.id, b.rootKeyHash, b.evmKeyHash));
     }
 
     /// @param factory_ the deployment factory that will initialize this module, fixed at construction. The module is deployed first so

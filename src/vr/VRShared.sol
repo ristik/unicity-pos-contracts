@@ -10,6 +10,7 @@ import {VRCodec} from "./VRCodec.sol";
 import {VRChanges} from "./VRChanges.sol";
 import {VRLayout} from "./VRLayout.sol";
 import {NodeId} from "./NodeId.sol";
+import {StandingConsent} from "./StandingConsent.sol";
 import {Member, Registration, IElectionModule, IVRSteps} from "./VRTypes.sol";
 import {Quantize} from "../p85/Quantize.sol";
 import {Continuity} from "../p85/Continuity.sol";
@@ -30,6 +31,7 @@ abstract contract VRShared {
     error BudgetShort(uint8 step);
     error QueueRefused(uint8 code);
     error RegistrationRefused(uint8 code);
+    error StandingConsentRequired();
     error NotCancellable();
     error PreconditionFailed();
     error Inconsistent();
@@ -281,19 +283,21 @@ abstract contract VRShared {
     function _publish(bytes32 rid, VRLayout.Output storage o, Member[] memory ms) internal {
         VRLayout.VRStorage storage $ = VRLayout.load();
         VRLayout.Seat[] storage seats = $.outputSeats[rid];
+        bool standing = $.standing.registry != address(0);
+        bytes32 roster = StandingConsent.ROSTER_DOMAIN;
         for (uint256 i = 0; i < ms.length; ++i) {
             Member memory m = ms[i];
+            bytes32 ref = _ref(m.rootNodeWord, m.rootKeyHash, m.evmNodeWord, m.evmKeyHash, m.payee);
+            if (standing) {
+                uint64 version = _captureStanding(m, ref, o.native);
+                $.outputConsent[rid][m.id] = version;
+                roster = keccak256(abi.encode(roster, m.id, $.offers[m.id][version].digest));
+            }
             seats.push(
-                VRLayout.Seat(
-                    m.id,
-                    m.generation,
-                    m.weight,
-                    m.rawWeight,
-                    _ref(m.rootNodeWord, m.rootKeyHash, m.evmNodeWord, m.evmKeyHash, m.payee),
-                    m.exposureDigest
-                )
+                VRLayout.Seat(m.id, m.generation, m.weight, m.rawWeight, ref, m.exposureDigest)
             );
         }
+        if (standing) $.standingRoster[rid] = roster;
         o.membersDigest = VRCodec.membersDigest(ms);
         o.changesDigest = _changesDigest(rid);
         o.outputCommit = VRCodec.outputCommit(
@@ -314,6 +318,54 @@ abstract contract VRShared {
         );
         o.state = VRC.OUT_PUBLISHED;
         emit OutputPublished(rid, o.outputCommit);
+    }
+
+    function _captureStanding(Member memory m, bytes32 ref, bool native)
+        private
+        view
+        returns (uint64 version)
+    {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        VRLayout.ConsentState storage state = $.consent[m.id];
+        if (native) {
+            version = state.current;
+            if (version == 0 || $.offers[m.id][version].bindingRef != ref) {
+                revert StandingConsentRequired();
+            }
+            return version;
+        }
+        bool pos = $.standing.custody != address(0);
+        uint64 generation = pos ? m.generation : 0;
+        if (pos || m.generation > $.identities[m.id].generation) {
+            version = _liveStanding(m.id, generation, ref, true);
+        }
+        if (version == 0 && (pos || m.generation == $.identities[m.id].generation)) {
+            version = _liveStanding(m.id, generation, ref, false);
+        }
+        if (version == 0) revert StandingConsentRequired();
+    }
+
+    function _liveStanding(uint64 id, uint64 generation, bytes32 ref, bool staged)
+        internal
+        view
+        returns (uint64 version)
+    {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        VRLayout.ConsentState storage state = $.consent[id];
+        version = staged ? state.staged : state.current;
+        if (version == 0 || version < state.firstEligible) return 0;
+        VRLayout.ConsentOffer storage o = $.offers[id][version];
+        if (o.custodyGeneration != generation || o.bindingRef != ref) return 0;
+    }
+
+    function _cancelStanding(uint64 id) internal {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        VRLayout.ConsentState storage state = $.consent[id];
+        if (state.version == 0 || state.firstEligible > state.version) return;
+        state.firstEligible = state.version + 1;
+        ++state.nonce;
+        state.staged = 0;
+        $.identities[id].stagedRef = 0;
     }
 
     function _changesDigest(bytes32 rid) internal view returns (bytes32) {
@@ -522,6 +574,16 @@ abstract contract VRShared {
         return 0;
     }
 
+    function _claimStanding(uint64 id, Registration memory r) internal returns (uint8) {
+        uint8 errorCode = _claim(id, r);
+        if (errorCode != 0) return errorCode;
+        if (
+            !_own(keccak256(NodeId.compressedKey(r.rootNodeID)), id, 1)
+                || !_own(keccak256(NodeId.compressedKey(r.evmNodeID)), id, 2)
+        ) return REG_KEY_IN_USE;
+        return 0;
+    }
+
     function _own(bytes32 word, uint64 id, uint8 role) private returns (bool) {
         VRLayout.VRStorage storage $ = VRLayout.load();
         uint256 tag = (uint256(id) << 8) | role;
@@ -574,6 +636,18 @@ abstract contract VRShared {
             if (c[i].id == id) return (true, i);
         }
         return (false, 0);
+    }
+
+    function _standingCustody() internal view returns (address custody) {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        custody = $.standing.custody;
+        if (
+            custody != address(0)
+                && (custody != $.holders[0].holder
+                    || custody.codehash != $.holders[0].holderCodeHash)
+        ) {
+            return address(0);
+        }
     }
 
     function _committeeIds() internal view returns (uint64[] memory ids) {

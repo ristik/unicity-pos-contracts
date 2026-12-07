@@ -29,6 +29,9 @@ import {
 import {IRootRecords, IPolicySource, IEvidence, IElectionPolicy, CaseView} from "./IP85.sol";
 import {Quantize} from "./Quantize.sol";
 import {VRLiability} from "../vr/VRLiability.sol";
+import {IVRStanding, VRStandingView} from "../vr/VRStandingView.sol";
+import {VRNativeCustody} from "../vr/VRNativeCustody.sol";
+import {Member} from "../vr/VRTypes.sol";
 
 import {CustodyGenesis} from "./CustodyGenesis.sol";
 import {CustodyStorage} from "./CustodyStorage.sol";
@@ -52,6 +55,9 @@ contract StakeCustody is CustodyStorage {
     /// @notice The fixed implementation for genesis, election reservations and identity updates.
     address public immutable GENESIS_IMPL;
     bytes32 private immutable GENESIS_IMPL_CODE_HASH;
+
+    // A policy failure in a standing deployment does not undo certified custody records.
+    event ElectionResolutionFailed(bytes32 indexed resultID);
 
     // The identity entry points bubble these errors from KeyLib through the fixed implementation.
     error BadKeyLength();
@@ -139,6 +145,10 @@ contract StakeCustody is CustodyStorage {
         );
     }
 
+    function registerStanding(uint64, bytes calldata, address) external {
+        _delegate();
+    }
+
     /// @notice Create a lot for the value actually received. A new generation opens only when
     /// every old lot, including zero-balance ones, has matured.
     function bond(uint64 id) external payable whenInitialized returns (uint256 lotID) {
@@ -192,6 +202,9 @@ contract StakeCustody is CustodyStorage {
         if (p.retirementRequested) revert RetirementAlreadyRequested();
         if (p.openLots == 0) revert NoOpenLots();
         p.retirementRequested = true;
+        if (deploymentDomain != address(this) && VRStandingView.enabled(deploymentDomain)) {
+            IVRStanding(deploymentDomain).cancelStandingLifetime(id);
+        }
         VRLiability.load().facts[id][p.generation].requested = true; // sticky (design 3.9.2)
         uint256[] storage ids = _generationLots[id][p.generation];
         for (uint256 i = 0; i < ids.length; ++i) {
@@ -218,6 +231,10 @@ contract StakeCustody is CustodyStorage {
     }
 
     function reserveCandidate(ReserveInput calldata) external returns (bytes32) {
+        _delegate();
+    }
+
+    function reserveNative(bytes32, uint64, Member[] calldata) external returns (bytes32[] memory) {
         _delegate();
     }
 
@@ -289,8 +306,22 @@ contract StakeCustody is CustodyStorage {
         } else {
             return; // Boundary, OutputRejected
         }
-        IElectionPolicy(election)
-            .resultResolved(abi.decode(r.data, (bytes32)), outcome, r.progress, r.ucTime);
+        bytes32 result = abi.decode(r.data, (bytes32));
+        bytes32 slot = VRNativeCustody.slot(result);
+        bytes32 nativeCommitment;
+        assembly ("memory-safe") {
+            nativeCommitment := sload(slot)
+        }
+        if (nativeCommitment != bytes32(0)) return;
+        IElectionPolicy policy = IElectionPolicy(election);
+        if (!VRStandingView.enabled(deploymentDomain)) {
+            policy.resultResolved(result, outcome, r.progress, r.ucTime);
+            return;
+        }
+        try policy.resultResolved{gas: 100_000}(result, outcome, r.progress, r.ucTime) {}
+        catch {
+            emit ElectionResolutionFailed(result);
+        }
     }
 
     /// @dev Exact pre-H abort or ordered rejection: closes only this attempt.

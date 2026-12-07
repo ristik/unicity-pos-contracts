@@ -78,6 +78,7 @@ library PoaComposer {
         uint32 nMax;
         uint32 dueWork;
         Continuity.Params params;
+        uint256 unconsented; // incumbent seat bits that must be removed or replaced
     }
 
     struct Change {
@@ -322,6 +323,7 @@ library PoaComposer {
         if (d != 0 && d >= _limitDistance(inp, inp.o.length)) return false;
         uint256 removedO = 0;
         uint256 replacedO = 0;
+        uint256 renewedO = 0;
         uint256 joins = 0;
         for (uint256 j = 0; j < pl.changes.length; ++j) {
             if (m & (uint256(1) << j) == 0) continue;
@@ -329,12 +331,14 @@ library PoaComposer {
             if (c.kind == REMOVE) {
                 removedO |= uint256(1) << c.seat;
             } else if (c.kind == REPLACE) {
+                renewedO |= uint256(1) << c.seat;
                 // a staged binding equal in its four node and key words (a payee change) is no continuity replacement
                 if (c.binding != inp.o[c.seat].binding) replacedO |= uint256(1) << c.seat;
             } else {
                 ++joins;
             }
         }
+        if (inp.unconsented & ~(removedO | renewedO) != 0) return false;
         return _continuity(b, inp.params, removedO, replacedO, joins);
     }
 

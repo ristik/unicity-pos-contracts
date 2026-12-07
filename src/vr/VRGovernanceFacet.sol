@@ -185,6 +185,7 @@ contract VRGovernanceFacet is VRShared {
         returns (uint64 id)
     {
         VRLayout.VRStorage storage $ = VRLayout.load();
+        if ($.standing.registry != address(0)) revert StandingConsentRequired();
         uint8 e = _shape(r.rootNodeID, r.rootKey, r.evmNodeID, r.evmKey, r.payee);
         if (e != 0) revert RegistrationRefused(e);
         if (r.nonce != $.registrationNonce[msg.sender]) revert RegistrationRefused(REG_NONCE);
@@ -214,6 +215,7 @@ contract VRGovernanceFacet is VRShared {
         bytes calldata evmPoP
     ) external onlyDelegated locked {
         VRLayout.VRStorage storage $ = VRLayout.load();
+        if ($.standing.registry != address(0)) revert StandingConsentRequired();
         VRLayout.Identity storage idn = $.identities[id];
         if (idn.owner != msg.sender || idn.generation == 0) revert NotOwner();
         uint8 e = _shape(r.rootNodeID, r.rootKey, r.evmNodeID, r.evmKey, r.payee);

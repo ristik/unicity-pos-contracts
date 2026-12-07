@@ -10,6 +10,7 @@ import {VRCodec} from "./VRCodec.sol";
 import {VRChanges} from "./VRChanges.sol";
 import {VRLayout} from "./VRLayout.sol";
 import {VRShared} from "./VRShared.sol";
+import {IVRNativeCustody} from "./VRNativeCustody.sol";
 import {Activation, VRRecord, IVRRecordSource, IElectionModule, IVRSteps} from "./VRTypes.sol";
 
 /// @title VRRecordsFacet
@@ -42,6 +43,22 @@ contract VRRecordsFacet is VRShared {
         uint64 cursor = $.status.recordCursor;
         uint64 n = count > cursor ? count - cursor : 0;
         if (n > maxRecords) n = maxRecords;
+        // The pinned holder follows the ordered prefix even if the adapter cannot run.
+        address custody = _standingCustody();
+        if (maxRecords != 0 && custody != address(0)) {
+            uint64 held = IVRNativeCustody(custody).recordCursor{gas: 25_000}();
+            if (held < count) {
+                uint64 due = count - held;
+                if (due > maxRecords) due = maxRecords;
+                _voidStep(
+                    custody,
+                    uint256(CAP_RECORD) * due,
+                    abi.encodeCall(IVRNativeCustody.applyRootRecords, (uint32(due))),
+                    STEP_RECORDS,
+                    false
+                );
+            }
+        }
         if (n == 0) return;
         $.watch.cachedProgress = seal.progress();
         uint64 seg = cursor;
@@ -69,7 +86,12 @@ contract VRRecordsFacet is VRShared {
         VRLayout.VRStorage storage $ = VRLayout.load();
         uint8 kind = r.kind;
         bytes memory d = r.data;
-        if (!VRCodec.recordWellFormed(kind, d)) {
+        if (
+            !VRCodec.recordWellFormed(kind, d)
+                || ($.standing.registry != address(0)
+                    && (kind == VRC.REC_POP_MISSED
+                        || (kind == VRC.REC_OUTPUT_REJECTED && _w(d, 3) != 0)))
+        ) {
             _anomaly(index, kind, AN_MALFORMED);
             return 0;
         }
@@ -170,6 +192,14 @@ contract VRRecordsFacet is VRShared {
         VRLayout.Seat[] storage seats = $.outputSeats[rid];
         uint256 n = seats.length;
         VRLayout.Seat[] storage c = $.committee;
+        if ($.standing.registry != address(0) && $.standing.custody == address(0)) {
+            uint256 j = 0;
+            for (uint256 i = 0; i < c.length; ++i) {
+                uint64 id = c[i].id;
+                while (j < n && seats[j].id < id) ++j;
+                if (j == n || seats[j].id != id) _cancelStanding(id);
+            }
+        }
         while (c.length > n) c.pop();
         for (uint256 i = 0; i < n; ++i) {
             VRLayout.Seat memory s = seats[i];
@@ -178,7 +208,16 @@ contract VRRecordsFacet is VRShared {
             VRLayout.Identity storage idn = $.identities[s.id];
             idn.generation = s.generation;
             idn.currentRef = s.bindingRef;
-            if (idn.stagedRef == s.bindingRef) idn.stagedRef = 0;
+            if ($.standing.registry != address(0)) {
+                VRLayout.ConsentState storage consent = $.consent[s.id];
+                consent.current = $.outputConsent[rid][s.id];
+                if (consent.current == consent.staged) {
+                    consent.staged = 0;
+                    idn.stagedRef = 0;
+                }
+            } else if (idn.stagedRef == s.bindingRef) {
+                idn.stagedRef = 0;
+            }
         }
         $.committeeDigest = digest;
     }
@@ -230,7 +269,10 @@ contract VRRecordsFacet is VRShared {
 
     function _deliverRecords(address module, uint64 from, uint64 count) internal {
         VRLayout.VRStorage storage $ = VRLayout.load();
-        if ($.detached[module]) return;
+        if (
+            $.detached[module]
+                || ($.standing.custody != address(0) && $.holders[0].module == module)
+        ) return;
         uint256 cap = _cap($.module, G_RECORD, CAP_RECORD) * count;
         _voidStep(
             module,

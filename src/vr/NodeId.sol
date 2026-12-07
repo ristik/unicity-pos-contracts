@@ -13,20 +13,35 @@ library NodeId {
     /// @dev The text is '1' (the zero byte) and 52 digits of value v. v >> 256 is `25 08 02 12 21` and the key's first byte (02 or 03).
     /// Base58 maps values without a leading zero digit one to one, so the text is canonical.
     function valid(string memory text) internal pure returns (bool) {
+        (bool ok,,) = _decode(text);
+        return ok;
+    }
+
+    /// @dev Returns the key embedded in a canonical peer ID, or empty bytes for an invalid ID.
+    function compressedKey(string memory text) internal pure returns (bytes memory) {
+        (bool ok, uint256 top, uint256 x) = _decode(text);
+        if (!ok) return "";
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return abi.encodePacked(uint8(top), bytes32(x)); // top is 0x250802122102 or ...03
+    }
+
+    function _decode(string memory text) private pure returns (bool, uint256 top, uint256 x) {
         bytes memory s = bytes(text);
-        if (s.length != LENGTH || s[0] != "1") return false;
+        // forge-lint: disable-next-line(boolean-cst)
+        if (s.length != LENGTH || s[0] != "1") return (false, 0, 0);
         (bool okHigh, uint256 high) = _digits(s, 1);
         (bool okLow, uint256 low) = _digits(s, 1 + HALF);
-        if (!okHigh || !okLow) return false;
-        uint256 top;
+        // forge-lint: disable-next-line(boolean-cst)
+        if (!okHigh || !okLow) return (false, 0, 0);
         unchecked {
             // the 512-bit value of high * 58^26 + low
             uint256 p = high * BASE_HALF;
             uint256 m = mulmod(high, BASE_HALF, type(uint256).max);
             top = m - p - (m < p ? 1 : 0);
-            if (p + low < p) ++top;
+            x = p + low;
+            if (x < p) ++top;
         }
-        return top == 0x250802122102 || top == 0x250802122103;
+        return (top == 0x250802122102 || top == 0x250802122103, top, x);
     }
 
     /// @dev The value of 26 base58 digits (below 2^153).
