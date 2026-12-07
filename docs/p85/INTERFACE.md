@@ -226,8 +226,11 @@ Getters: `positions`, `lots`, `exposures`, `exposureLots`, `assignments`, `assig
 * **Retirement report window (#1298).** `reportWindow` (W plus the reporting and inclusion margin) and
   `settlementMargin` are immutables of the policy source; every snapshot must keep
   `timeFloor >= reportWindow + settlementMargin`, at genesis and on every governance update.
-  Production: 648,000 + 43,200 = 691,200 s (`MAX_FLOOR`); resettable testnet: 1,800 + 1,800 = 3,600 s
-  (`P85_PROFILE`, `script/P85ReportProfile.sol`).
+  The production profile uses 1,252,800 s (14 days plus 12 hours) and 43,200 s (12 hours),
+  for a 1,296,000 s custody floor (15 days). Resettable testnet uses 1,800 s for each window and
+  a 3,600 s floor. Choose `P85_PROFILE=production` for P85 genesis or `pos.reportProfile: "production"`
+  in the VR PoS genesis plan. The floor is measured in certified UC time from the captured closure,
+  term anchor or retirement, as applicable.
 * **Signatures.** Every evidence signature follows the upstream seal rule: exactly 65 bytes r||s||v,
   `1 <= r < n`, `1 <= s <= n/2`, `v in {0, 1}` and one recovery with that parity. The native recovery
   IDs 2 and 3 (an ephemeral point with x >= n, probability about 2^-128; the native signer emits only
@@ -251,7 +254,7 @@ Getters: `positions`, `lots`, `exposures`, `exposureLots`, `assignments`, `assig
 
 Bond unit and minimum 100 UCT (10^18 base units each); `V_max=128, L_max=8, R_max=4`, batches ≤ 32;
 penalty 1%, lifetime cap 5%, bounty 10% capped at 1 UCT; evidence window 1,000 rounds; holds 2,000
-rounds; UC floor 3,600 s (testnet profile; production 691,200 s). `PolicyBounds` enforces the economic/protection bounds.
+rounds; UC floor 3,600 s (testnet profile; production 1,296,000 s). `PolicyBounds` enforces the economic/protection bounds.
 `StakeCustody.initialize` also enforces
 `1 <= V_max <= 128`, `1 <= L_max <= 8`, `3 <= R_max <= 4` and `1 <= maxBatch <= 32`,
 including deployment through `PosFactory`. Alternative test genesis values must obey these limits.

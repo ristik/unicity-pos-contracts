@@ -79,11 +79,11 @@ contract GenesisScriptTest is Test {
         assertEq(margin, 1_800);
     }
 
-    function test_theProductionReportProfileIsEightDays() public view {
+    function test_theProductionReportProfileIsFifteenDays() public view {
         (uint64 floor_, uint64 window, uint64 margin) = h.profileOf("production");
-        assertEq(window, 7 days + 12 hours);
+        assertEq(window, 14 days + 12 hours);
         assertEq(margin, 12 hours);
-        assertEq(floor_, 8 days);
+        assertEq(floor_, 15 days);
         assertEq(floor_, window + margin);
     }
 

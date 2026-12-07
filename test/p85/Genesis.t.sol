@@ -639,7 +639,7 @@ contract GenesisTest is P85Base {
         );
         deployer.policy(p);
         p = _defaultPolicy();
-        p.timeFloor = 691_201;
+        p.timeFloor = 15 days + 1;
         vm.expectRevert(
             abi.encodeWithSelector(PolicyBounds.PolicyOutOfBounds.selector, bytes32("timeFloor"))
         );
@@ -687,10 +687,10 @@ contract GenesisTest is P85Base {
         p.holdNormal = 400;
         p.holdSuffix = 10_001;
         p.holdRetirement = 10_001;
-        p.timeFloor = 691_200;
+        p.timeFloor = 15 days;
         FixedPolicy f = FixedPolicy(deployer.policy(p));
         assertEq(f.currentPolicyID(), 1);
-        assertEq(f.policyAt(1).timeFloor, 691_200);
+        assertEq(f.policyAt(1).timeFloor, 15 days);
         vm.expectRevert(FixedPolicy.UnknownPolicy.selector);
         f.policyAt(2);
     }
@@ -708,10 +708,10 @@ contract GenesisTest is P85Base {
         FixedPolicy t = FixedPolicy(deployer.policyWith(p, 1_800, 1_800));
         assertEq(t.reportWindow(), 1_800);
         assertEq(t.settlementMargin(), 1_800);
-        p.timeFloor = 691_200;
-        FixedPolicy prod = FixedPolicy(deployer.policyWith(p, 648_000, 43_200));
-        assertEq(prod.reportWindow(), 648_000);
-        assertEq(prod.settlementMargin(), 43_200);
+        p.timeFloor = 15 days;
+        FixedPolicy prod = FixedPolicy(deployer.policyWith(p, 14 days + 12 hours, 12 hours));
+        assertEq(prod.reportWindow(), 14 days + 12 hours);
+        assertEq(prod.settlementMargin(), 12 hours);
         assertEq(prod.policy().timeFloor, PolicyBounds.MAX_FLOOR);
     }
 
@@ -720,19 +720,19 @@ contract GenesisTest is P85Base {
         p.timeFloor = 3_600;
         _refusedWith(p, 1_800, 1_801, "timeFloor<report+settlement");
         _refusedWith(p, 1_801, 1_800, "timeFloor<report+settlement");
-        p.timeFloor = 691_199;
-        _refusedWith(p, 648_000, 43_200, "timeFloor<report+settlement");
-        p.timeFloor = 604_800; // the old 7-day ceiling cannot carry the production window
-        _refusedWith(p, 648_000, 43_200, "timeFloor<report+settlement");
+        p.timeFloor = 15 days - 1;
+        _refusedWith(p, 14 days + 12 hours, 12 hours, "timeFloor<report+settlement");
+        p.timeFloor = 14 days; // leaves no room for reporting or settlement
+        _refusedWith(p, 14 days + 12 hours, 12 hours, "timeFloor<report+settlement");
     }
 
     function test_theReportWindowAndMarginAreBounded() public {
         Policy memory p = _defaultPolicy();
-        p.timeFloor = 691_200;
+        p.timeFloor = 15 days;
         _refusedWith(p, 1_799, 1_800, "reportWindow");
-        _refusedWith(p, 648_001, 1_800, "reportWindow");
+        _refusedWith(p, 14 days + 12 hours + 1, 1_800, "reportWindow");
         _refusedWith(p, 1_800, 1_799, "settlementMargin");
-        _refusedWith(p, 1_800, 43_201, "settlementMargin");
+        _refusedWith(p, 1_800, 12 hours + 1, "settlementMargin");
     }
 
     function test_evidenceTakesTheReportWindowOfItsPolicySource() public view {

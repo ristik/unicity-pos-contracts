@@ -9,6 +9,7 @@ import {IVR, Member} from "../../../src/vr/VRTypes.sol";
 import {StakeCustody} from "../../../src/p85/StakeCustody.sol";
 import {ElectionPolicy} from "../../../src/p85/ElectionPolicy.sol";
 import {GovernanceParams} from "../../../src/p85/GovernanceParams.sol";
+import {Evidence} from "../../../src/p85/Evidence.sol";
 
 /// @notice The PoS-prototype generation's contracts genesis (script/VRPosGenesis.s.sol): VR ids are custody StakingIDs, VR's committee seats
 /// carry the digests custody's genesis exposures carry, the adapter is VR's module and custody is holder 0, the multisig is the policy
@@ -99,5 +100,26 @@ contract PosGenesisTest is Test {
         assertEq(policy.AUTHORITY(), _at(9));
         assertEq(vr.config().governor, _at(9));
         assertEq(custody.recordCursor(), 0);
+    }
+
+    function test_theProductionPlanSetsRetirementTerms() public {
+        vm.setEnv("P85_PROFILE", "testnet");
+        string memory out = string.concat(OUT, "-production");
+        vm.createDir(out, true);
+        new VRPosGenesis()
+            .runWith(
+                vm.replace(
+                    _input(), '"pos":{"bondUnit"', '"pos":{"reportProfile":"production","bondUnit"'
+                ),
+                out
+            );
+        string memory d = vm.readFile(string.concat(out, "/deployment.json"));
+        GovernanceParams policy = GovernanceParams(vm.parseJsonAddress(d, ".policy"));
+        assertEq(policy.policy().timeFloor, 15 days);
+        assertEq(policy.reportWindow(), 14 days + 12 hours);
+        assertEq(policy.settlementMargin(), 12 hours);
+        Evidence evidence = Evidence(vm.parseJsonAddress(d, ".evidence"));
+        assertEq(evidence.reportWindow(), 14 days + 12 hours);
+        assertEq(uint256(vm.load(address(evidence), bytes32(uint256(7)))), evidence.reportWindow());
     }
 }
