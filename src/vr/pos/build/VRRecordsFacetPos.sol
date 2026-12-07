@@ -47,17 +47,18 @@ contract VRRecordsFacetPos is VRSharedPos {
         uint64 n = count > cursor ? count - cursor : 0;
         if (n > maxRecords) n = maxRecords;
         // The pinned holder follows the ordered prefix even if the adapter cannot run.
-        address custody = $.standing.custody;
-        VRLayout.Holder storage holder = $.holders[0];
-        if (maxRecords != 0 && custody != address(0) && holder.holder == custody
-            && custody.codehash == holder.holderCodeHash) {
+        address custody = _standingCustody();
+        if (maxRecords != 0 && custody != address(0)) {
             uint64 held = IVRNativeCustody(custody).recordCursor{gas: 25_000}();
             if (held < count) {
                 uint64 due = count - held;
                 if (due > maxRecords) due = maxRecords;
                 _voidStep(
-                    custody, uint256(CAP_RECORD) * due,
-                    abi.encodeCall(IVRNativeCustody.applyRootRecords, (uint32(due))), STEP_RECORDS, false
+                    custody,
+                    uint256(CAP_RECORD) * due,
+                    abi.encodeCall(IVRNativeCustody.applyRootRecords, (uint32(due))),
+                    STEP_RECORDS,
+                    false
                 );
             }
         }
@@ -90,10 +91,9 @@ contract VRRecordsFacetPos is VRSharedPos {
         bytes memory d = r.data;
         if (
             !VRCodec.recordWellFormed(kind, d)
-                || ($.standing.registry != address(0) && (
-                    kind == VRC.REC_POP_MISSED
-                        || (kind == VRC.REC_OUTPUT_REJECTED && _w(d, 3) != 0)
-                ))
+                || ($.standing.registry != address(0)
+                    && (kind == VRC.REC_POP_MISSED
+                        || (kind == VRC.REC_OUTPUT_REJECTED && _w(d, 3) != 0)))
         ) {
             _anomaly(index, kind, AN_MALFORMED);
             return 0;
@@ -272,7 +272,10 @@ contract VRRecordsFacetPos is VRSharedPos {
 
     function _deliverRecords(address module, uint64 from, uint64 count) internal {
         VRLayout.VRStorage storage $ = VRLayout.load();
-        if ($.detached[module] || ($.standing.custody != address(0) && $.holders[0].module == module)) return;
+        if (
+            $.detached[module]
+                || ($.standing.custody != address(0) && $.holders[0].module == module)
+        ) return;
         uint256 cap = _cap($.module, G_RECORD, CAP_RECORD) * count;
         _voidStep(
             module,

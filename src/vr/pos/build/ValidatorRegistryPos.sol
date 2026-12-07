@@ -11,6 +11,7 @@ pragma solidity 0.8.37;
 import {VRC} from "../../VRConstants.sol";
 import {VRCodec} from "../../VRCodec.sol";
 import {VRChanges} from "../../VRChanges.sol";
+import {IVRNativeCustody} from "../../VRNativeCustody.sol";
 import {VRLayout} from "../../VRLayout.sol";
 import {VRSharedPos} from "./VRSharedPos.sol";
 import {VRRepairFacetPos} from "./VRRepairFacetPos.sol";
@@ -133,9 +134,17 @@ contract ValidatorRegistryPos is VRSharedPos {
                     || (g.custody == address(0)) != (g.election == address(0))
             ) revert BadGenesis(13);
             $.standing = StandingConsent.Deployment(
-                g.rootNetwork, g.rootGenesis, g.network, block.chainid, address(this), g.custody, g.election
+                g.rootNetwork,
+                g.rootGenesis,
+                g.network,
+                block.chainid,
+                address(this),
+                g.custody,
+                g.election
             );
-        } else if (g.standingFacet != address(0) || g.custody != address(0) || g.election != address(0)) {
+        } else if (
+            g.standingFacet != address(0) || g.custody != address(0) || g.election != address(0)
+        ) {
             revert BadGenesis(13);
         }
 
@@ -165,7 +174,7 @@ contract ValidatorRegistryPos is VRSharedPos {
                 revert BadGenesis(8);
             }
             uint64 id = uint64(i + 1);
-            bytes32 digest;
+            bytes32 digest = bytes32(0);
             uint64 custodyGeneration = g.custody == address(0) ? 0 : 1;
             if (standing) {
                 StandingConsent.Offer memory offer = StandingConsent.Offer(
@@ -289,7 +298,9 @@ contract ValidatorRegistryPos is VRSharedPos {
 
     function stepNative(bytes32 origin, uint64 progress) external onlySelf {
         bytes memory ret = _delegate(
-            REPAIR_FACET, REPAIR_FACET_HASH, abi.encodeCall(VRRepairFacetPos.electNative, (origin, progress))
+            REPAIR_FACET,
+            REPAIR_FACET_HASH,
+            abi.encodeCall(VRRepairFacetPos.electNative, (origin, progress))
         );
         _tstore(RESULT_SLOT, abi.decode(ret, (uint8)));
     }
@@ -353,8 +364,15 @@ contract ValidatorRegistryPos is VRSharedPos {
         return VRC.PUB_PUBLISHED;
     }
 
-    function recordCursor() external view returns (uint64) {
-        return VRLayout.load().status.recordCursor;
+    /// @notice Prefix applied by both VR and its standing custody holder. The mandatory execution
+    /// hook uses this cursor to schedule catch-up even while there are no new root records.
+    function recordCursor() external view returns (uint64 cursor) {
+        cursor = VRLayout.load().status.recordCursor;
+        address custody = _standingCustody();
+        if (custody != address(0)) {
+            uint64 held = IVRNativeCustody(custody).recordCursor{gas: 25_000}();
+            if (held < cursor) return held;
+        }
     }
 
     function standingEnabled() external view returns (bool) {
@@ -398,7 +416,8 @@ contract ValidatorRegistryPos is VRSharedPos {
         if (h == VRC.FAULTED || h == VRC.STALLED) {
             if ($.standing.custody != address(0)) {
                 (bool repaired, bool shortNative) = _contained(
-                    STEP_ELECT, _inner(CAP_ELECT) + ELECT_VR_GAS,
+                    STEP_ELECT,
+                    _inner(CAP_ELECT) + ELECT_VR_GAS,
                     abi.encodeCall(this.stepNative, (origin, p))
                 );
                 if (shortNative) return VRC.ELECT_DISABLED;

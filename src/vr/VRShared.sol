@@ -294,14 +294,7 @@ abstract contract VRShared {
                 roster = keccak256(abi.encode(roster, m.id, $.offers[m.id][version].digest));
             }
             seats.push(
-                VRLayout.Seat(
-                    m.id,
-                    m.generation,
-                    m.weight,
-                    m.rawWeight,
-                    ref,
-                    m.exposureDigest
-                )
+                VRLayout.Seat(m.id, m.generation, m.weight, m.rawWeight, ref, m.exposureDigest)
             );
         }
         if (standing) $.standingRoster[rid] = roster;
@@ -643,6 +636,18 @@ abstract contract VRShared {
             if (c[i].id == id) return (true, i);
         }
         return (false, 0);
+    }
+
+    function _standingCustody() internal view returns (address custody) {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        custody = $.standing.custody;
+        if (
+            custody != address(0)
+                && (custody != $.holders[0].holder
+                    || custody.codehash != $.holders[0].holderCodeHash)
+        ) {
+            return address(0);
+        }
     }
 
     function _committeeIds() internal view returns (uint64[] memory ids) {

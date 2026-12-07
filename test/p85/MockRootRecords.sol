@@ -65,6 +65,10 @@ contract MockRootRecords is IRootRecords, ISealHistory {
         return uint64(_records.length);
     }
 
+    function recordTargetCount() external view returns (uint64) {
+        return uint64(_records.length);
+    }
+
     function recordAt(uint64 index) external view returns (RootRecord memory) {
         return _records[index];
     }

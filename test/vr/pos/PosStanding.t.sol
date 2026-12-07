@@ -12,7 +12,13 @@ import {VRCodec} from "../../../src/vr/VRCodec.sol";
 import {VRNativeCustody} from "../../../src/vr/VRNativeCustody.sol";
 import {OutputView, Registration} from "../../../src/vr/VRTypes.sol";
 import {ElectionStorage} from "../../../src/p85/ElectionPolicy.sol";
-import {Delegation, DelegationRequest, ElectionParams, Limits, RecordKind} from "../../../src/p85/P85Types.sol";
+import {
+    Delegation,
+    DelegationRequest,
+    ElectionParams,
+    Limits,
+    RecordKind
+} from "../../../src/p85/P85Types.sol";
 
 abstract contract PosStandingFixture is PosBase {
     address internal standingFacet;
@@ -42,7 +48,13 @@ abstract contract PosStandingFixture is PosBase {
 
     function _domain() private view returns (StandingConsent.Deployment memory) {
         return StandingConsent.Deployment(
-            _rootNetwork(), _rootGenesis(), NETWORK, block.chainid, VR_ADDR, address(custody), address(election)
+            _rootNetwork(),
+            _rootGenesis(),
+            NETWORK,
+            block.chainid,
+            VR_ADDR,
+            address(custody),
+            address(election)
         );
     }
 
@@ -58,9 +70,8 @@ abstract contract PosStandingFixture is PosBase {
             ValidatorRegistry.GenesisIdentity memory identity = g.identities[i];
             identity.binding.rootNodeID = _genesisPeers(i, true);
             identity.binding.evmNodeID = _genesisPeers(i, false);
-            StandingConsent.Offer memory offer = StandingConsent.Offer(
-                identity.owner, gid(i), 1, 1, 0, StandingConsent.ENROLL
-            );
+            StandingConsent.Offer memory offer =
+                StandingConsent.Offer(identity.owner, gid(i), 1, 1, 0, StandingConsent.ENROLL);
             bytes32 message = StandingConsent.digest(_domain(), offer, identity.binding);
             identity.standingOwnerProof = sign(ownerPk(i), message);
             identity.standingProofs.root = sign(rootPk(i), message);
@@ -87,7 +98,8 @@ abstract contract PosStandingFixture is PosBase {
         );
         vm.startPrank(owner);
         id = standing.allocateStandingId(0);
-        StandingConsent.Offer memory offer = StandingConsent.Offer(owner, id, 1, 1, 0, StandingConsent.ENROLL);
+        StandingConsent.Offer memory offer =
+            StandingConsent.Offer(owner, id, 1, 1, 0, StandingConsent.ENROLL);
         bytes32 message = StandingConsent.digest(_domain(), offer, r);
         StandingConsent.Proofs memory proofs;
         proofs.root = sign(rootKey, message);
@@ -112,7 +124,9 @@ contract PosStandingTest is PosStandingFixture {
 
         vm.prank(vm.addr(ownerPk(3)));
         custody.requestRetirement(gid(3));
-        assertFalse(election.reconcileCandidate(rid), "later retirement keeps reserved lot coverage");
+        assertFalse(
+            election.reconcileCandidate(rid), "later retirement keeps reserved lot coverage"
+        );
         assertEq(vr.output(rid).state, VRC.OUT_PUBLISHED);
         VRLayout.ConsentState memory state = VRStandingFacet(VR_ADDR).standingState(gid(3));
         assertEq(state.firstEligible, 2);
@@ -172,7 +186,9 @@ contract PosStandingCompactTest is PosStandingFixture {
             _vrApplyAll();
         }
         assertEq(vr.committee().length, 16);
-        for (uint256 i = 12; i < 16; ++i) _bondAndDelegate(i, 1_100 * UCT);
+        for (uint256 i = 12; i < 16; ++i) {
+            _bondAndDelegate(i, 1_100 * UCT);
+        }
         assertEq(election.liveCount(), 20);
     }
 
@@ -183,7 +199,9 @@ contract PosStandingCompactTest is PosStandingFixture {
         vm.cool(standingFacet);
         uint256 before = gasleft();
         uint8 outcome = _vrElect(ORIGIN);
-        emit log_named_uint("sixteen-seat standing election, full live index, VR hook gas", before - gasleft());
+        emit log_named_uint(
+            "sixteen-seat standing election, full live index, VR hook gas", before - gasleft()
+        );
         assertEq(outcome, VRC.ELECT_RESERVED);
         bytes32 next = vr.openOutput();
         assertEq(vr.output(next).members.length, 16);
@@ -197,61 +215,79 @@ contract PosStandingCompactTest is PosStandingFixture {
         // Retirement invalidates offers, but the already-installed seat can be carried.
         vm.prank(vm.addr(ownerPk(1)));
         custody.requestRetirement(gid(1));
+
+        bytes32 ordinary = _electFromStake();
         uint64 force = _queueBoundary(VRC.K_FORCE_REMOVE, abi.encode(removed));
-        _faultAdapter();
         bytes32 incumbent = custody.lastAckedAssignment();
-        pushRecord(RecordKind.Closure, closureData(bytes32(uint256(1)), lastH, "pending foreign"));
-        // Cover VR's prefix while leaving insufficient gas for the holder's bounded call.
+        _closedRecord(ordinary);
+        _coolAll();
+        vm.etch(ADAPTER, hex"60006000fd");
+        vm.etch(address(election), hex"60006000fd");
+        // Apply the VR prefix with insufficient gas for the holder. The first unprocessed
+        // custody record closes a real ordinary reservation and its policy callback reverts.
         vm.prank(SYS);
         (bool applied,) = VR_ADDR.call{gas: 1_000_000}(abi.encodeCall(vr.applyRootRecords, (1)));
         assertTrue(applied);
-        assertEq(vr.recordCursor(), roots.recordCount());
-        assertLt(custody.recordCursor(), roots.recordCount());
-        assertEq(_vrElect(ORIGIN), VRC.ELECT_NO_CANDIDATE);
-        assertEq(vr.openOutput(), bytes32(0));
-        assertEq(vr.change(force).state, VRC.CH_SCHEDULED);
-        _vrApply(1);
-        _coolAll();
+        assertEq(vr.output(ordinary).state, VRC.OUT_CLOSED);
+        assertEq(vr.health(), VRC.FAULTED);
+        assertEq(vr.recordCursor() + 1, roots.recordCount());
+        assertEq(vr.recordCursor(), custody.recordCursor());
+        _dumpNativeHook("catchup");
+
+        // Reference transitions for the paired ureth test. A hook caller decides whether
+        // to apply any records using the public cursor, exactly as ureth does.
+        _applyHookPrefix();
         assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
         bytes32 result = _checkNativeReservation(incumbent, 15);
         assertEq(vr.change(force).state, VRC.CH_BOUND);
         OutputView memory out = vr.output(result);
-        for (uint256 i; i < out.members.length; ++i) assertNotEq(out.members[i].id, removed);
-        // Native Ack/Boundary must work with neither adapter nor ordinary election policy.
-        vm.etch(address(election), hex"60006000fd");
-        _resolveNative(result);
-        assertEq(vr.change(force).state, VRC.CH_ACTIVE);
-        assertEq(vr.committee().length, 15);
-        assertEq(custody.lastAckedAssignment(), keccak256(abi.encode(VRNativeCustody.ASSIGNMENT_DOMAIN, result)));
-    }
+        for (uint256 i; i < out.members.length; ++i) {
+            assertNotEq(out.members[i].id, removed);
+        }
 
-    function test_coldNativeHookWithSixteenSeatsFullLotsAndRecordBatch() public {
-        _fillIndex();
-        _queueBoundary(VRC.K_FEE_PARAMS, abi.encode(uint64(2_000_000), uint64(8), address(0xFEE)));
-        _faultAdapter();
-        bytes32 incumbent = custody.lastAckedAssignment();
-        _coolAll();
-        uint256 before = gasleft();
-        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
-        emit log_named_uint("sixteen-seat native VR election hook gas", before - gasleft());
-        bytes32 result = _checkNativeReservation(incumbent, 16);
         _advance(10, 10);
         lastH = 150 + progress;
         pushRecord(RecordKind.Ack, ackData(result, lastH, 160 + progress, 161 + progress));
         _boundaryRecord(result, false);
         pushRecord(RecordKind.Closure, closureData(incumbent, lastH, "native predecessor"));
-        // Unowned, well-formed closure records exercise the full ordered input path.
-        for (uint256 i; i < 29; ++i) {
+        // Unowned closures complete the H=16 prefix after the three state-changing records.
+        for (uint256 i; i < 13; ++i) {
             pushRecord(RecordKind.Closure, closureData(bytes32(i + 1), lastH, "foreign"));
         }
-        _coolAll();
-        vm.etch(address(election), hex"60006000fd");
-        before = gasleft();
-        vm.prank(SYS);
-        (bool applied,) = VR_ADDR.call{gas: 100_000_000}(abi.encodeCall(vr.applyRootRecords, (32)));
-        emit log_named_uint("full native Ack, Boundary and closure batch VR hook gas", before - gasleft());
-        assertTrue(applied);
+        _dumpNativeHook("ack");
+        _applyHookPrefix();
         _checkResolved(result);
+        assertEq(vr.change(force).state, VRC.CH_ACTIVE);
+        assertEq(vr.committee().length, 15);
+        assertEq(
+            custody.lastAckedAssignment(),
+            keccak256(abi.encode(VRNativeCustody.ASSIGNMENT_DOMAIN, result))
+        );
+    }
+
+    function test_fullRosterNativeHook() public {
+        _fillIndex();
+        _queueBoundary(VRC.K_FEE_PARAMS, abi.encode(uint64(2_000_000), uint64(8), address(0xFEE)));
+        vm.etch(ADAPTER, hex"60006000fd");
+        _vrElect(ORIGIN);
+        assertEq(vr.health(), VRC.FAULTED);
+        assertEq(vr.openOutput(), bytes32(0));
+        _dumpNativeHook("full-roster");
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
+        _checkNativeReservation(custody.lastAckedAssignment(), 16);
+    }
+
+    function _dumpNativeHook(string memory stage) private {
+        string memory dir = vm.envOr("VR_NATIVE_HOOK_STATE", string(""));
+        if (bytes(dir).length == 0) return;
+        vm.dumpState(string.concat(dir, "/", stage, ".json"));
+        vm.writeJson(vm.toString(block.chainid), string.concat(dir, "/chain-id.json"));
+    }
+
+    function _applyHookPrefix() private {
+        uint64 n = roots.recordCount() - vr.recordCursor();
+        if (n > 16) n = 16;
+        if (n != 0) _vrApply(uint32(n));
     }
 
     function _queueBoundary(uint8 kind, bytes memory payload) private returns (uint64 change) {
@@ -261,31 +297,21 @@ contract PosStandingCompactTest is PosStandingFixture {
         vr.execute(change);
     }
 
-    function _faultAdapter() private {
-        vm.etch(ADAPTER, hex"60006000fd");
-        _vrElect(ORIGIN);
-        assertEq(vr.health(), VRC.FAULTED);
-        assertEq(vr.openOutput(), bytes32(0));
-    }
-
-    function _checkNativeReservation(bytes32 incumbent, uint256 count) private view returns (bytes32 result) {
+    function _checkNativeReservation(bytes32 incumbent, uint256 count)
+        private
+        view
+        returns (bytes32 result)
+    {
         result = vr.openOutput();
         OutputView memory out = vr.output(result);
         assertTrue(out.native);
         assertEq(out.state, VRC.OUT_PUBLISHED);
         assertEq(out.members.length, count);
         bytes32 assignment = keccak256(abi.encode(VRNativeCustody.ASSIGNMENT_DOMAIN, result));
-        bytes32 commitment = VRNativeCustody.commitment(result, assignment, incumbent, VRCodec.membersDigest(out.members));
+        bytes32 commitment = VRNativeCustody.commitment(
+            result, assignment, incumbent, VRCodec.membersDigest(out.members)
+        );
         assertEq(vm.load(address(custody), VRNativeCustody.slot(result)), commitment);
-    }
-
-    function _resolveNative(bytes32 result) private {
-        _advance(10, 10);
-        lastH = 150 + progress;
-        pushRecord(RecordKind.Ack, ackData(result, lastH, 160 + progress, 161 + progress));
-        _boundaryRecord(result, false);
-        _vrApply(2);
-        _checkResolved(result);
     }
 
     function _checkResolved(bytes32 result) private view {
@@ -306,7 +332,11 @@ contract PosStandingCompactTest is PosStandingFixture {
         request.id = id;
         request.generation = 1;
         request.binding = Delegation(
-            keccak256(bytes(r.rootNodeID)), r.rootKey, keccak256(bytes(r.evmNodeID)), r.evmKey, r.payee
+            keccak256(bytes(r.rootNodeID)),
+            r.rootKey,
+            keccak256(bytes(r.evmNodeID)),
+            r.evmKey,
+            r.payee
         );
         request.expiry = type(uint64).max;
         bytes32 message = election.delegationDigest(request);

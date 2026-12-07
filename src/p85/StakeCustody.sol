@@ -56,6 +56,9 @@ contract StakeCustody is CustodyStorage {
     address public immutable GENESIS_IMPL;
     bytes32 private immutable GENESIS_IMPL_CODE_HASH;
 
+    // A policy failure in a standing deployment does not undo certified custody records.
+    event ElectionResolutionFailed(bytes32 indexed resultID);
+
     // The identity entry points bubble these errors from KeyLib through the fixed implementation.
     error BadKeyLength();
     error BadKeyPrefix();
@@ -309,8 +312,15 @@ contract StakeCustody is CustodyStorage {
         assembly ("memory-safe") {
             nativeCommitment := sload(slot)
         }
-        if (nativeCommitment == bytes32(0)) {
-            IElectionPolicy(election).resultResolved(result, outcome, r.progress, r.ucTime);
+        if (nativeCommitment != bytes32(0)) return;
+        IElectionPolicy policy = IElectionPolicy(election);
+        if (!VRStandingView.enabled(deploymentDomain)) {
+            policy.resultResolved(result, outcome, r.progress, r.ucTime);
+            return;
+        }
+        try policy.resultResolved{gas: 100_000}(result, outcome, r.progress, r.ucTime) {}
+        catch {
+            emit ElectionResolutionFailed(result);
         }
     }
 
