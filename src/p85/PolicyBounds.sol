@@ -4,7 +4,7 @@ pragma solidity 0.8.37;
 import {Policy} from "./P85Types.sol";
 
 /// @title PolicyBounds
-/// @notice The immutable development-profile bounds of design v5 section 6, for the policy fields
+/// @notice The immutable bounds for the policy fields
 /// custody and evidence consume. Governance (PR4) reuses this check at queue, execution, activation
 /// and snapshot.
 library PolicyBounds {
@@ -19,11 +19,11 @@ library PolicyBounds {
     uint64 internal constant MIN_HOLD = 400;
     uint64 internal constant MAX_HOLD = 20_000;
     uint64 internal constant MIN_FLOOR = 3_600;
-    /// @dev 8 days: the production W of 7 days, 12 hours of reporting and inclusion margin and 12 hours of settlement margin (#1298).
-    uint64 internal constant MAX_FLOOR = 691_200;
-    /// @dev The report window (W plus the reporting and inclusion margin, UC seconds): testnet 1,800 (900 + 900), production 648,000 (7 d + 12 h).
+    /// @dev A two-week mainnet epoch plus 12 hours each for reporting/inclusion and settlement.
+    uint64 internal constant MAX_FLOOR = 15 days;
+    /// @dev Testnet allows 900 seconds plus 900 seconds for reporting and inclusion.
     uint64 internal constant MIN_REPORT_WINDOW = 1_800;
-    uint64 internal constant MAX_REPORT_WINDOW = 648_000;
+    uint64 internal constant MAX_REPORT_WINDOW = 14 days + 12 hours;
     /// @dev The settlement margin a timely report keeps after the report window (UC seconds): testnet 1,800, production 43,200.
     uint64 internal constant MIN_SETTLEMENT_MARGIN = 1_800;
     uint64 internal constant MAX_SETTLEMENT_MARGIN = 43_200;

@@ -217,10 +217,12 @@ contract VRPosGenesis is VRGenesis {
         view
         returns (PosFactory.Config memory c)
     {
-        // #1297/#1298: the retirement report profile named by P85_PROFILE (default testnet; P85ReportProfile).
+        // Take the profile from the plan when supplied, with P85_PROFILE as the legacy fallback.
+        string memory reportProfile = vm.keyExistsJson(json, ".pos.reportProfile")
+            ? vm.parseJsonString(json, ".pos.reportProfile")
+            : vm.envOr("P85_PROFILE", string("testnet"));
         uint64 timeFloor;
-        (timeFloor, c.reportWindow, c.settlementMargin) =
-            P85ReportProfile.named(vm.envOr("P85_PROFILE", string("testnet")));
+        (timeFloor, c.reportWindow, c.settlementMargin) = P85ReportProfile.named(reportProfile);
         c.network = g.network;
         c.rootNetwork = uint64(vm.parseJsonUint(json, ".pos.rootNetwork"));
         c.rootGenesis = vm.parseJsonBytes32(json, ".pos.rootGenesis");

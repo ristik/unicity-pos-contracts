@@ -113,10 +113,9 @@ contract RetirementWindowTest is P85Flow {
     }
 }
 
-/// @notice #1298 on the production profile: W = 7 days plus 12 h reporting/inclusion margin (648,000 s), 12 h settlement margin, the
-/// 8-day floor (691,200 s = PolicyBounds.MAX_FLOOR).
+/// @notice The production profile covers a two-week epoch and a day for reporting and settlement.
 contract RetirementWindowProductionTest is P85Flow {
-    uint64 internal constant FLOOR = 691_200;
+    uint64 internal constant FLOOR = 15 days;
 
     function setUp() public override {
         roots = new MockRootRecords();
@@ -126,25 +125,25 @@ contract RetirementWindowProductionTest is P85Flow {
     }
 
     function _reportWindow() internal pure override returns (uint64) {
-        return 648_000;
+        return 14 days + 12 hours;
     }
 
     function _settlementMargin() internal pure override returns (uint64) {
-        return 43_200;
+        return 12 hours;
     }
 
     function test_theProductionProfileIsPinned() public view {
         GovernanceParams gov = factory.POLICY();
         assertEq(PolicyBounds.MAX_FLOOR, FLOOR);
-        assertEq(gov.reportWindow(), 648_000);
-        assertEq(gov.settlementMargin(), 43_200);
+        assertEq(gov.reportWindow(), 14 days + 12 hours);
+        assertEq(gov.settlementMargin(), 12 hours);
         assertEq(gov.policy().timeFloor, FLOOR);
-        assertEq(evidence.reportWindow(), 648_000);
+        assertEq(evidence.reportWindow(), 14 days + 12 hours);
         assertEq(lotv(lotOf(gid(0))).timeFloor, FLOOR, "every genesis lot captured the full floor");
     }
 
-    function test_releaseNeedsTheFullEightDaysAfterRetirementExactlyOnce() public {
-        reachMaturable(0); // retirement at UC 1,210: t >= 1,210 + 691,200
+    function test_releaseNeedsTheFullFifteenDaysAfterRetirementExactlyOnce() public {
+        reachMaturable(0); // retirement at UC 1,210, followed by the captured floor
         uint256 lot = lotOf(gid(0));
         (,,,,, uint64 timeUntil,) = evidence.releaseState(lot);
         assertEq(timeUntil, 1_210 + FLOOR);
@@ -168,7 +167,7 @@ contract RetirementWindowProductionTest is P85Flow {
     function test_aGovernanceReductionBelowTheReportWindowIsRejected() public {
         GovernanceParams gov = factory.POLICY();
         Policy memory p = _defaultPolicy();
-        p.timeFloor = 604_800; // the old 7-day ceiling: no settlement room after W
+        p.timeFloor = 14 days; // leaves no room for reporting or settlement
         bytes32 h = gov.currentPolicyHash();
         vm.prank(governanceAuthority);
         vm.expectRevert(
