@@ -29,6 +29,7 @@ import {
 import {IRootRecords, IPolicySource, IEvidence, IElectionPolicy, CaseView} from "./IP85.sol";
 import {Quantize} from "./Quantize.sol";
 import {VRLiability} from "../vr/VRLiability.sol";
+import {IVRStanding, VRStandingView} from "../vr/VRStandingView.sol";
 
 import {CustodyGenesis} from "./CustodyGenesis.sol";
 import {CustodyStorage} from "./CustodyStorage.sol";
@@ -139,6 +140,10 @@ contract StakeCustody is CustodyStorage {
         );
     }
 
+    function registerStanding(uint64, bytes calldata, address) external {
+        _delegate();
+    }
+
     /// @notice Create a lot for the value actually received. A new generation opens only when
     /// every old lot, including zero-balance ones, has matured.
     function bond(uint64 id) external payable whenInitialized returns (uint256 lotID) {
@@ -192,6 +197,9 @@ contract StakeCustody is CustodyStorage {
         if (p.retirementRequested) revert RetirementAlreadyRequested();
         if (p.openLots == 0) revert NoOpenLots();
         p.retirementRequested = true;
+        if (deploymentDomain != address(this) && VRStandingView.enabled(deploymentDomain)) {
+            IVRStanding(deploymentDomain).cancelStandingLifetime(id);
+        }
         VRLiability.load().facts[id][p.generation].requested = true; // sticky (design 3.9.2)
         uint256[] storage ids = _generationLots[id][p.generation];
         for (uint256 i = 0; i < ids.length; ++i) {

@@ -91,7 +91,7 @@ abstract contract PosBase is P85Flow {
         vr = IVR(VR_ADDR);
     }
 
-    function _vrGenesis() internal returns (ValidatorRegistry.Genesis memory g) {
+    function _vrGenesis() internal virtual returns (ValidatorRegistry.Genesis memory g) {
         g.network = NETWORK;
         g.governor = MULTISIG;
         g.module = ADAPTER;
@@ -132,7 +132,7 @@ abstract contract PosBase is P85Flow {
     }
 
     /// @dev VR admits canonical peer IDs only, and custody names the same nodes.
-    function nodeWord(string memory prefix, uint256 i) internal pure override returns (bytes32) {
+    function nodeWord(string memory prefix, uint256 i) internal pure virtual override returns (bytes32) {
         return keccak256(
             bytes(
                 NodeIdText.peerId(

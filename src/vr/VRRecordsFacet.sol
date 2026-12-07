@@ -69,7 +69,13 @@ contract VRRecordsFacet is VRShared {
         VRLayout.VRStorage storage $ = VRLayout.load();
         uint8 kind = r.kind;
         bytes memory d = r.data;
-        if (!VRCodec.recordWellFormed(kind, d)) {
+        if (
+            !VRCodec.recordWellFormed(kind, d)
+                || ($.standing.registry != address(0) && (
+                    kind == VRC.REC_POP_MISSED
+                        || (kind == VRC.REC_OUTPUT_REJECTED && _w(d, 3) != 0)
+                ))
+        ) {
             _anomaly(index, kind, AN_MALFORMED);
             return 0;
         }
@@ -170,6 +176,14 @@ contract VRRecordsFacet is VRShared {
         VRLayout.Seat[] storage seats = $.outputSeats[rid];
         uint256 n = seats.length;
         VRLayout.Seat[] storage c = $.committee;
+        if ($.standing.registry != address(0) && $.standing.custody == address(0)) {
+            uint256 j = 0;
+            for (uint256 i = 0; i < c.length; ++i) {
+                uint64 id = c[i].id;
+                while (j < n && seats[j].id < id) ++j;
+                if (j == n || seats[j].id != id) _cancelStanding(id);
+            }
+        }
         while (c.length > n) c.pop();
         for (uint256 i = 0; i < n; ++i) {
             VRLayout.Seat memory s = seats[i];

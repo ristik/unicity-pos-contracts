@@ -368,6 +368,16 @@ abstract contract VRSharedPos {
         if (o.custodyGeneration != generation || o.bindingRef != ref) return 0;
     }
 
+    function _cancelStanding(uint64 id) internal {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        VRLayout.ConsentState storage state = $.consent[id];
+        if (state.version == 0 || state.firstEligible > state.version) return;
+        state.firstEligible = state.version + 1;
+        ++state.nonce;
+        state.staged = 0;
+        $.identities[id].stagedRef = 0;
+    }
+
     function _changesDigest(bytes32 rid) internal view returns (bytes32) {
         VRLayout.VRStorage storage $ = VRLayout.load();
         uint64[] storage ids = $.outputChanges[rid];

@@ -36,6 +36,7 @@ import {
 import {KeyLib} from "./KeyLib.sol";
 import {Quantize} from "./Quantize.sol";
 import {VRC} from "../vr/VRConstants.sol";
+import {IVRStanding, VRStandingView} from "../vr/VRStandingView.sol";
 
 import {CustodyStorage} from "./CustodyStorage.sol";
 
@@ -45,6 +46,8 @@ import {CustodyStorage} from "./CustodyStorage.sol";
 // forge-lint: disable-next-line(locked-ether)
 contract CustodyGenesis is CustodyStorage {
     constructor(address factory_) CustodyStorage(factory_) {}
+
+    error StandingRegistrationRequired();
 
     /// @notice Factory-only genesis step 1: wire the fixed modules and parameters. The factory then
     /// calls `seedGenesis` once per manifest identity and `sealGenesis`, all in its constructor.
@@ -173,6 +176,9 @@ contract CustodyGenesis is CustodyStorage {
     {
         if (!initialized) revert NotInitialized();
         if (withdrawal == address(0)) revert ZeroAddress();
+        if (VRStandingView.enabled(deploymentDomain == address(this) ? address(0) : deploymentDomain)) {
+            revert StandingRegistrationRequired();
+        }
         bytes32 digest = keccak256(
             abi.encode(
                 POP_REGISTER,
@@ -188,6 +194,23 @@ contract CustodyGenesis is CustodyStorage {
         _requireRootKeyProof(rootKey, digest, pop);
         registerNonce[msg.sender]++;
         id = ++nextStakingID;
+        _registerIdentity(id, rootKey, withdrawal);
+    }
+
+    /// Opens custody against the ID already allocated and admitted by VR.
+    function registerStanding(uint64 id, bytes calldata rootKey, address withdrawal) external {
+        if (!initialized) revert NotInitialized();
+        if (withdrawal == address(0)) revert ZeroAddress();
+        if (id == 0 || positions[id].owner != address(0)) revert UnknownIdentity();
+        if (
+            deploymentDomain == address(this) || !VRStandingView.enabled(deploymentDomain)
+                || !IVRStanding(deploymentDomain).admitsCustody(id, msg.sender, keccak256(rootKey))
+        ) revert StandingRegistrationRequired();
+        if (id > nextStakingID) nextStakingID = id;
+        _registerIdentity(id, rootKey, withdrawal);
+    }
+
+    function _registerIdentity(uint64 id, bytes calldata rootKey, address withdrawal) private {
         bytes32 keyHash = _claimKey(rootKey, id, ROLE_ROOT);
         positions[id] = Position({
             owner: msg.sender,

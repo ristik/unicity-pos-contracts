@@ -158,4 +158,25 @@ contract VRStandingFacet is VRShared {
         version = _liveStanding(id, custodyGeneration, bindingRef, staged);
         digest = VRLayout.load().offers[id][version].digest;
     }
+
+    function admitsCustody(uint64 id, address owner, bytes32 rootKeyHash)
+        external
+        view
+        standingEnabled
+        returns (bool)
+    {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        if (msg.sender != $.standing.custody || $.identities[id].owner != owner) return false;
+        VRLayout.ConsentState storage state = $.consent[id];
+        VRLayout.ConsentOffer storage o = $.offers[id][state.version];
+        return state.version >= state.firstEligible && o.custodyGeneration == 1
+            && $.bindings[o.bindingRef].rootKeyHash == rootKeyHash;
+    }
+
+    function cancelStandingLifetime(uint64 id) external standingEnabled locked {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        address caller = $.standing.custody == address(0) ? $.activeModule : $.standing.custody;
+        if (msg.sender != caller) revert NotSource();
+        _cancelStanding(id);
+    }
 }

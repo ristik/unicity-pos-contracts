@@ -7,6 +7,7 @@ pragma solidity 0.8.37;
 
 import {VRC} from "../VRConstants.sol";
 import {VRCodec} from "../VRCodec.sol";
+import {IVRStanding, VRStandingView} from "../VRStandingView.sol";
 import {Member, ConfigView, VRRecord, IVR, IVRRecordSource, IElectionModule} from "../VRTypes.sol";
 import {PoaComposer, PoaComposerEngine} from "./PoaComposer.sol";
 import {Continuity} from "../../p85/Continuity.sol";
@@ -196,9 +197,11 @@ contract PoaElection is IPoaElection {
 
     function requestExit(uint64 id) external {
         _ownerMove(id, ACTIVE, ACTIVE, EXIT_REQUESTED);
+        if (VRStandingView.enabled(VR)) IVRStanding(VR).cancelStandingLifetime(id);
     }
 
     function rejoin(uint64 id) external {
+        if (VRStandingView.enabled(VR)) revert BadState(_entries[id].state);
         _ownerMove(id, PARKED, PARKED, ADMITTED);
     }
 
@@ -383,6 +386,7 @@ contract PoaElection is IPoaElection {
     /// Admitted, Leaving -> Removing).
     function onRecords(uint64 fromIndex, uint32 count) external onlyVR {
         IVRRecordSource seal = IVRRecordSource(VRC.SEAL_REGISTRY);
+        bool standing = VRStandingView.enabled(VR);
         for (uint64 i = fromIndex; i < fromIndex + count; ++i) {
             VRRecord memory r = seal.recordAt(i);
             if (!VRCodec.recordWellFormed(r.kind, r.data)) continue;
@@ -396,7 +400,7 @@ contract PoaElection is IPoaElection {
                 _sync(installed, r.progress);
             } else if (rid == _openRid && rid != 0) {
                 if (r.kind == VRC.REC_OUTPUT_REJECTED) {
-                    if (VRCodec.wordAt(r.data, 1) == VRC.REJ_EXPIRED) {
+                    if (!standing && VRCodec.wordAt(r.data, 1) == VRC.REJ_EXPIRED) {
                         _park(VRCodec.wordAt(r.data, 3), r.progress);
                     }
                 } else if (r.kind == VRC.REC_SESSION_CLOSED) {
@@ -466,14 +470,25 @@ contract PoaElection is IPoaElection {
     }
 
     /// @dev An identity's staged binding words, else (if `orCurrent`) its current ones; `found` is false when there is none.
-    function _bindingWords(uint64 id, bool orCurrent)
+    function _bindingWords(uint64 id, bool orCurrent, bool standing)
         internal
         view
         returns (bool found, Member memory m)
     {
         m = IVR(VR).bindingOf(id, true);
-        if (m.rootKeyHash == 0 && orCurrent) m = IVR(VR).bindingOf(id, false);
-        found = m.rootKeyHash != 0;
+        if (_bindingLive(m, standing, true)) return (true, m);
+        if (orCurrent) {
+            m = IVR(VR).bindingOf(id, false);
+            found = _bindingLive(m, standing, false);
+        }
+    }
+
+    function _bindingLive(Member memory m, bool standing, bool staged) private view returns (bool) {
+        if (m.rootKeyHash == 0) return false;
+        if (!standing) return true;
+        bytes32 ref = keccak256(abi.encode(m.rootNodeWord, m.rootKeyHash, m.evmNodeWord, m.evmKeyHash, m.payee));
+        (uint64 version,) = IVRStanding(VR).liveStandingConsent(m.id, 0, ref, staged);
+        return version != 0;
     }
 
     function _wordsOf(Member[] memory words, uint64 id) internal pure returns (Member memory) {
@@ -492,9 +507,10 @@ contract PoaElection is IPoaElection {
     {
         words = new Member[](o.length + 2);
         uint256 nw;
-        (inp.o, inp.removing) = _seats(o);
-        (inp.staged, nw) = _staged(o, words);
-        inp.joiners = _joiners(c.progress, words, nw);
+        bool standing = VRStandingView.enabled(VR);
+        (inp.staged, nw) = _staged(o, words, standing);
+        (inp.o, inp.removing, inp.unconsented) = _seats(o, inp.staged, standing);
+        inp.joiners = _joiners(c.progress, words, nw, standing);
         if (c.forceRemoved != 0) inp.forceRemoves = _forceRemoves();
         inp.progress = c.progress;
         inp.forceDeadline = MAX_ELECTION_INTERVAL + 2 * VRC.LIFETIME;
@@ -507,31 +523,38 @@ contract PoaElection is IPoaElection {
     }
 
     /// @dev O for the composer, and its Removing members.
-    function _seats(Member[] memory o)
+    function _seats(Member[] memory o, PoaComposer.Candidate[] memory staged, bool standing)
         internal
         view
-        returns (PoaComposer.Seat[] memory seats, uint64[] memory removing)
+        returns (PoaComposer.Seat[] memory seats, uint64[] memory removing, uint256 unconsented)
     {
         uint256 n = o.length;
         seats = new PoaComposer.Seat[](n);
         removing = new uint64[](n);
         uint256 nr = 0;
+        uint256 j = 0;
         for (uint256 i = 0; i < n; ++i) {
             seats[i] = PoaComposer.Seat(o[i].id, _binding(o[i]), o[i].weight, o[i].rawWeight);
-            if (_entries[o[i].id].state == REMOVING) removing[nr++] = o[i].id;
+            bool remove = _entries[o[i].id].state == REMOVING;
+            if (standing && !_bindingLive(o[i], true, false)) {
+                unconsented |= uint256(1) << i;
+                while (j < staged.length && staged[j].id < o[i].id) ++j;
+                remove = remove || j == staged.length || staged[j].id != o[i].id;
+            }
+            if (remove) removing[nr++] = o[i].id;
         }
         removing = _shrink(removing, nr);
     }
 
     /// @dev The members with a staged binding (ascending id); their words go to `words[0 .. nw)`.
-    function _staged(Member[] memory o, Member[] memory words)
+    function _staged(Member[] memory o, Member[] memory words, bool standing)
         internal
         view
         returns (PoaComposer.Candidate[] memory staged, uint256 nw)
     {
         PoaComposer.Candidate[] memory all = new PoaComposer.Candidate[](o.length);
         for (uint256 i = 0; i < o.length; ++i) {
-            (bool has, Member memory w) = _bindingWords(o[i].id, false);
+            (bool has, Member memory w) = _bindingWords(o[i].id, false, standing);
             if (!has) continue;
             all[nw] = PoaComposer.Candidate(o[i].id, _binding(w));
             words[nw++] = w;
@@ -543,7 +566,7 @@ contract PoaElection is IPoaElection {
     }
 
     /// @dev The first two eligible joiners in admission order (Admitted, or Parked past PARK_PERIOD); their words follow at `words[nw ..)`.
-    function _joiners(uint64 p, Member[] memory words, uint256 nw)
+    function _joiners(uint64 p, Member[] memory words, uint256 nw, bool standing)
         internal
         view
         returns (PoaComposer.Candidate[] memory joiners)
@@ -554,8 +577,8 @@ contract PoaElection is IPoaElection {
         for (uint256 i = 0; i < nq && nj < 2; ++i) {
             uint64 id = _queue[i];
             Entry memory e = _entries[id];
-            if (e.state != ADMITTED && !(e.state == PARKED && _parkOver(e, p))) continue;
-            (bool has, Member memory w) = _bindingWords(id, true);
+            if (e.state != ADMITTED && (standing || e.state != PARKED || !_parkOver(e, p))) continue;
+            (bool has, Member memory w) = _bindingWords(id, true, standing);
             if (!has) continue;
             two[nj++] = PoaComposer.Candidate(id, _binding(w));
             words[nw++] = w;

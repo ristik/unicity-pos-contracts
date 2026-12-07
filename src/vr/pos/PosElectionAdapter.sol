@@ -8,7 +8,8 @@ pragma solidity 0.8.37;
 import {AssignmentSeat} from "../../p85/P85Types.sol";
 import {VRC} from "../VRConstants.sol";
 import {VRCodec} from "../VRCodec.sol";
-import {Member, IVR, IElectionModule, IVRRecordSource, VRRecord} from "../VRTypes.sol";
+import {Binding, Member, IVR, IElectionModule, IVRRecordSource, VRRecord} from "../VRTypes.sol";
+import {VRStandingView} from "../VRStandingView.sol";
 import {ElectionPolicy, ElectionStorage} from "../../p85/ElectionPolicy.sol";
 import {IStakeCustody, IPosAdapter} from "../../p85/IP85.sol";
 
@@ -164,7 +165,7 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
         if (err != VRCodec.OK) revert BadArgument();
         ElectionStorage.Outcome o = ELECTION.elect(c.origin);
         if (o == ElectionStorage.Outcome.Reserved) {
-            return VRCodec.packElect(VRC.ELECT_RESERVED, false, ELECTION.lastAttemptResult());
+            return VRCodec.packElect(VRC.ELECT_RESERVED, VRStandingView.enabled(VR), ELECTION.lastAttemptResult());
         }
         if (o == ElectionStorage.Outcome.NotDue) {
             return VRCodec.packElect(VRC.ELECT_NOT_DUE, false, 0);
@@ -188,12 +189,13 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
         if (!p.published) return VRCodec.packStatus(VRC.STATUS_PENDING);
 
         uint256 count = CUSTODY.assignmentSeatCount(r.assignmentID);
+        bool standing = VRStandingView.enabled(VR);
         Member[] memory ms;
         if (count != 0) {
             ms = new Member[](count);
             for (uint256 i = 0; i < count; ++i) {
                 AssignmentSeat memory seat = CUSTODY.assignmentSeat(r.assignmentID, i);
-                Member memory m = _compactMember(seat);
+                Member memory m = _compactMember(seat, standing);
                 if (m.id == 0) return VRCodec.packStatus(VRC.STATUS_NOT_MINE);
                 ms[i] = m;
             }
@@ -205,7 +207,9 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
             }
             ms = new Member[](f.length);
             for (uint256 i = 0; i < f.length; ++i) {
-                Member memory m = _member(f[i], eids[i]);
+                Member memory m = standing
+                    ? _standingMember(resultId, f[i], eids[i])
+                    : _member(f[i], eids[i]);
                 if (m.id == 0) return VRCodec.packStatus(VRC.STATUS_NOT_MINE);
                 ms[i] = m;
             }
@@ -219,7 +223,21 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
         return VRCodec.packOutput(h, ms);
     }
 
-    function _compactMember(AssignmentSeat memory seat) private view returns (Member memory m) {
+    function _compactMember(AssignmentSeat memory seat, bool standing) private view returns (Member memory m) {
+        if (standing) {
+            return Member(
+                seat.binding.id,
+                seat.binding.generation,
+                seat.weight,
+                seat.rawWeight,
+                seat.binding.rootNode,
+                seat.binding.rootKeyHash,
+                seat.binding.evmNode,
+                seat.binding.evmKeyHash,
+                seat.binding.payee,
+                seat.memberDigest
+            );
+        }
         ElectionStorage.Frozen memory f = ElectionStorage.Frozen(
             seat.binding.id, seat.binding.generation, seat.weight, seat.rawWeight, seat.bindingHash
         );
@@ -234,6 +252,27 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
         b.rawWeight = seat.rawWeight;
         b.exposureDigest = seat.memberDigest;
         return b;
+    }
+
+    function _standingMember(bytes32 resultId, ElectionStorage.Frozen memory f, bytes32 exposureId)
+        private
+        view
+        returns (Member memory)
+    {
+        Binding memory b = IVR(VR).binding(ELECTION.frozenStandingBinding(resultId, f.id));
+        bytes32 md = CUSTODY.exposureMemberDigest(exposureId);
+        return Member(
+            f.id,
+            f.generation,
+            f.weight,
+            f.raw,
+            b.rootNodeWord,
+            b.rootKeyHash,
+            b.evmNodeWord,
+            b.evmKeyHash,
+            b.payee,
+            md != bytes32(0) ? md : keccak256(abi.encode(CUSTODY.exposureLots(exposureId)))
+        );
     }
 
     /// @dev One frozen member as VR's member words: the quantized and raw weights and the exposure's frozen key hashes and operator payee
@@ -299,6 +338,16 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
     /// reported as `ParkSkipped`) and the records still reach custody.
     function onRecords(uint64 fromIndex, uint32 count) external onlyVR {
         uint64 end = fromIndex + count;
+        if (!VRStandingView.enabled(VR)) _parkForRecords(fromIndex, end);
+        uint64 cursor = CUSTODY.recordCursor();
+        if (cursor >= end) return;
+        (,,, uint32 maxBatch) = CUSTODY.limits();
+        uint64 n = end - cursor;
+        if (n > maxBatch) n = maxBatch;
+        CUSTODY.applyRootRecords(uint32(n));
+    }
+
+    function _parkForRecords(uint64 fromIndex, uint64 end) private {
         IVRRecordSource seal = IVRRecordSource(VRC.SEAL_REGISTRY);
         for (uint64 i = fromIndex; i < end; ++i) {
             VRRecord memory r = seal.recordAt(i);
@@ -321,12 +370,6 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
                 }
             }
         }
-        uint64 cursor = CUSTODY.recordCursor();
-        if (cursor >= end) return;
-        (,,, uint32 maxBatch) = CUSTODY.limits();
-        uint64 n = end - cursor;
-        if (n > maxBatch) n = maxBatch;
-        CUSTODY.applyRootRecords(uint32(n));
     }
 
     /// @dev Economic policy stays in `GovernanceParams` under the multisig.

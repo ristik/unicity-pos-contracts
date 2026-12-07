@@ -30,6 +30,8 @@ import {Selection} from "./Selection.sol";
 import {SelectionEngine} from "./SelectionEngine.sol";
 import {EligibilityReader} from "./EligibilityReader.sol";
 import {VRC} from "../vr/VRConstants.sol";
+import {StandingConsent} from "../vr/StandingConsent.sol";
+import {IVRStanding, VRStandingView} from "../vr/VRStandingView.sol";
 
 /// @dev The one VR view the eligibility check reads (`ValidatorRegistry.bindingOf`).
 interface IVRBinding {
@@ -73,6 +75,7 @@ abstract contract ElectionStorage {
     bytes32 internal constant POPSET_DOMAIN = keccak256("unicity.p85.pop-set");
     bytes32 internal constant BINDINGS_DOMAIN = keccak256("unicity.p85.frozen-bindings");
     bytes32 internal constant PRIMARY_DOMAIN = keccak256("unicity.p85.primary-commitment");
+    bytes32 internal constant STANDING_PRIMARY_DOMAIN = keccak256("UNICITY_P85_STANDING_PRIMARY_V1");
     bytes32 internal constant K_DOMAIN = keccak256("unicity.p85.recovery-authorization");
     bytes32 internal constant CONTRACTS_DOMAIN = keccak256("unicity.p85.contracts");
     /// @dev The profile's fixed privileged caller (ureth `SYSTEM_CALLER`), the address the mandatory hook calls from.
@@ -186,7 +189,7 @@ abstract contract ElectionStorage {
         bytes32 contractsDigest; // the module addresses and code hashes
         bytes32 snapshotDigest;
         bytes32 assignmentID;
-        bytes32 popSetDigest;
+        bytes32 popSetDigest; // standing roster fold on standing-consent chains
         bool published; // the last word packs, from the low-order byte: published (1), popCount (4), attempt (8)
         uint32 popCount;
         uint64 attempt; // the election attempt that produced the result (the root's own attempt number is another count)
@@ -279,6 +282,7 @@ abstract contract ElectionStorage {
     /// generation). `_eligible` skips an identity whose delegation is not its VR binding, so a misaligned identity is never selected and
     /// cannot hold up rotations. Appended last: no slot moves.
     address internal registry;
+    mapping(bytes32 => mapping(uint64 => bytes32)) public frozenStandingBinding;
     /// @dev #1303 (design 3.7.4 on the PoS stack): the root progress until which an identity is not eligible, written by `parkExpired` from an
     /// ordered Expired OutputRejected of one of this module's results. Future eligibility only: frozen results, exposures, retirement and
     /// claims are untouched. Appended last: no slot moves.
@@ -639,7 +643,8 @@ contract ElectionPolicy is ElectionStorage {
     {
         if (msg.sender != address(this)) revert NotSelf();
         Continuity.Member[] memory o = reader.committed(predecessor);
-        (Cand[] memory c, bytes32 digest) = _eligible(_snapshotSeed(origin, p, t, predecessor), p);
+        bool standing = VRStandingView.enabled(registry);
+        (Cand[] memory c, bytes32 digest) = _eligible(_snapshotSeed(origin, p, t, predecessor), p, standing);
         Selection.Entry[] memory e = new Selection.Entry[](c.length);
         for (uint256 i = 0; i < c.length; ++i) {
             e[i] = Selection.Entry(c[i].id, c[i].binding, c[i].weight);
@@ -670,6 +675,7 @@ contract ElectionPolicy is ElectionStorage {
         bytes32 evmKeyHash;
         address payee;
         uint256[] lots;
+        bytes32 consentDigest;
     }
 
     function _reserve(
@@ -700,6 +706,7 @@ contract ElectionPolicy is ElectionStorage {
             in_.evmEpoch = evmEpoch + 1;
         }
         uint256 k = 0;
+        bytes32 roster;
         for (uint256 i = 0; i < chosen.length; ++i) {
             while (c[k].id != chosen[i].id) ++k;
             in_.members[i] = ReserveMember(
@@ -711,6 +718,10 @@ contract ElectionPolicy is ElectionStorage {
                 c[k].payee,
                 c[k].lots
             );
+            if (c[k].consentDigest != 0) {
+                if (roster == 0) roster = StandingConsent.ROSTER_DOMAIN;
+                roster = keccak256(abi.encode(roster, c[k].id, c[k].consentDigest));
+            }
         }
         try custody.reserveCandidate(in_) returns (bytes32) {}
         catch (bytes memory err) {
@@ -741,6 +752,10 @@ contract ElectionPolicy is ElectionStorage {
                         c[k].id, c[k].generation, chosen[i].weight, c[k].weight, c[k].bindingHash
                     )
                 );
+                if (roster != 0) {
+                    frozenStandingBinding[resultID][c[k].id] =
+                        _standingRef(_staged[c[k].id][c[k].generation]);
+                }
             }
         }
         _openPublication(resultID, in_.assignmentID, predecessor, digest);
@@ -750,6 +765,7 @@ contract ElectionPolicy is ElectionStorage {
         lastAttemptResult = resultID;
         openResult = resultID;
         emit ElectionOpened(resultID, attempt, in_.assignmentID, digest, origin);
+        if (roster != 0) this.publishStandingCandidate(resultID, roster);
         return Outcome.Reserved;
     }
 
@@ -832,7 +848,7 @@ contract ElectionPolicy is ElectionStorage {
     /// identity's current or staged root key (checked here, against this contract's staged bindings), whose EVM key custody registered,
     /// and principal of at least B_min with a positive assigned weight (the reader's weight checks). An identity parked past `p` (#1303) is
     /// skipped.
-    function _eligible(bytes32 seed, uint64 p)
+    function _eligible(bytes32 seed, uint64 p, bool standing)
         private
         view
         returns (Cand[] memory out, bytes32 digest)
@@ -842,7 +858,7 @@ contract ElectionPolicy is ElectionStorage {
         EligibilityReader.Delegated[] memory dl = new EligibilityReader.Delegated[](ps.length);
         uint256 n = 0;
         for (uint256 i = 0; i < ps.length; ++i) {
-            if (parkedUntil[ps[i].id] > p) continue;
+            if (!standing && parkedUntil[ps[i].id] > p) continue;
             Staged storage s = _staged[ps[i].id][ps[i].generation];
             if (s.bindingHash == bytes32(0)) continue;
             bytes32 rk = s.rootKeyHash;
@@ -852,7 +868,11 @@ contract ElectionPolicy is ElectionStorage {
             ) {
                 continue;
             }
-            if (registry != address(0) && !_vrAligned(ps[i].id, s.binding)) {
+            if (standing) {
+                bytes32 consent = _standingDigest(ps[i].id, ps[i].generation, s);
+                if (consent == 0) continue;
+                tmp[n].consentDigest = consent;
+            } else if (registry != address(0) && !_vrAligned(ps[i].id, s.binding)) {
                 continue;
             }
             tmp[n].id = ps[i].id;
@@ -880,6 +900,22 @@ contract ElectionPolicy is ElectionStorage {
             out[i].lots = w[i].lots;
             out[i].binding = w[i].binding;
         }
+    }
+
+    function _standingDigest(uint64 id, uint64 generation, Staged storage s)
+        private
+        view
+        returns (bytes32 digest)
+    {
+        bytes32 ref = _standingRef(s);
+        (, digest) = IVRStanding(registry).liveStandingConsent(id, generation, ref, true);
+        if (digest == 0) (, digest) = IVRStanding(registry).liveStandingConsent(id, generation, ref, false);
+    }
+
+    function _standingRef(Staged storage s) private view returns (bytes32) {
+        return keccak256(
+            abi.encode(s.binding.rootNodeID, s.rootKeyHash, s.binding.evmNodeID, s.evmKeyHash, s.binding.operatorPayee)
+        );
     }
 
     /// @dev The header every snapshot digest is folded from: network, chain, this module, origin, progress, UC time, policy snapshot,
@@ -953,6 +989,11 @@ contract ElectionPolicy is ElectionStorage {
         _publicationStep();
     }
 
+    function publishStandingCandidate(bytes32, bytes32) external {
+        if (msg.sender != address(this)) revert NotSelf();
+        _publicationStep();
+    }
+
     function coverageChanged(uint64) external {
         _publicationStep();
     }
@@ -970,7 +1011,7 @@ contract ElectionPolicy is ElectionStorage {
     }
 
     function _publicationStep() private returns (bytes memory) {
-        // The five selector-specific entry points forward only to the fixed publication implementation.
+        // The selector-specific entry points forward only to the fixed publication implementation.
         if (PUBLICATION_IMPL.codehash != PUBLICATION_CODE_HASH) revert ManifestMismatch();
         // forge-lint: disable-next-line(controlled-delegatecall)
         (bool ok, bytes memory ret) = PUBLICATION_IMPL.delegatecall(msg.data);
@@ -1047,6 +1088,7 @@ contract ElectionPublication is ElectionStorage {
         external
         whenInitialized
     {
+        if (VRStandingView.enabled(registry)) revert BadPossession(0);
         Result storage r = _results[resultID];
         Publication storage pub = _publications[resultID];
         if (r.state != ResultState.Reserved) revert NotReserved();
@@ -1090,19 +1132,29 @@ contract ElectionPublication is ElectionStorage {
     /// member is still eligible and fully covered by the unreleased lots of its exposure. A result that cannot be published stays
     /// reserved until the root orders its rejection. Publishing derives the primary commitment and writes the fixed proof slots.
     function finalizeCandidate(bytes32 resultID) external whenInitialized {
+        if (VRStandingView.enabled(registry)) revert BadPossession(0);
+        _finalize(resultID, false, 0);
+    }
+
+    function publishStandingCandidate(bytes32 resultID, bytes32 roster) external whenInitialized {
+        if (msg.sender != address(this)) revert NotSelf();
+        _finalize(resultID, true, roster);
+    }
+
+    function _finalize(bytes32 resultID, bool standing, bytes32 roster) private {
         Result storage r = _results[resultID];
         Publication storage pub = _publications[resultID];
         if (r.state != ResultState.Reserved) revert NotReserved();
         if (pub.published) revert AlreadyPublished();
         Frozen[] memory f = frozenMembers(resultID);
         if (pub.lost) revert CoverageLost();
-        if (pub.popCount != f.length) revert MissingProofs();
+        if (!standing && pub.popCount != f.length) revert MissingProofs();
         (uint8 asgState, bytes32 exposureDigest, bytes32 keyDigest) = reader.digests(r.assignmentID);
         if (asgState != 1 || reader.sessionState(resultID) != 1) revert SessionNotOpen();
         bool compact = custody.assignmentSeatCount(r.assignmentID) != 0;
         bytes32[] memory eids;
         if (!compact) eids = custody.assignmentExposures(r.assignmentID);
-        bytes32 popSet = POPSET_DOMAIN;
+        bytes32 popSet = standing ? roster : POPSET_DOMAIN;
         // the frozen delegation records (the root and EVM node ids, keys and payee of each member) are part of the commitment: the root
         // recomputes each member's binding hash from the identity record it is shown, so a renamed node is a different primary
         bytes32 bindings = BINDINGS_DOMAIN;
@@ -1115,20 +1167,24 @@ contract ElectionPublication is ElectionStorage {
                     f[i].generation,
                     f[i].raw,
                     custody.assignmentSeat(r.assignmentID, i).lotID,
-                    true
+                    !standing
                 )
-                : reader.covered(f[i].id, f[i].generation, f[i].raw, eids[i]);
+                : standing
+                    ? reader.stillCovered(f[i].id, f[i].generation, f[i].raw, eids[i])
+                    : reader.covered(f[i].id, f[i].generation, f[i].raw, eids[i]);
             if (!covered) {
                 revert NotCovered(f[i].id);
             }
-            popSet = keccak256(abi.encode(popSet, f[i].id, _popHashes[resultID][f[i].id]));
+            if (!standing) {
+                popSet = keccak256(abi.encode(popSet, f[i].id, _popHashes[resultID][f[i].id]));
+            }
             bindings = keccak256(abi.encode(bindings, f[i].id, f[i].bindingHash));
         }
         // forge-lint: disable-end(calls-loop)
         pub.popSetDigest = popSet;
         pub.primaryHash = keccak256(
             abi.encode(
-                PRIMARY_DOMAIN,
+                standing ? STANDING_PRIMARY_DOMAIN : PRIMARY_DOMAIN,
                 network,
                 block.chainid,
                 address(custody),
@@ -1181,6 +1237,7 @@ contract ElectionPublication is ElectionStorage {
     /// stored assignment PoP. Parking only delays future eligibility, by `PARK_PERIOD` from `p`. A foreign or unknown result changes nothing.
     function parkExpired(bytes32 resultID, uint16 readyBitmap, uint64 p) external whenInitialized {
         if (msg.sender != hookCaller) revert NotSystem();
+        if (VRStandingView.enabled(registry)) return;
         Result storage r = _results[resultID];
         if (r.assignmentID == bytes32(0) || _parkedFor[resultID]) return;
         _parkedFor[resultID] = true;
@@ -1208,6 +1265,7 @@ contract ElectionPublication is ElectionStorage {
     /// independent of `parkExpired`. Bits at or beyond the frozen length are ignored. Only `_eligible` reads the park.
     function parkMissed(bytes32 resultID, uint16 missedBitmap, uint64 p) external whenInitialized {
         if (msg.sender != hookCaller) revert NotSystem();
+        if (VRStandingView.enabled(registry)) return;
         if (!_publications[resultID].published || _missedFor[resultID]) return;
         _missedFor[resultID] = true;
         Frozen[] memory f = frozenMembers(resultID);
