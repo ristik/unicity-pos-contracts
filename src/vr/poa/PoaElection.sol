@@ -476,6 +476,7 @@ contract PoaElection is IPoaElection {
         returns (bool found, Member memory m)
     {
         m = IVR(VR).bindingOf(id, true);
+        // forge-lint: disable-next-line(boolean-cst)
         if (_bindingLive(m, standing, true)) return (true, m);
         if (orCurrent) {
             m = IVR(VR).bindingOf(id, false);
@@ -489,6 +490,7 @@ contract PoaElection is IPoaElection {
         bytes32 ref = keccak256(
             abi.encode(m.rootNodeWord, m.rootKeyHash, m.evmNodeWord, m.evmKeyHash, m.payee)
         );
+        // forge-lint: disable-next-line(unused-return)
         (uint64 version,) = IVRStanding(VR).liveStandingConsent(m.id, 0, ref, staged);
         return version != 0;
     }

@@ -128,8 +128,11 @@ contract VRRepairFacet is VRShared {
             if ($.holders[0].holder != custody || custody.codehash != $.holders[0].holderCodeHash) {
                 revert StepFailed();
             }
+            // custody is the pinned holder checked by code hash above, so its return data is trusted
+            // forge-lint: disable-start(return-bomb)
             bytes32[] memory lots =
                 IVRNativeCustody(custody).reserveNative{gas: CAP_ELECT}(rid, attempt, ms);
+            // forge-lint: disable-end(return-bomb)
             if (lots.length != ms.length) revert StepFailed();
             for (uint256 i = 0; i < ms.length; ++i) {
                 ms[i].exposureDigest = lots[i];

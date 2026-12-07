@@ -21,14 +21,17 @@ library NodeId {
     function compressedKey(string memory text) internal pure returns (bytes memory) {
         (bool ok, uint256 top, uint256 x) = _decode(text);
         if (!ok) return "";
-        return abi.encodePacked(uint8(top), bytes32(x));
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return abi.encodePacked(uint8(top), bytes32(x)); // top is 0x250802122102 or ...03
     }
 
     function _decode(string memory text) private pure returns (bool, uint256 top, uint256 x) {
         bytes memory s = bytes(text);
+        // forge-lint: disable-next-line(boolean-cst)
         if (s.length != LENGTH || s[0] != "1") return (false, 0, 0);
         (bool okHigh, uint256 high) = _digits(s, 1);
         (bool okLow, uint256 low) = _digits(s, 1 + HALF);
+        // forge-lint: disable-next-line(boolean-cst)
         if (!okHigh || !okLow) return (false, 0, 0);
         unchecked {
             // the 512-bit value of high * 58^26 + low

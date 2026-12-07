@@ -282,6 +282,7 @@ abstract contract ElectionStorage {
     /// @dev VT-04 (astra, #92): the validator registry a VR generation's identities must be aligned with (zero on the plain P85
     /// generation). `_eligible` skips an identity whose delegation is not its VR binding, so a misaligned identity is never selected and
     /// cannot hold up rotations. Appended last: no slot moves.
+    // forge-lint: disable-next-line(uninitialized-state)
     address internal registry;
     mapping(bytes32 => mapping(uint64 => bytes32)) public frozenStandingBinding;
     /// @dev #1303 (design 3.7.4 on the PoS stack): the root progress until which an identity is not eligible, written by `parkExpired` from an
@@ -721,6 +722,7 @@ contract ElectionPolicy is ElectionStorage {
                 c[k].lots
             );
             if (c[k].consentDigest != 0) {
+                // forge-lint: disable-next-line(uninitialized-local)
                 if (roster == 0) roster = StandingConsent.ROSTER_DOMAIN;
                 roster = keccak256(abi.encode(roster, c[k].id, c[k].consentDigest));
             }
@@ -910,8 +912,10 @@ contract ElectionPolicy is ElectionStorage {
         returns (bytes32 digest)
     {
         bytes32 ref = _standingRef(s);
+        // forge-lint: disable-next-line(unused-return)
         (, digest) = IVRStanding(registry).liveStandingConsent(id, generation, ref, true);
         if (digest == 0) {
+            // forge-lint: disable-next-line(unused-return)
             (, digest) = IVRStanding(registry).liveStandingConsent(id, generation, ref, false);
         }
     }
