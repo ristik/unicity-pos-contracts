@@ -75,7 +75,8 @@ abstract contract ElectionStorage {
     bytes32 internal constant POPSET_DOMAIN = keccak256("unicity.p85.pop-set");
     bytes32 internal constant BINDINGS_DOMAIN = keccak256("unicity.p85.frozen-bindings");
     bytes32 internal constant PRIMARY_DOMAIN = keccak256("unicity.p85.primary-commitment");
-    bytes32 internal constant STANDING_PRIMARY_DOMAIN = keccak256("UNICITY_P85_STANDING_PRIMARY_V1");
+    bytes32 internal constant STANDING_PRIMARY_DOMAIN =
+        keccak256("UNICITY_P85_STANDING_PRIMARY_V1");
     bytes32 internal constant K_DOMAIN = keccak256("unicity.p85.recovery-authorization");
     bytes32 internal constant CONTRACTS_DOMAIN = keccak256("unicity.p85.contracts");
     /// @dev The profile's fixed privileged caller (ureth `SYSTEM_CALLER`), the address the mandatory hook calls from.
@@ -644,7 +645,8 @@ contract ElectionPolicy is ElectionStorage {
         if (msg.sender != address(this)) revert NotSelf();
         Continuity.Member[] memory o = reader.committed(predecessor);
         bool standing = VRStandingView.enabled(registry);
-        (Cand[] memory c, bytes32 digest) = _eligible(_snapshotSeed(origin, p, t, predecessor), p, standing);
+        (Cand[] memory c, bytes32 digest) =
+            _eligible(_snapshotSeed(origin, p, t, predecessor), p, standing);
         Selection.Entry[] memory e = new Selection.Entry[](c.length);
         for (uint256 i = 0; i < c.length; ++i) {
             e[i] = Selection.Entry(c[i].id, c[i].binding, c[i].weight);
@@ -909,12 +911,20 @@ contract ElectionPolicy is ElectionStorage {
     {
         bytes32 ref = _standingRef(s);
         (, digest) = IVRStanding(registry).liveStandingConsent(id, generation, ref, true);
-        if (digest == 0) (, digest) = IVRStanding(registry).liveStandingConsent(id, generation, ref, false);
+        if (digest == 0) {
+            (, digest) = IVRStanding(registry).liveStandingConsent(id, generation, ref, false);
+        }
     }
 
     function _standingRef(Staged storage s) private view returns (bytes32) {
         return keccak256(
-            abi.encode(s.binding.rootNodeID, s.rootKeyHash, s.binding.evmNodeID, s.evmKeyHash, s.binding.operatorPayee)
+            abi.encode(
+                s.binding.rootNodeID,
+                s.rootKeyHash,
+                s.binding.evmNodeID,
+                s.evmKeyHash,
+                s.binding.operatorPayee
+            )
         );
     }
 

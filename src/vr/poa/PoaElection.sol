@@ -486,7 +486,9 @@ contract PoaElection is IPoaElection {
     function _bindingLive(Member memory m, bool standing, bool staged) private view returns (bool) {
         if (m.rootKeyHash == 0) return false;
         if (!standing) return true;
-        bytes32 ref = keccak256(abi.encode(m.rootNodeWord, m.rootKeyHash, m.evmNodeWord, m.evmKeyHash, m.payee));
+        bytes32 ref = keccak256(
+            abi.encode(m.rootNodeWord, m.rootKeyHash, m.evmNodeWord, m.evmKeyHash, m.payee)
+        );
         (uint64 version,) = IVRStanding(VR).liveStandingConsent(m.id, 0, ref, staged);
         return version != 0;
     }
@@ -577,7 +579,9 @@ contract PoaElection is IPoaElection {
         for (uint256 i = 0; i < nq && nj < 2; ++i) {
             uint64 id = _queue[i];
             Entry memory e = _entries[id];
-            if (e.state != ADMITTED && (standing || e.state != PARKED || !_parkOver(e, p))) continue;
+            if (e.state != ADMITTED && (standing || e.state != PARKED || !_parkOver(e, p))) {
+                continue;
+            }
             (bool has, Member memory w) = _bindingWords(id, true, standing);
             if (!has) continue;
             two[nj++] = PoaComposer.Candidate(id, _binding(w));

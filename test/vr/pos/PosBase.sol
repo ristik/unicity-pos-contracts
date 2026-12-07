@@ -132,7 +132,13 @@ abstract contract PosBase is P85Flow {
     }
 
     /// @dev VR admits canonical peer IDs only, and custody names the same nodes.
-    function nodeWord(string memory prefix, uint256 i) internal pure virtual override returns (bytes32) {
+    function nodeWord(string memory prefix, uint256 i)
+        internal
+        pure
+        virtual
+        override
+        returns (bytes32)
+    {
         return keccak256(
             bytes(
                 NodeIdText.peerId(

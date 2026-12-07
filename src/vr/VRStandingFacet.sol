@@ -14,7 +14,9 @@ contract VRStandingFacet is VRShared {
     error WrongCustodyGeneration();
     error WrongOfferVersion();
 
-    event StandingIdAllocated(address indexed owner, uint64 indexed allocationNonce, uint64 indexed id);
+    event StandingIdAllocated(
+        address indexed owner, uint64 indexed allocationNonce, uint64 indexed id
+    );
     event StandingBindingOffered(uint64 indexed id, uint64 indexed version, bytes32 digest);
     event StandingBindingPaused(uint64 indexed id, uint64 indexed version);
 
@@ -26,11 +28,18 @@ contract VRStandingFacet is VRShared {
     }
 
     /// Allocating an ID claims no keys and does not create an eligible binding.
-    function allocateStandingId(uint64 allocationNonce) external standingEnabled locked returns (uint64 id) {
+    function allocateStandingId(uint64 allocationNonce)
+        external
+        standingEnabled
+        locked
+        returns (uint64 id)
+    {
         VRLayout.VRStorage storage $ = VRLayout.load();
         id = $.allocated[msg.sender][allocationNonce];
         if (id != 0) return id;
-        if (allocationNonce != $.registrationNonce[msg.sender]) revert RegistrationRefused(REG_NONCE);
+        if (allocationNonce != $.registrationNonce[msg.sender]) {
+            revert RegistrationRefused(REG_NONCE);
+        }
         id = ++$.counters.identityCount;
         $.allocated[msg.sender][allocationNonce] = id;
         $.registrationNonce[msg.sender] = allocationNonce + 1;
@@ -63,7 +72,9 @@ contract VRStandingFacet is VRShared {
         }
         uint64 version = state.version + 1;
         bytes32 digest = StandingConsent.digest(
-            $.standing, StandingConsent.Offer(msg.sender, id, custodyGeneration, version, r.nonce, action), r
+            $.standing,
+            StandingConsent.Offer(msg.sender, id, custodyGeneration, version, r.nonce, action),
+            r
         );
         uint8 errorCode = _shape(r.rootNodeID, r.rootKey, r.evmNodeID, r.evmKey, r.payee);
         if (errorCode != 0) revert RegistrationRefused(errorCode);
@@ -112,12 +123,21 @@ contract VRStandingFacet is VRShared {
             bytes32 message = StandingConsent.digest(
                 $.standing,
                 StandingConsent.Offer(
-                    identity.owner, id, prior.custodyGeneration, version, state.nonce, StandingConsent.PAUSE
+                    identity.owner,
+                    id,
+                    prior.custodyGeneration,
+                    version,
+                    state.nonce,
+                    StandingConsent.PAUSE
                 ),
                 Registration(b.rootNodeID, b.rootKey, b.evmNodeID, b.evmKey, b.payee, state.nonce)
             );
             address signer = KeyLib.recover(message, signature);
-            if (signer == address(0) || (signer != KeyLib.toAddress(b.rootKey) && signer != KeyLib.toAddress(b.evmKey))) {
+            if (
+                signer == address(0)
+                    || (signer != KeyLib.toAddress(b.rootKey)
+                        && signer != KeyLib.toAddress(b.evmKey))
+            ) {
                 revert RegistrationRefused(REG_BAD_POP);
             }
         }
@@ -149,12 +169,12 @@ contract VRStandingFacet is VRShared {
         return VRLayout.load().offers[id][version];
     }
 
-    function liveStandingConsent(uint64 id, uint64 custodyGeneration, bytes32 bindingRef, bool staged)
-        external
-        view
-        standingEnabled
-        returns (uint64 version, bytes32 digest)
-    {
+    function liveStandingConsent(
+        uint64 id,
+        uint64 custodyGeneration,
+        bytes32 bindingRef,
+        bool staged
+    ) external view standingEnabled returns (uint64 version, bytes32 digest) {
         version = _liveStanding(id, custodyGeneration, bindingRef, staged);
         digest = VRLayout.load().offers[id][version].digest;
     }

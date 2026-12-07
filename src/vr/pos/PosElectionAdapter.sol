@@ -165,7 +165,9 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
         if (err != VRCodec.OK) revert BadArgument();
         ElectionStorage.Outcome o = ELECTION.elect(c.origin);
         if (o == ElectionStorage.Outcome.Reserved) {
-            return VRCodec.packElect(VRC.ELECT_RESERVED, VRStandingView.enabled(VR), ELECTION.lastAttemptResult());
+            return VRCodec.packElect(
+                VRC.ELECT_RESERVED, VRStandingView.enabled(VR), ELECTION.lastAttemptResult()
+            );
         }
         if (o == ElectionStorage.Outcome.NotDue) {
             return VRCodec.packElect(VRC.ELECT_NOT_DUE, false, 0);
@@ -207,9 +209,8 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
             }
             ms = new Member[](f.length);
             for (uint256 i = 0; i < f.length; ++i) {
-                Member memory m = standing
-                    ? _standingMember(resultId, f[i], eids[i])
-                    : _member(f[i], eids[i]);
+                Member memory m =
+                    standing ? _standingMember(resultId, f[i], eids[i]) : _member(f[i], eids[i]);
                 if (m.id == 0) return VRCodec.packStatus(VRC.STATUS_NOT_MINE);
                 ms[i] = m;
             }
@@ -223,7 +224,11 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
         return VRCodec.packOutput(h, ms);
     }
 
-    function _compactMember(AssignmentSeat memory seat, bool standing) private view returns (Member memory m) {
+    function _compactMember(AssignmentSeat memory seat, bool standing)
+        private
+        view
+        returns (Member memory m)
+    {
         if (standing) {
             return Member(
                 seat.binding.id,

@@ -33,7 +33,8 @@ contract StandingRegistryHarness {
 
 contract StandingConsentTest is Test {
     function test_sharedStandingConsentVectors() public view {
-        string memory json = vm.readFile(string.concat(vm.projectRoot(), "/test/vr/fixtures/encoding.json"));
+        string memory json =
+            vm.readFile(string.concat(vm.projectRoot(), "/test/vr/fixtures/encoding.json"));
         string[] memory ops = abi.decode(vm.parseJson(json, ".vectors[*].op"), (string[]));
         uint256 n;
         for (uint256 i = 0; i < ops.length; ++i) {
@@ -46,7 +47,8 @@ contract StandingConsentTest is Test {
     }
 
     function test_registerRotateResumeAndRefuseReplay() public {
-        string memory json = vm.readFile(string.concat(vm.projectRoot(), "/test/vr/fixtures/encoding.json"));
+        string memory json =
+            vm.readFile(string.concat(vm.projectRoot(), "/test/vr/fixtures/encoding.json"));
         string[] memory ops = abi.decode(vm.parseJson(json, ".vectors[*].op"), (string[]));
         VRStandingFacet registry;
         for (uint256 i = 0; i < ops.length; ++i) {
@@ -114,7 +116,8 @@ contract StandingConsentTest is Test {
         d.election = vm.parseJsonAddress(json, string.concat(input, ".election"));
         o.owner = vm.parseJsonAddress(json, string.concat(input, ".owner"));
         o.id = uint64(vm.parseJsonUint(json, string.concat(input, ".id")));
-        o.custodyGeneration = uint64(vm.parseJsonUint(json, string.concat(input, ".custodyGeneration")));
+        o.custodyGeneration =
+            uint64(vm.parseJsonUint(json, string.concat(input, ".custodyGeneration")));
         o.version = uint64(vm.parseJsonUint(json, string.concat(input, ".version")));
         o.nonce = uint64(vm.parseJsonUint(json, string.concat(input, ".actionNonce")));
         o.action = uint8(vm.parseJsonUint(json, string.concat(input, ".action")));

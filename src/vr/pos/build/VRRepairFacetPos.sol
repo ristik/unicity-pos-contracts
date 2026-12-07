@@ -38,8 +38,10 @@ contract VRRepairFacetPos is VRSharedPos {
 
     /// @notice The registry-native output (VR's `elect`, under its lock, with the module Faulted or Stalled).
     function electNative(bytes32 origin, uint64 p) external returns (uint8) {
-        if (address(this) == SELF || _tload(LOCK_SLOT) != 1
-            || (msg.sender != VRC.SYSTEM_CALLER && msg.sender != address(this))) revert NotSelf();
+        if (
+            address(this) == SELF || _tload(LOCK_SLOT) != 1
+                || (msg.sender != VRC.SYSTEM_CALLER && msg.sender != address(this))
+        ) revert NotSelf();
         return _electNative(origin, p);
     }
 
@@ -129,9 +131,12 @@ contract VRRepairFacetPos is VRSharedPos {
             if ($.holders[0].holder != custody || custody.codehash != $.holders[0].holderCodeHash) {
                 revert StepFailed();
             }
-            bytes32[] memory lots = IVRNativeCustody(custody).reserveNative{gas: CAP_ELECT}(rid, attempt, ms);
+            bytes32[] memory lots =
+                IVRNativeCustody(custody).reserveNative{gas: CAP_ELECT}(rid, attempt, ms);
             if (lots.length != ms.length) revert StepFailed();
-            for (uint256 i = 0; i < ms.length; ++i) ms[i].exposureDigest = lots[i];
+            for (uint256 i = 0; i < ms.length; ++i) {
+                ms[i].exposureDigest = lots[i];
+            }
         }
         _publish(rid, $.outputs[rid], ms);
         return VRC.ELECT_RESERVED;
