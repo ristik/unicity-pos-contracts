@@ -46,7 +46,8 @@ contract PosFactory {
         ElectionParams electionParams;
         Policy policy;
         // #1297/#1298 deployment immutables (UC seconds): the post-term report window (W plus the reporting and inclusion margin) and the
-        // settlement margin. Production 648,000 and 43,200; resettable testnet 1,800 and 1,800. The policy's timeFloor covers both.
+        // settlement margin. Production 14 days + 12 hours and 12 hours; testnet 1,800 and 1,800 seconds.
+        // The policy's timeFloor covers both.
         uint64 reportWindow;
         uint64 settlementMargin;
         uint128 rewardRate; // the genesis operator reward rate, base units per 1,000 progress units (T8)
