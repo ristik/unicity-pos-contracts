@@ -8,6 +8,7 @@ import {PoaElection} from "../src/vr/poa/PoaElection.sol";
 import {PoaComposerEngine} from "../src/vr/poa/PoaComposer.sol";
 import {VRC} from "../src/vr/VRConstants.sol";
 import {VRCodec} from "../src/vr/VRCodec.sol";
+import {StandingConsent} from "../src/vr/StandingConsent.sol";
 import {Registration, FeeSet, IVR} from "../src/vr/VRTypes.sol";
 
 /// @notice The VR generation's contracts genesis (VT-14, bft-core#1158; design section 2.1 "Genesis consistency"): the ValidatorRegistry
@@ -33,6 +34,7 @@ contract VRGenesis is Script {
     address internal constant POA = address(uint160((uint256(0xff) << 152) | 0x07));
     address internal constant COMPOSER = address(uint160((uint256(0xff) << 152) | 0x08));
     address internal constant MULTISIG = address(uint160((uint256(0xff) << 152) | 0x09));
+    address internal constant STANDING_FACET = address(uint160((uint256(0xff) << 152) | 0x0a));
 
     string internal constant FORMAT = "unicity.vr.genesis-input.v1";
 
@@ -83,6 +85,7 @@ contract VRGenesis is Script {
         g.governanceFacet = GOV_FACET;
         g.repairFacet = REPAIR_FACET;
         g.recordsFacet = RECORDS_FACET;
+        _standingGenesis(g, json, address(0), address(0));
         _deployTo("ValidatorRegistry.sol:ValidatorRegistry", abi.encode(g), VR_ADDR);
         _check(g);
 
@@ -98,6 +101,7 @@ contract VRGenesis is Script {
         vm.serializeBytes32(d, "repairFacetCodeHash", REPAIR_FACET.codehash);
         vm.serializeAddress(d, "recordsFacet", RECORDS_FACET);
         vm.serializeBytes32(d, "recordsFacetCodeHash", RECORDS_FACET.codehash);
+        _serializeStanding(d, g);
         vm.serializeAddress(d, "module", POA);
         vm.serializeBytes32(d, "moduleCodeHash", POA.codehash);
         vm.serializeBytes32(d, "moduleTag", PoaElection(POA).TAG());
@@ -111,6 +115,39 @@ contract VRGenesis is Script {
         string memory dep = vm.serializeUint(d, "members", _members(g).length);
         vm.writeJson(dep, string.concat(out, "/deployment.json"));
         vm.dumpState(string.concat(out, "/state.json"));
+    }
+
+    function _standingGenesis(
+        ValidatorRegistry.Genesis memory g,
+        string memory json,
+        address custody,
+        address election
+    ) internal {
+        if (!vm.keyExistsJson(json, ".standingConsent")) return;
+        require(STANDING_FACET.code.length == 0, "VR genesis: standing facet address is taken");
+        _deployTo("VRStandingFacet.sol:VRStandingFacet", STANDING_FACET);
+        g.standingFacet = STANDING_FACET;
+        g.rootNetwork = uint64(vm.parseJsonUint(json, ".standingConsent.rootNetwork"));
+        g.rootGenesis = vm.parseJsonBytes32(json, ".standingConsent.rootGenesis");
+        g.custody = custody;
+        g.election = election;
+        for (uint256 i = 0; i < g.identities.length; ++i) {
+            string memory p = string.concat(".standingConsent.proofs[", vm.toString(i), "]");
+            g.identities[i].standingOwnerProof = vm.parseJsonBytes(json, string.concat(p, ".owner"));
+            g.identities[i].standingProofs = StandingConsent.Proofs(
+                vm.parseJsonBytes(json, string.concat(p, ".root")),
+                vm.parseJsonBytes(json, string.concat(p, ".evm")),
+                vm.parseJsonBytes(json, string.concat(p, ".rootTransport")),
+                vm.parseJsonBytes(json, string.concat(p, ".evmTransport"))
+            );
+        }
+    }
+
+    function _serializeStanding(string memory d, ValidatorRegistry.Genesis memory g) internal {
+        if (g.standingFacet != address(0)) {
+            vm.serializeAddress(d, "standingFacet", g.standingFacet);
+            vm.serializeBytes32(d, "standingFacetCodeHash", g.standingFacet.codehash);
+        }
     }
 
     /// @dev Runs the artifact's constructor AT `where` (so `address(this)` and every immutable naming it are the genesis address) and

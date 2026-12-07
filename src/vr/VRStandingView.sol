@@ -9,6 +9,7 @@ interface IVRStanding {
         returns (uint64 version, bytes32 digest);
     function admitsCustody(uint64 id, address owner, bytes32 rootKeyHash) external view returns (bool);
     function cancelStandingLifetime(uint64 id) external;
+    function transferStandingOwner(uint64 id, address currentOwner, address newOwner) external;
 }
 
 library VRStandingView {

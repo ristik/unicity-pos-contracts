@@ -106,6 +106,11 @@ contract VRPosGenesis is VRGenesis {
         g.governanceFacet = GOV_FACET;
         g.repairFacet = REPAIR_FACET;
         g.recordsFacet = RECORDS_FACET;
+        _standingGenesis(g, json, custody, election);
+        if (g.standingFacet != address(0)) {
+            require(g.rootNetwork == vm.parseJsonUint(json, ".pos.rootNetwork"), "VR PoS genesis: standing network");
+            require(g.rootGenesis == vm.parseJsonBytes32(json, ".pos.rootGenesis"), "VR PoS genesis: standing root genesis");
+        }
         _deployTo("ValidatorRegistryPos.sol:ValidatorRegistryPos", abi.encode(g), VR_ADDR);
         _checkPos(g, custody);
 
@@ -121,6 +126,7 @@ contract VRPosGenesis is VRGenesis {
         vm.serializeBytes32(d, "repairFacetCodeHash", REPAIR_FACET.codehash);
         vm.serializeAddress(d, "recordsFacet", RECORDS_FACET);
         vm.serializeBytes32(d, "recordsFacetCodeHash", RECORDS_FACET.codehash);
+        _serializeStanding(d, g);
         vm.serializeAddress(d, "module", ADAPTER);
         vm.serializeBytes32(d, "moduleCodeHash", ADAPTER.codehash);
         vm.serializeBytes32(d, "moduleTag", PosElectionAdapter(ADAPTER).TAG());

@@ -179,4 +179,16 @@ contract VRStandingFacet is VRShared {
         if (msg.sender != caller) revert NotSource();
         _cancelStanding(id);
     }
+
+    function transferStandingOwner(uint64 id, address currentOwner, address newOwner)
+        external
+        standingEnabled
+        locked
+    {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        if (msg.sender != $.standing.custody) revert NotSource();
+        if ($.identities[id].owner != currentOwner || newOwner == address(0)) revert NotOwner();
+        _cancelStanding(id);
+        $.identities[id].owner = newOwner;
+    }
 }

@@ -653,6 +653,7 @@ contract ValidatorRegistry is VRShared {
                 || msg.sig == VRStandingFacet.liveStandingConsent.selector
                 || msg.sig == VRStandingFacet.admitsCustody.selector
                 || msg.sig == VRStandingFacet.cancelStandingLifetime.selector
+                || msg.sig == VRStandingFacet.transferStandingOwner.selector
         ) {
             f = STANDING_FACET;
             h = STANDING_FACET_HASH;

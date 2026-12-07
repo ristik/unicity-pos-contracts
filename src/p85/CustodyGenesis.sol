@@ -379,6 +379,12 @@ contract CustodyGenesis is CustodyStorage {
         if (bits == 0) revert NotNominated();
         r.given |= bits;
         if (r.given != r.required) return;
+        if (
+            p.owner != r.newOwner && deploymentDomain != address(this)
+                && VRStandingView.enabled(deploymentDomain)
+        ) {
+            IVRStanding(deploymentDomain).transferStandingOwner(id, p.owner, r.newOwner);
+        }
         p.owner = r.newOwner;
         p.withdrawal = r.newWithdrawal;
         p.roleNonce++;
