@@ -181,7 +181,16 @@ contract VRRecordsFacetPos is VRSharedPos {
             VRLayout.Identity storage idn = $.identities[s.id];
             idn.generation = s.generation;
             idn.currentRef = s.bindingRef;
-            if (idn.stagedRef == s.bindingRef) idn.stagedRef = 0;
+            if ($.standing.registry != address(0)) {
+                VRLayout.ConsentState storage consent = $.consent[s.id];
+                consent.current = $.outputConsent[rid][s.id];
+                if (consent.current == consent.staged) {
+                    consent.staged = 0;
+                    idn.stagedRef = 0;
+                }
+            } else if (idn.stagedRef == s.bindingRef) {
+                idn.stagedRef = 0;
+            }
         }
         $.committeeDigest = digest;
     }

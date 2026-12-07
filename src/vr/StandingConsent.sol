@@ -8,6 +8,7 @@ import {Registration} from "./VRTypes.sol";
 /// @dev Standing service consent signs the precise binding and its enrollment or replacement context.
 library StandingConsent {
     bytes32 internal constant DOMAIN = keccak256("UNICITY_VALIDATOR_STANDING_SERVICE_V1");
+    bytes32 internal constant ROSTER_DOMAIN = keccak256("UNICITY_STANDING_ROSTER_V1");
 
     uint8 internal constant ENROLL = 1;
     uint8 internal constant REPLACE = 2;

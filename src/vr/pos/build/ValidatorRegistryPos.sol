@@ -15,6 +15,8 @@ import {VRLayout} from "../../VRLayout.sol";
 import {VRSharedPos} from "./VRSharedPos.sol";
 import {VRRepairFacetPos} from "./VRRepairFacetPos.sol";
 import {VRRecordsFacetPos} from "./VRRecordsFacetPos.sol";
+import {VRStandingFacet} from "../../VRStandingFacet.sol";
+import {StandingConsent} from "../../StandingConsent.sol";
 import {
     Registration,
     Member,
@@ -51,11 +53,15 @@ contract ValidatorRegistryPos is VRSharedPos {
     bytes32 internal immutable REPAIR_FACET_HASH;
     address internal immutable RECORDS_FACET;
     bytes32 internal immutable RECORDS_FACET_HASH;
+    address internal immutable STANDING_FACET;
+    bytes32 internal immutable STANDING_FACET_HASH;
 
     struct GenesisIdentity {
         address owner;
-        Registration binding; // nonce ignored; genesis bindings carry no proof of possession
+        Registration binding;
         uint64 rawWeight; // nonzero for a member of the genesis committee
+        StandingConsent.Proofs standingProofs;
+        bytes standingOwnerProof;
     }
 
     struct Genesis {
@@ -82,6 +88,11 @@ contract ValidatorRegistryPos is VRSharedPos {
         address governanceFacet; // deployed VRGovernanceFacetPos
         address repairFacet; // deployed VRRepairFacetPos
         address recordsFacet; // deployed VRRecordsFacetPos
+        address standingFacet;
+        uint64 rootNetwork;
+        bytes32 rootGenesis;
+        address custody;
+        address election;
     }
 
     constructor(Genesis memory g) {
@@ -113,6 +124,20 @@ contract ValidatorRegistryPos is VRSharedPos {
         if (g.recordsFacet.code.length == 0) revert BadGenesis(11);
         RECORDS_FACET = g.recordsFacet;
         RECORDS_FACET_HASH = g.recordsFacet.codehash;
+        STANDING_FACET = g.standingFacet;
+        STANDING_FACET_HASH = g.standingFacet.codehash;
+        bool standing = g.rootGenesis != 0;
+        if (standing) {
+            if (
+                g.standingFacet.code.length == 0
+                    || (g.custody == address(0)) != (g.election == address(0))
+            ) revert BadGenesis(13);
+            $.standing = StandingConsent.Deployment(
+                g.rootNetwork, g.rootGenesis, g.network, block.chainid, address(this), g.custody, g.election
+            );
+        } else if (g.standingFacet != address(0) || g.custody != address(0) || g.election != address(0)) {
+            revert BadGenesis(13);
+        }
 
         $.network = g.network;
         $.lastAcked = VRC.GENESIS_RESULT;
@@ -139,14 +164,32 @@ contract ValidatorRegistryPos is VRSharedPos {
             if (_shape(r.rootNodeID, r.rootKey, r.evmNodeID, r.evmKey, r.payee) != 0) {
                 revert BadGenesis(8);
             }
-            KeyLib.toAddress(r.rootKey); // on the curve
-            KeyLib.toAddress(r.evmKey);
             uint64 id = uint64(i + 1);
-            if (_claim(id, r) != 0) revert BadGenesis(9);
+            bytes32 digest;
+            uint64 custodyGeneration = g.custody == address(0) ? 0 : 1;
+            if (standing) {
+                StandingConsent.Offer memory offer = StandingConsent.Offer(
+                    gi.owner, id, custodyGeneration, 1, 0, StandingConsent.ENROLL
+                );
+                digest = StandingConsent.digest($.standing, offer, r);
+                if (
+                    KeyLib.recover(digest, gi.standingOwnerProof) != gi.owner
+                        || !StandingConsent.verify(digest, r, gi.standingProofs)
+                ) revert BadGenesis(14);
+                if (_claimStanding(id, r) != 0) revert BadGenesis(9);
+            } else {
+                KeyLib.toAddress(r.rootKey);
+                KeyLib.toAddress(r.evmKey);
+                if (_claim(id, r) != 0) revert BadGenesis(9);
+            }
             VRLayout.Identity storage idn = $.identities[id];
             idn.owner = gi.owner;
             idn.generation = 1;
             idn.currentRef = _storeBinding(r.rootNodeID, r.rootKey, r.evmNodeID, r.evmKey, r.payee);
+            if (standing) {
+                $.consent[id] = VRLayout.ConsentState(1, 1, 1, 0, 1);
+                $.offers[id][1] = VRLayout.ConsentOffer(idn.currentRef, digest, custodyGeneration);
+            }
             if (gi.rawWeight != 0) ++members;
         }
         if (members < 1 || members > VRC.MAX_COMMITTEE) revert BadGenesis(10);
@@ -231,6 +274,7 @@ contract ValidatorRegistryPos is VRSharedPos {
             if (ready) {
                 _readyOutput(rid, m, true);
             } else {
+                if ($.standing.registry != address(0)) revert StepFailed();
                 _bind(rid, new uint64[](0), false);
             }
         }
@@ -304,6 +348,10 @@ contract ValidatorRegistryPos is VRSharedPos {
 
     function recordCursor() external view returns (uint64) {
         return VRLayout.load().status.recordCursor;
+    }
+
+    function standingEnabled() external view returns (bool) {
+        return STANDING_FACET != address(0);
     }
 
     function limits()
@@ -632,10 +680,22 @@ contract ValidatorRegistryPos is VRSharedPos {
         }
     }
 
-    /// @notice Everything else (governance, identities, views) is the governance facet's, run in VR's context.
+    /// @notice Dispatch identities and governance in the registry's context.
     fallback() external {
         address f = GOVERNANCE_FACET;
-        if (f.codehash != GOVERNANCE_FACET_HASH) revert BadGenesis(12);
+        bytes32 h = GOVERNANCE_FACET_HASH;
+        if (
+            msg.sig == VRStandingFacet.allocateStandingId.selector
+                || msg.sig == VRStandingFacet.offerStandingBinding.selector
+                || msg.sig == VRStandingFacet.pauseStandingBinding.selector
+                || msg.sig == VRStandingFacet.standingState.selector
+                || msg.sig == VRStandingFacet.standingOffer.selector
+                || msg.sig == VRStandingFacet.liveStandingConsent.selector
+        ) {
+            f = STANDING_FACET;
+            h = STANDING_FACET_HASH;
+        }
+        if (f == address(0) || f.codehash != h) revert BadGenesis(12);
         assembly {
             calldatacopy(0, 0, calldatasize())
             let ok := delegatecall(gas(), f, 0, calldatasize(), 0, 0)

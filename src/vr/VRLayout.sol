@@ -2,11 +2,13 @@
 pragma solidity 0.8.37;
 
 import {VRC} from "./VRConstants.sol";
+import {StandingConsent} from "./StandingConsent.sol";
 
 /// @title VRLayout
 /// @notice The ValidatorRegistry storage: one ERC-7201 struct at V = `unicity.vr.registry.v1` whose natural Solidity packing is the
 /// frozen layout of schema v1 section 2.1 (V+0 .. V+15 and V+32 .. V+37, which the roots prove), plus VR-internal state in the reserved
-/// ranges V+16 .. V+31 and V+38 .. V+63 (no root, node or ureth reads them). `test/vr/VRLayout.t.sol` writes the frozen scenarios
+/// ranges V+16 .. V+31 and V+38 .. V+59. Standing-consent output proofs use V+60 and V+61.
+/// `test/vr/VRLayout.t.sol` writes the frozen scenarios
 /// through this struct and compares every slot with the shared vectors.
 library VRLayout {
     struct CommitteeLimits {
@@ -139,6 +141,20 @@ library VRLayout {
         bytes endpoints;
     }
 
+    struct ConsentState {
+        uint64 version;
+        uint64 nonce;
+        uint64 current;
+        uint64 staged;
+        uint64 firstEligible;
+    }
+
+    struct ConsentOffer {
+        bytes32 bindingRef;
+        bytes32 digest;
+        uint64 custodyGeneration;
+    }
+
     /// @dev A write-once binding (schema FD-16): the five binding words and their preimages, keyed by the hash of the words.
     struct BindingRecord {
         bytes32 rootNodeWord;
@@ -205,6 +221,12 @@ library VRLayout {
         mapping(uint64 => ModuleCache) changeModule; // V+47: SetModule metadata cached at queue
         mapping(address => bool) detached; // V+48
         mapping(address => uint8) holderIndexPlusOne; // V+49
+        StandingConsent.Deployment standing; // V+50 .. V+56: fixed at genesis
+        mapping(address => mapping(uint64 => uint64)) allocated; // V+57: owner -> allocation nonce -> id
+        mapping(uint64 => ConsentState) consent; // V+58
+        mapping(uint64 => mapping(uint64 => ConsentOffer)) offers; // V+59: id -> version -> immutable consent
+        mapping(bytes32 => mapping(uint64 => uint64)) outputConsent; // V+60: result -> id -> captured version
+        mapping(bytes32 => bytes32) standingRoster; // V+61: result -> ordered consent fold
     }
 
     function load() internal pure returns (VRStorage storage $) {
