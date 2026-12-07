@@ -73,10 +73,11 @@ jobs:
           git -C "$RUNNER_TEMP/bft-core" fetch --quiet --depth 1 https://github.com/ristik/bft-core.git 8c1b6ca9ff18648f98f3df588e70d70285e6adc6
           bash script/nb2/stage-flat-vectors.sh "$RUNNER_TEMP/bft-core"
       - name: forge test
-        # Normally 6-9 min. A step-level limit keeps this step's log when a stall is killed, so it names the suite;
-        # the job's own 65-minute kill discarded it in run 47876588977.
+        # Normally 6-9 min. Three runs stalled until the job limit with "The hosted runner lost communication with the
+        # server"; the suite peaks near 400 MB, so the likely cause is forge holding all four vCPUs and starving the
+        # runner agent. Leave it a core and lower forge's priority. The step limit keeps the log if a stall recurs.
         timeout-minutes: 20
-        run: forge test --no-match-path "test/p85/PublicationFixture.t.sol" -vvv
+        run: nice -n 10 forge test --threads 3 --no-match-path "test/p85/PublicationFixture.t.sol" -vvv
       - name: The P85 publication fixture matches its focused build
         # The fixture commits to the deployed test graph's bytecode. Use the same compiler inputs
         # for regeneration and replay, with a cache separate from the full build.
