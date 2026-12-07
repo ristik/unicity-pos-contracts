@@ -10,8 +10,11 @@ import {VRLayout} from "../../../src/vr/VRLayout.sol";
 import {VRC} from "../../../src/vr/VRConstants.sol";
 import {OutputView, Registration} from "../../../src/vr/VRTypes.sol";
 import {ElectionStorage} from "../../../src/p85/ElectionPolicy.sol";
+import {Delegation, DelegationRequest, ElectionParams, Limits, RecordKind} from "../../../src/p85/P85Types.sol";
 
-contract PosStandingTest is PosBase {
+abstract contract PosStandingFixture is PosBase {
+    address internal standingFacet;
+
     function _genesisPeers(uint256 i, bool root) private pure returns (string memory) {
         if (root) {
             string[4] memory rootPeers = [
@@ -43,7 +46,8 @@ contract PosStandingTest is PosBase {
 
     function _vrGenesis() internal override returns (ValidatorRegistry.Genesis memory g) {
         g = super._vrGenesis();
-        g.standingFacet = address(new VRStandingFacet());
+        standingFacet = address(new VRStandingFacet());
+        g.standingFacet = standingFacet;
         g.rootNetwork = _rootNetwork();
         g.rootGenesis = _rootGenesis();
         g.custody = address(custody);
@@ -63,6 +67,35 @@ contract PosStandingTest is PosBase {
         }
     }
 
+    function _allocateAndOffer(uint256 ownerKey, uint256 rootKey, uint256 evmKey)
+        internal
+        returns (uint64 id, Registration memory r)
+    {
+        VRStandingFacet standing = VRStandingFacet(VR_ADDR);
+        address owner = vm.addr(ownerKey);
+        bytes memory root = compressed(rootKey);
+        bytes memory evm = compressed(evmKey);
+        r = Registration(
+            NodeIdText.encode(abi.encodePacked(hex"002508021221", root)),
+            root,
+            NodeIdText.encode(abi.encodePacked(hex"002508021221", evm)),
+            evm,
+            owner,
+            0
+        );
+        vm.startPrank(owner);
+        id = standing.allocateStandingId(0);
+        StandingConsent.Offer memory offer = StandingConsent.Offer(owner, id, 1, 1, 0, StandingConsent.ENROLL);
+        bytes32 message = StandingConsent.digest(_domain(), offer, r);
+        StandingConsent.Proofs memory proofs;
+        proofs.root = sign(rootKey, message);
+        proofs.evm = sign(evmKey, message);
+        standing.offerStandingBinding(id, 1, r, proofs);
+        vm.stopPrank();
+    }
+}
+
+contract PosStandingTest is PosStandingFixture {
     function test_electionPublishesInOneStepWithNoParticipantMessages() public {
         bytes32 rid = _electFromStake();
         OutputView memory out = vr.output(rid);
@@ -96,43 +129,78 @@ contract PosStandingTest is PosBase {
     function test_custodyRegistrationUsesTheIdsAllocatedInVR() public {
         uint256 ownerA = 0x7842;
         uint256 ownerB = 0x8953;
-        (uint64 a, bytes memory rootA) = _allocateAndOffer(ownerA, 0x1234, 0x4321);
-        (uint64 b, bytes memory rootB) = _allocateAndOffer(ownerB, 0x5678, 0x9876);
+        (uint64 a, Registration memory bindingA) = _allocateAndOffer(ownerA, 0x1234, 0x4321);
+        (uint64 b, Registration memory bindingB) = _allocateAndOffer(ownerB, 0x5678, 0x9876);
         assertLt(a, b);
         vm.prank(vm.addr(ownerB));
-        custody.registerStanding(b, rootB, vm.addr(ownerB));
+        custody.registerStanding(b, bindingB.rootKey, vm.addr(ownerB));
         vm.prank(vm.addr(ownerA));
-        custody.registerStanding(a, rootA, vm.addr(ownerA));
+        custody.registerStanding(a, bindingA.rootKey, vm.addr(ownerA));
         (address custodyA,,,,,,,,) = custody.positions(a);
         (address custodyB,,,,,,,,) = custody.positions(b);
         assertEq(custodyA, vm.addr(ownerA));
         assertEq(custodyB, vm.addr(ownerB));
     }
+}
 
-    function _allocateAndOffer(uint256 ownerKey, uint256 rootKey, uint256 evmKey)
-        private
-        returns (uint64 id, bytes memory root)
-    {
-        VRStandingFacet standing = VRStandingFacet(VR_ADDR);
+contract PosStandingCompactTest is PosStandingFixture {
+    function _advance(uint64 dp, uint64 dt) internal override {
+        progress += dp;
+        ucTime += dt;
+        roots.setClock(progress, ucTime);
+        vm.roll(vm.getBlockNumber() + 1);
+    }
+
+    function _manifestLimits() internal pure override returns (Limits memory) {
+        return Limits(20, 1, 4, 32);
+    }
+
+    function _electionParams() internal pure override returns (ElectionParams memory) {
+        return ElectionParams(4, 16, 16, 4, 1, 1, 200, 100);
+    }
+
+    function test_coldStandingElectionWithSixteenSeatsAndFullIndex() public {
+        for (uint256 i; i < 12; ++i) {
+            _bondAndDelegate(i, 1_000 * UCT);
+            bytes32 old = custody.lastAckedAssignment();
+            bytes32 rid = _electFromStake();
+            assertEq(vr.output(rid).state, VRC.OUT_PUBLISHED);
+            _ackNext(rid);
+            pushRecord(RecordKind.Closure, closureData(old, lastH, "previous"));
+            _vrApplyAll();
+        }
+        assertEq(vr.committee().length, 16);
+        for (uint256 i = 12; i < 16; ++i) _bondAndDelegate(i, 1_100 * UCT);
+        assertEq(election.liveCount(), 20);
+        _advance(300, 200);
+        _coolAll();
+        vm.cool(standingFacet);
+        uint256 before = gasleft();
+        uint8 outcome = _vrElect(ORIGIN);
+        emit log_named_uint("sixteen-seat standing election, full live index, VR hook gas", before - gasleft());
+        assertEq(outcome, VRC.ELECT_RESERVED);
+        bytes32 next = vr.openOutput();
+        assertEq(vr.output(next).members.length, 16);
+        assertTrue(election.publication(next).published);
+        assertEq(election.publication(next).popCount, 0);
+    }
+
+    function _bondAndDelegate(uint256 i, uint256 amount) private {
+        uint256 ownerKey = 0x8000 + i;
+        uint256 evmKey = 0x8200 + i;
+        (uint64 id, Registration memory r) = _allocateAndOffer(ownerKey, 0x8100 + i, evmKey);
         address owner = vm.addr(ownerKey);
-        root = compressed(rootKey);
-        bytes memory evm = compressed(evmKey);
-        Registration memory r = Registration(
-            NodeIdText.encode(abi.encodePacked(hex"002508021221", root)),
-            root,
-            NodeIdText.encode(abi.encodePacked(hex"002508021221", evm)),
-            evm,
-            owner,
-            0
+        vm.prank(owner);
+        custody.registerStanding(id, r.rootKey, owner);
+        bondFor(id, amount);
+        DelegationRequest memory request;
+        request.id = id;
+        request.generation = 1;
+        request.binding = Delegation(
+            keccak256(bytes(r.rootNodeID)), r.rootKey, keccak256(bytes(r.evmNodeID)), r.evmKey, r.payee
         );
-        vm.startPrank(owner);
-        id = standing.allocateStandingId(0);
-        StandingConsent.Offer memory offer = StandingConsent.Offer(owner, id, 1, 1, 0, StandingConsent.ENROLL);
-        bytes32 message = StandingConsent.digest(_domain(), offer, r);
-        StandingConsent.Proofs memory proofs;
-        proofs.root = sign(rootKey, message);
-        proofs.evm = sign(evmKey, message);
-        standing.offerStandingBinding(id, 1, r, proofs);
-        vm.stopPrank();
+        request.expiry = type(uint64).max;
+        bytes32 message = election.delegationDigest(request);
+        election.admitDelegation(request, sign(ownerKey, message), sign(evmKey, message));
     }
 }

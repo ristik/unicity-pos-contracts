@@ -178,7 +178,7 @@ abstract contract PosBase is P85Flow {
 
     // ---- clock and hooks ----
 
-    function _advance(uint64 dp, uint64 dt) internal {
+    function _advance(uint64 dp, uint64 dt) internal virtual {
         progress += dp;
         ucTime += dt;
         roots.setClock(progress, ucTime);
