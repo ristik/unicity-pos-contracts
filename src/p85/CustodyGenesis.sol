@@ -37,6 +37,9 @@ import {KeyLib} from "./KeyLib.sol";
 import {Quantize} from "./Quantize.sol";
 import {VRC} from "../vr/VRConstants.sol";
 import {IVRStanding, VRStandingView} from "../vr/VRStandingView.sol";
+import {VRNativeCustody} from "../vr/VRNativeCustody.sol";
+import {VRCodec} from "../vr/VRCodec.sol";
+import {Member} from "../vr/VRTypes.sol";
 
 import {CustodyStorage} from "./CustodyStorage.sol";
 
@@ -308,19 +311,25 @@ contract CustodyGenesis is CustodyStorage {
         }
         exposureDigest = a.exposureDigest;
 
-        _sessions[in_.resultID] = Session({
+        _lockSession(in_.resultID, in_.assignmentID, in_.incumbentAssignmentID, in_.attempt);
+        emit CandidateReserved(in_.resultID, in_.resultID, exposureDigest);
+    }
+
+    function _lockSession(bytes32 result, bytes32 assignmentID, bytes32 incumbentID, uint64 attempt) private {
+        Assignment storage incumbent = assignments[incumbentID];
+        _sessions[result] = Session({
             state: SESSION_OPEN,
-            assignmentID: in_.assignmentID,
-            lineage: in_.lineage,
-            attempt: in_.attempt,
-            incumbentAssignmentID: in_.incumbentAssignmentID
+            assignmentID: assignmentID,
+            lineage: incumbent.lineage,
+            attempt: attempt,
+            incumbentAssignmentID: incumbentID
         });
         // Lock the incumbent slate (K) for the session and keep one reference slot per incumbent lot
         // free for deriving K at recovery, so recovery can never be blocked by reference capacity.
         if (_compact()) {
-            bytes32 source = _source(in_.incumbentAssignmentID);
+            bytes32 source = _source(incumbentID);
             uint256[] storage seats = _seats[source];
-            _slateState[in_.incumbentAssignmentID].locks++;
+            _slateState[incumbentID].locks++;
             for (uint256 i = 0; i < seats.length; ++i) {
                 (,, uint256 lotID) = _seatLot(seats[i]);
                 if (_lots[lotID].refCount >= limits.rMax) revert ReferenceCapacity();
@@ -335,7 +344,96 @@ contract CustodyGenesis is CustodyStorage {
                 }
             }
         }
-        emit CandidateReserved(in_.resultID, in_.resultID, exposureDigest);
+    }
+
+    /// Carries the installed seats and their historical lots, even after a retirement request.
+    function reserveNative(bytes32 result, uint64 attempt, Member[] memory members)
+        external
+        returns (bytes32[] memory lotDigests)
+    {
+        if (!initialized) revert NotInitialized();
+        if (msg.sender != deploymentDomain || !VRStandingView.enabled(deploymentDomain)) revert NotRegistry();
+        if (recordCursor != IRootRecords(roots).recordCount()) revert RecordOutOfOrder();
+        bytes32 incumbentID = lastAckedAssignment;
+        Assignment storage incumbent = assignments[incumbentID];
+        if (incumbent.state != ASSIGN_ACTIVE || incumbent.closed) revert IncumbentMismatch();
+        bytes32 assignmentID = keccak256(abi.encode(VRNativeCustody.ASSIGNMENT_DOMAIN, result));
+        if (_sessions[result].state != 0) revert SessionExists();
+        Assignment storage a = assignments[assignmentID];
+        if (a.state != 0) revert AssignmentExists();
+        if (members.length == 0 || members.length > VRC.MAX_COMMITTEE) revert InvalidMemberCount();
+        a.state = ASSIGN_RESERVED;
+        a.lineage = incumbent.lineage;
+        a.rootEpoch = incumbent.rootEpoch + 1;
+        a.evmEpoch = incumbent.evmEpoch + 1;
+        a.policyID = incumbent.policyID;
+        if (_compact()) {
+            _reserveNativeCompact(assignmentID, incumbentID, members);
+        } else {
+            _reserveNativeExposures(assignmentID, incumbent, members);
+        }
+        _lockSession(result, assignmentID, incumbentID, attempt);
+        lotDigests = new bytes32[](members.length);
+        for (uint256 i = 0; i < members.length; ++i) lotDigests[i] = members[i].exposureDigest;
+        bytes32 slot = VRNativeCustody.slot(result);
+        bytes32 commitment = VRNativeCustody.commitment(result, assignmentID, incumbentID, VRCodec.membersDigest(members));
+        assembly ("memory-safe") {
+            sstore(slot, commitment)
+        }
+        emit CandidateReserved(result, assignmentID, a.exposureDigest);
+    }
+
+    function _reserveNativeCompact(bytes32 assignmentID, bytes32 incumbentID, Member[] memory members) private {
+        bytes32 source = _source(incumbentID);
+        uint256[] storage seats = _seats[source];
+        uint256 j = 0;
+        for (uint256 i = 0; i < members.length; ++i) {
+            Member memory m = members[i];
+            uint256 seat;
+            while (j < seats.length) {
+                seat = seats[j++];
+                if (uint64(seat) >= m.id) break;
+            }
+            if (m.id == 0 || uint64(seat) != m.id || m.weight == 0 || m.rawWeight != uint64(seat >> 192)) revert WrongKey();
+            uint64 handle = uint64(seat >> 64);
+            SeatBinding storage b = _bindings[handle];
+            if (
+                b.generation != m.generation || b.rootNode != m.rootNodeWord || b.evmNode != m.evmNodeWord
+                    || b.rootKeyHash != m.rootKeyHash || b.evmKeyHash != m.evmKeyHash || b.payee != m.payee
+            ) revert WrongKey();
+            uint256 lot = _generationLots[m.id][m.generation][0];
+            members[i].exposureDigest = keccak256(abi.encode(uint256(32), uint256(1), lot));
+            _seats[assignmentID].push(_packSeat(m.id, handle, m.weight, m.rawWeight));
+        }
+        _foldCompact(assignmentID, true);
+    }
+
+    function _reserveNativeExposures(bytes32 assignmentID, Assignment storage incumbent, Member[] memory members)
+        private
+    {
+        uint256 j = 0;
+        Assignment storage a = assignments[assignmentID];
+        for (uint256 i = 0; i < members.length; ++i) {
+            Member memory m = members[i];
+            bytes32 eid;
+            while (j < incumbent.exposureIDs.length) {
+                eid = incumbent.exposureIDs[j++];
+                if (exposures[eid].id >= m.id) break;
+            }
+            Exposure storage old = exposures[eid];
+            if (
+                m.id == 0 || old.id != m.id || old.generation != m.generation || old.rawWeight != m.rawWeight
+                    || old.rootKeyHash != m.rootKeyHash || old.evmKeyHash != m.evmKeyHash
+                    || old.operatorPayee != m.payee || old.referencesReleased || m.weight == 0
+            ) revert WrongKey();
+            uint256[] memory lots = old.lotIDs;
+            members[i].exposureDigest = keccak256(abi.encode(lots));
+            a.exposureIDs.push(_createExposure(
+                assignmentID, m.id, m.generation, m.weight, m.rawWeight, m.rootKeyHash, m.evmKeyHash, m.payee, lots
+            ));
+        }
+        a.exposureDigest = _digestExposures(a.exposureIDs);
+        a.keyDigest = _digestKeys(a.exposureIDs);
     }
 
     /// @notice The owner proposes a role tuple at the exact current role nonce. Every nominated

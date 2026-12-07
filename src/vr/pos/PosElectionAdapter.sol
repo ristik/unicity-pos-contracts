@@ -337,8 +337,9 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
     /// each result once and ignores foreign ones. Parking only delays future eligibility, so a failed call is contained here (and
     /// reported as `ParkSkipped`) and the records still reach custody.
     function onRecords(uint64 fromIndex, uint32 count) external onlyVR {
+        if (VRStandingView.enabled(VR)) return;
         uint64 end = fromIndex + count;
-        if (!VRStandingView.enabled(VR)) _parkForRecords(fromIndex, end);
+        _parkForRecords(fromIndex, end);
         uint64 cursor = CUSTODY.recordCursor();
         if (cursor >= end) return;
         (,,, uint32 maxBatch) = CUSTODY.limits();

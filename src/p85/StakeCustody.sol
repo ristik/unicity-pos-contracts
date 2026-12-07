@@ -30,6 +30,8 @@ import {IRootRecords, IPolicySource, IEvidence, IElectionPolicy, CaseView} from 
 import {Quantize} from "./Quantize.sol";
 import {VRLiability} from "../vr/VRLiability.sol";
 import {IVRStanding, VRStandingView} from "../vr/VRStandingView.sol";
+import {VRNativeCustody} from "../vr/VRNativeCustody.sol";
+import {Member} from "../vr/VRTypes.sol";
 
 import {CustodyGenesis} from "./CustodyGenesis.sol";
 import {CustodyStorage} from "./CustodyStorage.sol";
@@ -229,6 +231,10 @@ contract StakeCustody is CustodyStorage {
         _delegate();
     }
 
+    function reserveNative(bytes32, uint64, Member[] calldata) external returns (bytes32[] memory) {
+        _delegate();
+    }
+
     /// @notice Capture a closed term's report anchors (#1297/#1298; CustodyGenesis.anchorTerm): permissionless, once the term's
     /// successor root epoch is installed; the caller opens the applied Closure's key with its H RecordID and terminal root.
     function anchorTerm(bytes32, bytes32, bytes32) external {
@@ -297,8 +303,15 @@ contract StakeCustody is CustodyStorage {
         } else {
             return; // Boundary, OutputRejected
         }
-        IElectionPolicy(election)
-            .resultResolved(abi.decode(r.data, (bytes32)), outcome, r.progress, r.ucTime);
+        bytes32 result = abi.decode(r.data, (bytes32));
+        bytes32 slot = VRNativeCustody.slot(result);
+        bytes32 nativeCommitment;
+        assembly ("memory-safe") {
+            nativeCommitment := sload(slot)
+        }
+        if (nativeCommitment == bytes32(0)) {
+            IElectionPolicy(election).resultResolved(result, outcome, r.progress, r.ucTime);
+        }
     }
 
     /// @dev Exact pre-H abort or ordered rejection: closes only this attempt.

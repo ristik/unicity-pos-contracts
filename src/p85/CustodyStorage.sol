@@ -78,6 +78,7 @@ abstract contract CustodyStorage is ReentrancyGuard {
     error ManifestMismatch();
     error InvalidGenesis();
     error NotElection();
+    error NotRegistry();
     error NotEvidence();
     error NotOwner();
     error UnknownIdentity();

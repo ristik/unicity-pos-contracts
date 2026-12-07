@@ -10,6 +10,7 @@ import {VRCodec} from "./VRCodec.sol";
 import {VRChanges} from "./VRChanges.sol";
 import {VRLayout} from "./VRLayout.sol";
 import {VRShared} from "./VRShared.sol";
+import {IVRNativeCustody} from "./VRNativeCustody.sol";
 import {Activation, VRRecord, IVRRecordSource, IElectionModule, IVRSteps} from "./VRTypes.sol";
 
 /// @title VRRecordsFacet
@@ -42,6 +43,21 @@ contract VRRecordsFacet is VRShared {
         uint64 cursor = $.status.recordCursor;
         uint64 n = count > cursor ? count - cursor : 0;
         if (n > maxRecords) n = maxRecords;
+        // The pinned holder follows the ordered prefix even if the adapter cannot run.
+        address custody = $.standing.custody;
+        VRLayout.Holder storage holder = $.holders[0];
+        if (maxRecords != 0 && custody != address(0) && holder.holder == custody
+            && custody.codehash == holder.holderCodeHash) {
+            uint64 held = IVRNativeCustody(custody).recordCursor{gas: 25_000}();
+            if (held < count) {
+                uint64 due = count - held;
+                if (due > maxRecords) due = maxRecords;
+                _voidStep(
+                    custody, uint256(CAP_RECORD) * due,
+                    abi.encodeCall(IVRNativeCustody.applyRootRecords, (uint32(due))), STEP_RECORDS, false
+                );
+            }
+        }
         if (n == 0) return;
         $.watch.cachedProgress = seal.progress();
         uint64 seg = cursor;
@@ -253,7 +269,7 @@ contract VRRecordsFacet is VRShared {
 
     function _deliverRecords(address module, uint64 from, uint64 count) internal {
         VRLayout.VRStorage storage $ = VRLayout.load();
-        if ($.detached[module]) return;
+        if ($.detached[module] || ($.standing.custody != address(0) && $.holders[0].module == module)) return;
         uint256 cap = _cap($.module, G_RECORD, CAP_RECORD) * count;
         _voidStep(
             module,

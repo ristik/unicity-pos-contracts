@@ -284,6 +284,13 @@ contract ValidatorRegistry is VRShared {
         _tstore(RESULT_SLOT, _readyOutput(rid, $.outputs[rid].sourceModule, false));
     }
 
+    function stepNative(bytes32 origin, uint64 progress) external onlySelf {
+        bytes memory ret = _delegate(
+            REPAIR_FACET, REPAIR_FACET_HASH, abi.encodeCall(VRRepairFacet.electNative, (origin, progress))
+        );
+        _tstore(RESULT_SLOT, abi.decode(ret, (uint8)));
+    }
+
     /// @dev The inner layer: one call or staticcall into the module with an explicit cap below 63/64 of what is available, its revert
     /// data never copied, and a successful return above `maxRet` refused before any copy.
     function _callModule(
@@ -386,6 +393,15 @@ contract ValidatorRegistry is VRShared {
         if ($.openOutput != 0 || $.pendingPair != 0) return VRC.ELECT_DISABLED;
         uint8 h = $.status.health;
         if (h == VRC.FAULTED || h == VRC.STALLED) {
+            if ($.standing.custody != address(0)) {
+                (bool repaired, bool shortNative) = _contained(
+                    STEP_ELECT, _inner(CAP_ELECT) + ELECT_VR_GAS,
+                    abi.encodeCall(this.stepNative, (origin, p))
+                );
+                if (shortNative) return VRC.ELECT_DISABLED;
+                if (!repaired) return VRC.ELECT_NO_CANDIDATE;
+                return uint8(_tload(RESULT_SLOT));
+            }
             return abi.decode(
                 _delegate(
                     REPAIR_FACET,
