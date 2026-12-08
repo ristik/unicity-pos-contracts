@@ -430,6 +430,34 @@ contract VRHookStateTest is PoaBase {
     /// @dev The gas the last `_runBlock`'s elect hook used.
     uint256 internal _electGas;
 
+    /// @dev Whether `_runBlock` measures the elect hook cold: every account and storage slot the hook can touch is cooled right before
+    /// the call (the setup and `_touch` warmed them), as in the fresh block transaction ureth runs the hook in. It changes no state.
+    bool internal _coldElect;
+
+    function _coolHookAccounts() internal {
+        address[16] memory all = [
+            VR_ADDR,
+            GOV_FACET_ADDR,
+            REPAIR_FACET_ADDR,
+            RECORDS_FACET_ADDR,
+            STANDING_FACET_ADDR,
+            CUSTODY_ADDR,
+            ELECTION_ADDR,
+            VRC.SEAL_REGISTRY,
+            POA_ADDR,
+            COMPOSER_ADDR,
+            POA_NEXT_ADDR,
+            MOCK_ADDR,
+            MOCK_NEXT_ADDR,
+            HOLDER_ADDR,
+            HOLDER_NEXT_ADDR,
+            GOVERNOR_NEXT_ADDR
+        ];
+        for (uint256 i = 0; i < all.length; ++i) {
+            vm.cool(all[i]);
+        }
+    }
+
     function _runBlock(uint32 h) internal returns (uint8 outcome) {
         string memory dir = _dir();
         _h = h;
@@ -448,6 +476,7 @@ contract VRHookStateTest is PoaBase {
                 vr.recordCursor(), cursor + n, "the cursor advances by exactly the applied amount"
             );
         }
+        if (_coldElect) _coolHookAccounts();
         vm.prank(VRC.SYSTEM_CALLER);
         uint256 g0 = gasleft();
         outcome = vr.elect(ORIGIN);
@@ -1581,7 +1610,7 @@ contract VRHookStateTest is PoaBase {
     uint256 internal constant NATIVE_CUSTODY_LEAVE = 60_000;
 
     /// @dev VRShared.NATIVE_VR_GAS (internal there): the custody repair step's allowance for VR's own work around the custody's call.
-    uint256 internal constant NATIVE_VR_GAS = 6_200_000;
+    uint256 internal constant NATIVE_VR_GAS = 7_500_000;
 
     /// @dev VR's own work in the custody repair step (the elect hook less what the custody's reserveNative spent) keeps a 30% margin
     /// under NATIVE_VR_GAS: a change that makes the native search or publication dearer fails here, not as a repair that cannot publish.
@@ -1602,8 +1631,41 @@ contract VRHookStateTest is PoaBase {
         );
     }
 
-    /// @dev The custody repair path at its worst search (native-worst's setup in a custody generation): 16 members, four ForceRemove
-    /// candidates through the full trial search and a limits change, the module Faulted by a reverting elect in an earlier block. With
+    /// @dev The custody repair scenarios' queue at its legal maximum: MAX_PENDING_CHANGES (32) Scheduled changes, every one of them
+    /// scanned by the candidate search and the binding. Four ForceRemoves of members 3, 7, 11 and 15 (MAX_PENDING_FORCE) come first;
+    /// then the sixteen largest-payload changes of _bindSixteenMax (MAX_BOUND_TOTAL, 64 KiB, 8 root-side), which the native output
+    /// binds as far as the root-side and total bounds let it after the ForceRemoves it performs; then twelve UpdatePartitions on
+    /// distinct partitions that no selection can still take.
+    function _nativeQueueFull() internal {
+        for (uint64 i = 0; i < 4; ++i) {
+            _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(3 + 4 * i)));
+        }
+        _bindSixteenMax(address(_maxNext()));
+        uint64[] memory extra = new uint64[](12);
+        for (uint256 i = 0; i < 12; ++i) {
+            extra[i] = _queue(
+                VRC.K_UPDATE_PARTITION,
+                abi.encode(
+                    uint32(100 + i),
+                    abi.encodePacked(uint8(0x80), uint8(100 + i)),
+                    keccak256(abi.encode("extra", i)),
+                    new bytes(32)
+                )
+            );
+        }
+        _passDelays();
+        for (uint64 i = 1; i <= 4; ++i) {
+            vr.execute(i);
+        }
+        for (uint256 i = 0; i < 12; ++i) {
+            vr.execute(extra[i]);
+        }
+        assertEq(vr.pendingChanges().length, VRC.MAX_PENDING_CHANGES, "the pending queue is full");
+    }
+
+    /// @dev The custody repair path at its worst search (native-worst's search in a custody generation, the queue full): 16 members, four
+    /// ForceRemove candidates through the full trial search among 32 Scheduled changes, the module Faulted by a reverting elect in an
+    /// earlier block; the native output performs three removals and binds them with 13 more changes. With
     /// a standing custody VR runs the native output as a contained step (CAP_ELECT plus NATIVE_VR_GAS); the custody's reserveNative is
     /// called with its whole CAP_ELECT and burns it down to NATIVE_CUSTODY_LEAVE before returning the lots, and the 13-member native
     /// output captures each member's current standing offer.
@@ -1611,15 +1673,9 @@ contract VRHookStateTest is PoaBase {
         _configure();
         if (!isStanding) return;
         _begin("standing-native-worst");
+        _coldElect = true;
         _custodyGeneration16();
-        for (uint64 i = 0; i < 4; ++i) {
-            _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(3 + 4 * i)));
-        }
-        _queue(VRC.K_COMMITTEE_LIMITS, _limitsPayload(1, 13, 16));
-        _passDelays();
-        for (uint64 i = 1; i <= 5; ++i) {
-            vr.execute(i);
-        }
+        _nativeQueueFull();
         module.setMode(S_ELECT, M_REVERT);
         assertEq(_elect(), VRC.ELECT_NO_CANDIDATE);
         assertEq(vr.health(), VRC.FAULTED);
@@ -1630,32 +1686,29 @@ contract VRHookStateTest is PoaBase {
         bytes32 rid = vr.openOutput();
         assertTrue(vr.output(rid).native);
         assertEq(vr.output(rid).members.length, 13);
+        assertEq(
+            vr.output(rid).changes.length, 16, "the three performed ForceRemoves and 13 others"
+        );
         assertTrue(custody.reservations(rid) != 0, "the custody reserved the lots");
         assertTrue(_roster(rid) != 0);
         _custodyUsedItsCap();
         _nativeWorkFits(_electGas);
     }
 
-    /// @dev The custody repair path at its largest output: 16 members and four ForceRemove candidates under a continuity budget no
-    /// removal passes (maxM 1, distance 1/100), with a fee change as the due work, so all 16 trials run and the native output keeps all
-    /// 16 members: 16 lots from the custody (its whole CAP_ELECT, burnt down to NATIVE_CUSTODY_LEAVE), 16 standing captures and the
+    /// @dev The custody repair path at its legal maximum: 16 members and the pending queue full (_nativeQueueFull: four ForceRemove
+    /// candidates and 28 other Scheduled changes) under a continuity budget no removal passes (maxM 1, distance 1/100), so all 16 trials
+    /// run, the native output keeps all 16 members and binds 16 changes (8 root-side, 64 KiB of payload), measured cold: 16 lots from the custody (its whole CAP_ELECT, burnt down to NATIVE_CUSTODY_LEAVE), 16 standing captures and the
     /// roster.
     function test_standingNativeFull() public {
         _configure();
         if (!isStanding) return;
         _begin("standing-native-full");
+        _coldElect = true;
         contMaxM = 1;
         contDistNum = 1;
         contDistDen = 100;
         _custodyGeneration16();
-        for (uint64 i = 0; i < 4; ++i) {
-            _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(3 + 4 * i)));
-        }
-        _queue(VRC.K_FEE_PARAMS, abi.encode(uint64(2_000_000), uint64(8), address(0xFEE)));
-        _passDelays();
-        for (uint64 i = 1; i <= 5; ++i) {
-            vr.execute(i);
-        }
+        _nativeQueueFull();
         module.setMode(S_ELECT, M_REVERT);
         assertEq(_elect(), VRC.ELECT_NO_CANDIDATE);
         assertEq(vr.health(), VRC.FAULTED);
@@ -1666,14 +1719,18 @@ contract VRHookStateTest is PoaBase {
         bytes32 rid = vr.openOutput();
         assertTrue(vr.output(rid).native);
         assertEq(vr.output(rid).members.length, 16);
-        assertEq(vr.output(rid).changes.length, 1, "the fee change; no ForceRemove performed");
+        assertEq(
+            vr.output(rid).changes.length,
+            16,
+            "sixteen of the 28 other changes; no ForceRemove performed"
+        );
         assertTrue(custody.reservations(rid) != 0, "the custody reserved the lots");
         assertTrue(_roster(rid) != 0);
         _custodyUsedItsCap();
         _nativeWorkFits(_electGas);
     }
 
-    /// @dev The custody repair path's whole contained budget: standing-native-full's state with a custody whose reserveNative burns
+    /// @dev The custody repair path's whole contained budget: standing-native-full's state (the queue full) with a custody whose reserveNative burns
     /// everything it is forwarded and runs out of gas itself (a failing custody, not one answering within its cap). The call reverts, so
     /// VR's step reverts (no reservation, nativeAttempt unchanged), the hook answers NoCandidate and the module stays Faulted: the elect
     /// hook spends its full native step budget (CAP_ELECT and NATIVE_VR_GAS with the inner and outer reserves).
@@ -1685,14 +1742,7 @@ contract VRHookStateTest is PoaBase {
         contDistNum = 1;
         contDistDen = 100;
         _custodyGeneration16();
-        for (uint64 i = 0; i < 4; ++i) {
-            _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(3 + 4 * i)));
-        }
-        _queue(VRC.K_FEE_PARAMS, abi.encode(uint64(2_000_000), uint64(8), address(0xFEE)));
-        _passDelays();
-        for (uint64 i = 1; i <= 5; ++i) {
-            vr.execute(i);
-        }
+        _nativeQueueFull();
         module.setMode(S_ELECT, M_REVERT);
         assertEq(_elect(), VRC.ELECT_NO_CANDIDATE);
         assertEq(vr.health(), VRC.FAULTED);
