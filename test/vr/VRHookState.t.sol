@@ -2,10 +2,15 @@
 pragma solidity 0.8.37;
 
 import {PoaBase} from "./poa/PoaBase.sol";
-import {MockSeal, MockModule} from "./VRMocks.sol";
+import {console2} from "forge-std/console2.sol";
+import {NodeIdText} from "./NodeIdText.sol";
+import {MockSeal, MockModule, MockModuleFloors, MockCustody} from "./VRMocks.sol";
 import {ValidatorRegistry} from "../../src/vr/ValidatorRegistry.sol";
 import {VRC} from "../../src/vr/VRConstants.sol";
-import {VRRecord, IVR} from "../../src/vr/VRTypes.sol";
+import {VRLayout} from "../../src/vr/VRLayout.sol";
+import {StandingConsent} from "../../src/vr/StandingConsent.sol";
+import {VRStandingFacet} from "../../src/vr/VRStandingFacet.sol";
+import {VRRecord, IVR, Member, Registration, IdentityView} from "../../src/vr/VRTypes.sol";
 import {PoaElection} from "../../src/vr/poa/PoaElection.sol";
 import {PoaComposerEngine} from "../../src/vr/poa/PoaComposer.sol";
 
@@ -26,6 +31,17 @@ import {PoaComposerEngine} from "../../src/vr/poa/PoaComposer.sol";
 ///     rm -rf test/vr/fixtures/vr-hook-pos-raw && mkdir -p test/vr/fixtures/vr-hook-pos-raw
 ///     VR_BUILD=pos VR_WRITE_HOOK_STATE=test/vr/fixtures/vr-hook-pos-raw forge test --match-contract VRHookStateTest
 ///     python3 tools/vr_hook_state.py test/vr/fixtures/vr-hook-pos-raw test/vr/fixtures/vr-hook-pos.json --pos
+///
+/// The standing-consent variant of the PoS-capable build (VR_STANDING=1, valid only with VR_BUILD=pos) deploys every scenario's genesis
+/// with standing consent, as a real standing generation does (`script/VRGenesis.s.sol` `_standingGenesis`): VRStandingFacet at 0xff..0a,
+/// so VR's runtime carries its address and code hash as immutables; a StandingConsent.Deployment with a nonzero custody (MockCustody at
+/// 0xc0de8, the custody stand-in) and election (0xc0de9); and per-identity genesis proofs signed by real owner, root and EVM keys whose
+/// node IDs are the canonical peer IDs of their own keys. Registrations and binding replacements go through the standing facet. It adds
+/// the standing-only scenarios (`standing-*`), into its own fixture:
+///
+///     rm -rf test/vr/fixtures/vr-hook-pos-standing-raw && mkdir -p test/vr/fixtures/vr-hook-pos-standing-raw
+///     VR_BUILD=pos VR_STANDING=1 VR_WRITE_HOOK_STATE=test/vr/fixtures/vr-hook-pos-standing-raw forge test --match-contract VRHookStateTest
+///     python3 tools/vr_hook_state.py test/vr/fixtures/vr-hook-pos-standing-raw test/vr/fixtures/vr-hook-pos-standing.json --pos --standing
 ///
 /// The SealRegistry here is the record-source stand-in (MockSeal); in ureth it is the real registry, whose `recordAt`, `recordCount`,
 /// `progress` and `ucTime` must hand VR the same records and clock. ureth's block imports the whole log; records a scenario pushed and
@@ -48,6 +64,16 @@ contract VRHookStateTest is PoaBase {
     address internal constant HOLDER_NEXT_ADDR = address(uint160(0xc0de4));
     address internal constant GOVERNOR_NEXT_ADDR = address(uint160(0xc0de5));
     address internal constant DRIVER_ADDR = address(uint160(0xc0de6));
+    // ---- the standing-consent variant (VR_STANDING=1) ----
+    /// @dev The standing facet's genesis address (script/VRGenesis.s.sol STANDING_FACET).
+    address internal constant STANDING_FACET_ADDR = address(uint160((uint256(0xff) << 152) | 0x0a));
+    /// @dev The custody stand-in (MockCustody) and the election address the standing deployment names (no code: VR never calls it).
+    address internal constant CUSTODY_ADDR = address(uint160(0xc0de8));
+    address internal constant ELECTION_ADDR = address(uint160(0xc0de9));
+    uint64 internal constant ROOT_NETWORK = 3;
+    bytes32 internal constant ROOT_GENESIS = keccak256("unicity.vr.hook-state.root-genesis");
+    /// @dev Genesis owner i (id i) signs with key OWNER_SEED + i: the standing genesis needs the owner's signature.
+    uint256 internal constant OWNER_SEED = 0x5000;
 
     uint64 internal constant CHAIN_ID = 1337;
     /// @dev The identity of the root origin the ureth test block carries (`RootInputV2::origin_identity` of `input(1, 1, genesis)`);
@@ -92,6 +118,8 @@ contract VRHookStateTest is PoaBase {
     /// the number of the largest batch scenarios). `VR_HOOK_H` overrides it for a measurement at another H.
     uint32 internal H;
     bool internal isPos;
+    /// @dev VR_STANDING=1: every genesis with standing consent (the PoS-capable build only).
+    bool internal isStanding;
 
     struct PublicTx {
         address to;
@@ -116,6 +144,9 @@ contract VRHookStateTest is PoaBase {
     /// identical across scenarios (the facets' and the module's immutables are their own and VR's addresses).
     function _configure() internal {
         isPos = keccak256(bytes(vm.envOr("VR_BUILD", string("")))) == keccak256("pos");
+        isStanding = vm.envOr("VR_STANDING", uint256(0)) == 1;
+        // VR_STANDING=1 without VR_BUILD=pos: the PoA build with a standing custody (the PoA -> hybrid -> PoS path), run as tests only
+        // (the standing fixture is the PoS build's)
         H = uint32(vm.envOr("VR_HOOK_H", isPos ? uint256(16) : uint256(32)));
         require(H >= 3 && H <= 32, "H is 3..32");
         if (isPos) {
@@ -156,11 +187,19 @@ contract VRHookStateTest is PoaBase {
         recordsFacet = RECORDS_FACET_ADDR;
         deployCodeTo("PoaComposer.sol:PoaComposerEngine", COMPOSER_ADDR);
         engine = PoaComposerEngine(COMPOSER_ADDR);
+        // the standing fixture's module has a grief floor per callback (standing-ready-boundary); the other fixtures keep MockModule
         deployCodeTo(
-            "VRMocks.sol:MockModule", abi.encode(keccak256("unicity.vr.mock-module")), MOCK_ADDR
+            isStanding ? "VRMocks.sol:MockModuleFloors" : "VRMocks.sol:MockModule",
+            abi.encode(keccak256("unicity.vr.mock-module")),
+            MOCK_ADDR
         );
         module = MockModule(MOCK_ADDR);
         governor = address(this);
+        if (isStanding) {
+            deployCodeTo("VRStandingFacet.sol:VRStandingFacet", STANDING_FACET_ADDR);
+            deployCodeTo("VRMocks.sol:MockCustody", CUSTODY_ADDR);
+            custody = MockCustody(CUSTODY_ADDR);
+        }
     }
 
     /// @dev A PoA generation (PoaBase's, at the genesis addresses): ids 1..n with unit raw weights, the real PoaElection at POA_ADDR.
@@ -181,12 +220,160 @@ contract VRHookStateTest is PoaBase {
         g.maxM = contMaxM;
         g.distNum = contDistNum;
         g.distDen = contDistDen;
-        _deploy(g);
+        // PoA reads standing consent at custody generation 0: a standing PoA generation has no custody (script/VRGenesis.s.sol)
+        if (isStanding) _deployStanding(g, address(0), address(0));
+        else _deploy(g);
     }
 
     /// @dev A generation whose active module is the configurable MockModule at MOCK_ADDR.
     function _mockGenesis(uint256 n, uint32 nMin, uint32 nTarget, uint32 nMax) internal {
-        _setUpVR(n, nMin, nTarget, nMax);
+        if (!isStanding) {
+            _setUpVR(n, nMin, nTarget, nMax);
+            return;
+        }
+        MockSeal s = new MockSeal();
+        vm.etch(VRC.SEAL_REGISTRY, address(s).code);
+        seal = MockSeal(VRC.SEAL_REGISTRY);
+        seal.setClock(progress, ucTime);
+        ValidatorRegistry.Genesis memory g = _genesis(n, nMin, nTarget, nMax);
+        g.maxM = contMaxM; // VRBase's defaults unless a scenario narrows the budget
+        g.distNum = contDistNum;
+        g.distDen = contDistDen;
+        _deployStanding(g, CUSTODY_ADDR, ELECTION_ADDR);
+    }
+
+    // ---- the standing-consent variant ----
+
+    MockCustody internal custody;
+    /// @dev The custody and election of the scenario's standing deployment: CUSTODY_ADDR and ELECTION_ADDR for the mock-module
+    /// generations (a PoS standing generation's shape, script/VRPosGenesis.s.sol), zero for the PoA ones (script/VRGenesis.s.sol).
+    address internal standingCustody;
+    address internal standingElection;
+
+    /// @dev The canonical peer ID of a compressed secp256k1 key: a node ID whose transport key is the key itself, so the standing
+    /// proofs need no separate transport signature.
+    function _peer(bytes memory key) internal pure returns (string memory) {
+        return NodeIdText.encode(abi.encodePacked(hex"002508021221", key));
+    }
+
+    function _standingDomain() internal view returns (StandingConsent.Deployment memory) {
+        return StandingConsent.Deployment(
+            ROOT_NETWORK,
+            ROOT_GENESIS,
+            NETWORK,
+            block.chainid,
+            VR_ADDR,
+            standingCustody,
+            standingElection
+        );
+    }
+
+    /// @dev An offer's custody generation: the binding generation with a custody, zero without one.
+    function _custodyGen(uint64 generation) internal view returns (uint64) {
+        return standingCustody == address(0) ? 0 : generation;
+    }
+
+    /// @dev The standing genesis (script/VRGenesis.s.sol `_standingGenesis`): the standing facet, the deployment, and for each
+    /// identity a key-derived owner, peer IDs of its own keys and the ENROLL offer signed by the owner, root and EVM keys.
+    function _deployStanding(ValidatorRegistry.Genesis memory g, address custody_, address election)
+        internal
+    {
+        standingCustody = custody_;
+        standingElection = election;
+        g.standingFacet = STANDING_FACET_ADDR;
+        g.rootNetwork = ROOT_NETWORK;
+        g.rootGenesis = ROOT_GENESIS;
+        g.custody = custody_;
+        g.election = election;
+        StandingConsent.Deployment memory d = _standingDomain();
+        for (uint256 i = 0; i < g.identities.length; ++i) {
+            ValidatorRegistry.GenesisIdentity memory gi = g.identities[i];
+            uint64 id = uint64(i + 1);
+            uint256 opk = OWNER_SEED + id;
+            gi.owner = vm.addr(opk);
+            Keys memory k = keysOf[id];
+            gi.binding.rootNodeID = _peer(k.rootKey);
+            gi.binding.evmNodeID = _peer(k.evmKey);
+            bytes32 m = StandingConsent.digest(
+                d,
+                StandingConsent.Offer(gi.owner, id, _custodyGen(1), 1, 0, StandingConsent.ENROLL),
+                gi.binding
+            );
+            gi.standingOwnerProof = _sig(opk, m);
+            gi.standingProofs.root = _sig(k.rootPk, m);
+            gi.standingProofs.evm = _sig(k.evmPk, m);
+        }
+        _deploy(g);
+        assertTrue(IStanding(VR_ADDR).standingEnabled());
+    }
+
+    /// @dev The owner of `id` offers a binding of keys `k` at `custodyGeneration` (VRStandingFacet.offerStandingBinding): the first
+    /// offer of an allocated id registers it, a later one stages a replacement (RESUME when the custody generation moves on).
+    function _offerStanding(uint64 id, Keys memory k, address payee, uint64 custodyGeneration)
+        internal
+        returns (bytes32 ref)
+    {
+        VRStandingFacet sf = VRStandingFacet(VR_ADDR);
+        VRLayout.ConsentState memory st = sf.standingState(id);
+        address owner = vr.ownerOf(id);
+        Registration memory r =
+            Registration(_peer(k.rootKey), k.rootKey, _peer(k.evmKey), k.evmKey, payee, st.nonce);
+        uint8 action = StandingConsent.ENROLL;
+        if (st.version != 0) {
+            uint64 prev = sf.standingOffer(id, st.version).custodyGeneration;
+            action = st.firstEligible > st.version || custodyGeneration != prev
+                ? StandingConsent.RESUME
+                : StandingConsent.REPLACE;
+        }
+        bytes32 m = StandingConsent.digest(
+            _standingDomain(),
+            StandingConsent.Offer(owner, id, custodyGeneration, st.version + 1, st.nonce, action),
+            r
+        );
+        StandingConsent.Proofs memory p;
+        p.root = _sig(k.rootPk, m);
+        p.evm = _sig(k.evmPk, m);
+        vm.prank(owner);
+        sf.offerStandingBinding(id, custodyGeneration, r, p);
+        ref = sf.standingOffer(id, st.version + 1).bindingRef;
+    }
+
+    /// @dev A fresh identity through the standing facet: an allocated id and its ENROLL offer (custody generation 1 with a custody).
+    function _registerStanding() internal returns (uint64 id) {
+        Keys memory k = _freshKeys();
+        address who = address(uint160(0xD000 + ++regCount));
+        vm.prank(who);
+        id = VRStandingFacet(VR_ADDR).allocateStandingId(0);
+        keysOf[id] = k;
+        _offerStanding(id, k, address(uint160(0xE000 + regCount)), _custodyGen(1));
+    }
+
+    /// @dev PoaBase's `_admitNew`, its registration through the standing facet in the standing variant.
+    function _admitJoiner() internal returns (uint64 id) {
+        if (!isStanding) return _admitNew();
+        id = _registerStanding();
+        _submit(id);
+        uint64 c = _action(A_ADMIT, id);
+        assertEq(_changeState(c), VRC.CH_ACTIVE, "admit executed");
+        assertEq(_st(id), ADMITTED);
+    }
+
+    /// @dev PoaBase's `_stageBinding`; in the standing variant a staged standing offer (an output names a staged binding at
+    /// generation + 1, and with a custody that is the offer's custody generation).
+    function _stage(uint64 id) internal returns (bytes32 ref) {
+        if (!isStanding) return _stageBinding(id);
+        Keys memory k = _freshKeys();
+        IdentityView memory v = vr.identity(id);
+        ref = _offerStanding(id, k, v.current.payee, _custodyGen(v.generation + 1));
+        assertEq(vr.identity(id).stagedRef, ref);
+    }
+
+    /// @dev The liability holder of a holder-module generation: the standing custody in the standing variant (as in a real PoS
+    /// generation, whose holder 0 is the custody the standing deployment names), else the MockHolder at HOLDER_ADDR.
+    function _oldHolder() internal returns (address h) {
+        if (isStanding) return CUSTODY_ADDR;
+        deployCodeTo("VRMocks.sol:MockHolder", HOLDER_ADDR);
+        return HOLDER_ADDR;
     }
 
     function _mockAt(address where, bytes32 tag) internal returns (MockModule m) {
@@ -205,6 +392,7 @@ contract VRHookStateTest is PoaBase {
     }
 
     function _touch() internal view returns (uint256 t) {
+        if (isStanding) t += STANDING_FACET_ADDR.code.length + CUSTODY_ADDR.code.length;
         address[11] memory all = [
             VR_ADDR,
             GOV_FACET_ADDR,
@@ -239,6 +427,37 @@ contract VRHookStateTest is PoaBase {
 
     /// @dev The block's hooks as ureth runs them (hook.rs `run_hooks`): the cursor gate, exactly one `applyRootRecords(min(H,
     /// available))` when records are available, then `elect(origin)`. Dumps the state before and after and writes the scenario's meta.
+    /// @dev The gas the last `_runBlock`'s elect hook used.
+    uint256 internal _electGas;
+
+    /// @dev Whether `_runBlock` measures the elect hook cold: every account and storage slot the hook can touch is cooled right before
+    /// the call (the setup and `_touch` warmed them), as in the fresh block transaction ureth runs the hook in. It changes no state.
+    bool internal _coldElect;
+
+    function _coolHookAccounts() internal {
+        address[16] memory all = [
+            VR_ADDR,
+            GOV_FACET_ADDR,
+            REPAIR_FACET_ADDR,
+            RECORDS_FACET_ADDR,
+            STANDING_FACET_ADDR,
+            CUSTODY_ADDR,
+            ELECTION_ADDR,
+            VRC.SEAL_REGISTRY,
+            POA_ADDR,
+            COMPOSER_ADDR,
+            POA_NEXT_ADDR,
+            MOCK_ADDR,
+            MOCK_NEXT_ADDR,
+            HOLDER_ADDR,
+            HOLDER_NEXT_ADDR,
+            GOVERNOR_NEXT_ADDR
+        ];
+        for (uint256 i = 0; i < all.length; ++i) {
+            vm.cool(all[i]);
+        }
+    }
+
     function _runBlock(uint32 h) internal returns (uint8 outcome) {
         string memory dir = _dir();
         _h = h;
@@ -257,8 +476,11 @@ contract VRHookStateTest is PoaBase {
                 vr.recordCursor(), cursor + n, "the cursor advances by exactly the applied amount"
             );
         }
+        if (_coldElect) _coolHookAccounts();
         vm.prank(VRC.SYSTEM_CALLER);
+        uint256 g0 = gasleft();
         outcome = vr.elect(ORIGIN);
+        _electGas = g0 - gasleft();
         assertLe(outcome, 3);
         assertGt(_touch(), 0);
         if (_txs.length != 0) {
@@ -374,26 +596,46 @@ contract VRHookStateTest is PoaBase {
     // the committed fixture is the one these sources generate
     // =============================================================================================
 
-    /// @dev The runtimes in `test/vr/fixtures/vr-hook.json` are the ones this tree builds at the genesis addresses: a change to VR, a
-    /// facet, PoA or the composer fails here until the fixture is regenerated (and ureth's copy with it).
+    /// @dev The runtimes in `test/vr/fixtures/vr-hook.json` (`vr-hook-pos.json` with VR_BUILD=pos, `vr-hook-pos-standing.json` with
+    /// VR_STANDING=1 as well) are the ones this tree builds at the genesis addresses: a change to VR, a facet, PoA or the composer fails
+    /// here until the fixture is regenerated (and ureth's copy with it). The standing fixture's VR runtime carries the standing facet's
+    /// address and code hash as immutables, and the fixture holds the facet itself (`standingFacet`).
     function test_fixtureMatchesTheBuiltRuntimes() public {
         _begin("fixture-check");
         _poaGenesis(5, 1, 6, 16);
         string memory f = vm.readFile(
-            isPos ? "test/vr/fixtures/vr-hook-pos.json" : "test/vr/fixtures/vr-hook.json"
+            isStanding
+                ? "test/vr/fixtures/vr-hook-pos-standing.json"
+                : isPos ? "test/vr/fixtures/vr-hook-pos.json" : "test/vr/fixtures/vr-hook.json"
         );
-        string[6] memory roles =
-            ["vr", "governanceFacet", "repairFacet", "recordsFacet", "poa", "composer"];
-        address[6] memory where = [
-            VR_ADDR, GOV_FACET_ADDR, REPAIR_FACET_ADDR, RECORDS_FACET_ADDR, POA_ADDR, COMPOSER_ADDR
+        string[7] memory roles = [
+            "vr",
+            "governanceFacet",
+            "repairFacet",
+            "recordsFacet",
+            "poa",
+            "composer",
+            "standingFacet"
         ];
-        for (uint256 i = 0; i < roles.length; ++i) {
+        address[7] memory where = [
+            VR_ADDR,
+            GOV_FACET_ADDR,
+            REPAIR_FACET_ADDR,
+            RECORDS_FACET_ADDR,
+            POA_ADDR,
+            COMPOSER_ADDR,
+            STANDING_FACET_ADDR
+        ];
+        for (uint256 i = 0; i < (isStanding ? 7 : 6); ++i) {
             string memory key = string.concat(".accounts.", roles[i]);
             assertEq(vm.parseJsonAddress(f, string.concat(key, ".address")), where[i], roles[i]);
             assertEq(
                 vm.parseJsonBytes32(f, string.concat(key, ".codeHash")), where[i].codehash, roles[i]
             );
             emit log_named_bytes32(roles[i], where[i].codehash);
+        }
+        if (!isStanding) {
+            assertFalse(vm.keyExistsJson(f, ".accounts.standingFacet"), "no standing facet");
         }
     }
 
@@ -405,7 +647,7 @@ contract VRHookStateTest is PoaBase {
     function test_poaElect() public {
         _begin("poa-elect");
         _poaGenesis(5, 1, 6, 16);
-        uint64 j = _admitNew();
+        uint64 j = _admitJoiner();
         _advance(VRC.MIN_EPOCH_GAP, 1);
         _openBlock();
         assertEq(_runBlock(H), VRC.ELECT_RESERVED);
@@ -418,7 +660,7 @@ contract VRHookStateTest is PoaBase {
         _begin("poa-elect-16");
         _poaGenesis(16, 1, 16, 16);
         for (uint64 id = 1; id <= 16; ++id) {
-            _stageBinding(id);
+            _stage(id);
         }
         _advance(VRC.MIN_EPOCH_GAP, 1);
         _openBlock();
@@ -435,10 +677,10 @@ contract VRHookStateTest is PoaBase {
         contDistDen = 100;
         _poaGenesis(16, 1, 16, 16);
         for (uint64 id = 1; id <= 16; ++id) {
-            _stageBinding(id);
+            _stage(id);
         }
-        _admitNew();
-        _admitNew();
+        _admitJoiner();
+        _admitJoiner();
         uint64[4] memory fr = [uint64(3), 6, 9, 12];
         for (uint256 i = 0; i < 4; ++i) {
             _queue(VRC.K_FORCE_REMOVE, abi.encode(fr[i]));
@@ -493,18 +735,26 @@ contract VRHookStateTest is PoaBase {
     function test_poaRejected() public {
         _begin("poa-rejected");
         _poaGenesis(5, 1, 6, 16);
-        uint64 j = _admitNew();
+        uint64 j = _admitJoiner();
         (uint8 out, bytes32 rid) = _electPoa();
         assertEq(out, VRC.ELECT_RESERVED);
         _openBlock();
+        // a standing generation's rejection carries no ready bitmap (a nonzero one is malformed there)
         seal.push(
             VRC.REC_OUTPUT_REJECTED,
-            abi.encode(rid, uint256(VRC.REJ_EXPIRED), uint256(0), uint256(0x1f))
+            abi.encode(rid, uint256(VRC.REJ_EXPIRED), uint256(0), uint256(isStanding ? 0 : 0x1f))
         );
         _recClosed(rid);
-        _runBlock(H);
+        uint8 outcome = _runBlock(H);
         assertEq(_state(rid), VRC.OUT_CLOSED);
-        assertEq(_st(j), PARKED);
+        if (isStanding) {
+            // standing PoA parks nobody: the closure returns the joiner, and the block's election reserves it again
+            assertEq(outcome, VRC.ELECT_RESERVED);
+            assertTrue(vr.openOutput() != rid);
+            assertEq(_st(j), JOINING);
+        } else {
+            assertEq(_st(j), PARKED);
+        }
     }
 
     // =============================================================================================
@@ -515,9 +765,9 @@ contract VRHookStateTest is PoaBase {
     /// HolderRetirements and a foreign Closure. Every record applies, the retirements are marked and the cursor advances by five.
     function test_holderBatch() public {
         _begin("holder-batch");
-        deployCodeTo("VRMocks.sol:MockHolder", HOLDER_ADDR);
+        address h = _oldHolder();
         module.setCaps(VRC.CAP_LIABILITY_HOLDER);
-        module.setHolder(HOLDER_ADDR);
+        module.setHolder(h);
         bytes32 rid = _mockWithPublishedOutput();
         assertEq(vr.holderCount(), 1);
         _openBlock();
@@ -882,6 +1132,7 @@ contract VRHookStateTest is PoaBase {
         module.setGriefLeave(20_000);
         module.setMode(S_RECORDS, M_GRIEF);
         module.setMode(S_RESOLVED, M_GRIEF);
+        if (isStanding) custody.setGrief(true, 60_000); // the standing custody takes the batch instead
         _openBlock();
         _ackBoundary(rid);
         for (uint256 i = 0; i < H - 2; ++i) {
@@ -893,7 +1144,13 @@ contract VRHookStateTest is PoaBase {
         assertEq(_state(rid), VRC.OUT_ACKNOWLEDGED);
         assertEq(vr.health(), VRC.HEALTHY);
         assertTrue(vr.retired(0, 100 + (H - 3), 1));
-        assertEq(module.log(1), string.concat("onRecords:0:", vm.toString(uint256(H))));
+        if (isStanding) {
+            // holder 0 is the standing custody: it takes the batch, holder 0's module gets no onRecords
+            assertEq(custody.cursor(), H);
+            assertEq(module.log(1), "elect");
+        } else {
+            assertEq(module.log(1), string.concat("onRecords:0:", vm.toString(uint256(H))));
+        }
     }
 
     /// @dev The same batch with an onRecords that exhausts its H x CAP_RECORD cap: the H records still apply (cursor + 32, R
@@ -1167,11 +1424,13 @@ contract VRHookStateTest is PoaBase {
     }
 
     /// @dev The old module is the liability holder in the PoS-capable fixtures (holder 0), so retirements are legal records.
+    /// In the standing variant that holder is the standing custody, which then takes the old module's records (VR delivers no
+    /// onRecords to holder 0's module) and is handed each batch at CAP_RECORD per record.
     function _holderOldModule() internal {
         if (!isPos) return;
-        deployCodeTo("VRMocks.sol:MockHolder", HOLDER_ADDR);
+        address h = _oldHolder();
         module.setCaps(VRC.CAP_LIABILITY_HOLDER);
-        module.setHolder(HOLDER_ADDR);
+        module.setHolder(h);
     }
 
     function _mixed(uint256 beforeBoundary) internal {
@@ -1193,6 +1452,7 @@ contract VRHookStateTest is PoaBase {
         next.setMode(S_ADOPT, M_GRIEF);
         next.setMode(S_RECORDS, M_GRIEF);
         next.setGriefLeave(60_000);
+        if (isStanding) custody.setGrief(true, 60_000); // the custody burns its H x CAP_RECORD as well
         _openBlock();
         if (isPos) {
             // the root appends a Boundary right after its Ack: the leading records go before the pair (astra #1217 r2)
@@ -1221,8 +1481,14 @@ contract VRHookStateTest is PoaBase {
             "onRecords:", vm.toString(_fillRecords), ":", vm.toString(beforeBoundary + 2)
         );
         assertEq(module.log(0), "onResolved:1");
-        assertEq(module.log(1), through, "the old module's segment runs through the Boundary");
-        assertEq(module.log(2), "detach");
+        if (isStanding) {
+            // the standing custody (holder 0) took the whole batch up front; the old module, holder 0's, gets no onRecords
+            assertEq(custody.cursor(), H + _fillRecords);
+            assertEq(module.log(1), "detach");
+        } else {
+            assertEq(module.log(1), through, "the old module's segment runs through the Boundary");
+            assertEq(module.log(2), "detach");
+        }
         assertEq(next.log(0), "attach");
         if (beforeBoundary < H - 2) {
             assertEq(
@@ -1236,6 +1502,256 @@ contract VRHookStateTest is PoaBase {
                 "the new module gets the rest"
             );
         }
+    }
+
+    // =============================================================================================
+    // standing consent (VR_STANDING=1 only): the paths a standing generation adds, at their worst
+    // =============================================================================================
+
+    /// @dev The committee with every member's staged binding at generation + 1 (the words of `vr.identity(id).staged`).
+    function _stagedMembers() internal view returns (Member[] memory ms) {
+        ms = vr.committee();
+        for (uint256 i = 0; i < ms.length; ++i) {
+            IdentityView memory v = vr.identity(ms[i].id);
+            assertTrue(v.stagedRef != 0, "staged");
+            ms[i].generation = v.generation + 1;
+            ms[i].rootNodeWord = v.staged.rootNodeWord;
+            ms[i].rootKeyHash = v.staged.rootKeyHash;
+            ms[i].evmNodeWord = v.staged.evmNodeWord;
+            ms[i].evmKeyHash = v.staged.evmKeyHash;
+            ms[i].payee = v.staged.payee;
+        }
+    }
+
+    /// @dev A mock generation of 16 whose module is the liability holder with the standing custody as holder 0, as in a real PoS
+    /// standing generation (the adapter's holder is the custody the deployment names): VR hands the custody every record batch
+    /// (CAP_RECORD per record) and the native repair's lot reservation, and delivers the module no onRecords.
+    function _custodyGeneration16() internal {
+        module.setCaps(VRC.CAP_LIABILITY_HOLDER);
+        module.setHolder(_oldHolder());
+        _mockGenesis(16, 1, 16, 16);
+        assertEq(vr.holderAt(0).holder, CUSTODY_ADDR, "custody is holder 0");
+    }
+
+    /// @dev The standing output path at its maximum, with a Boundary in the same block. Every member of the 16-member committee has
+    /// staged a standing replacement at the next custody generation (same keys and node IDs, a new payee: a bond-cycle re-offer, so
+    /// continuity sees no binding change), and output R1 captured all 16 staged offers. The block imports a full H batch: H - 2
+    /// HolderRetirements on holder 0, then Ack(R1) and Boundary(R1). The custody burns its whole H x CAP_RECORD batch cap; the
+    /// Boundary installs R1, reading each seat's `outputConsent` and clearing all 16 staged offers and staged bindings, and latches 60
+    /// activations. Then the module's election (elect and outputOf burning to their caps, as in elect-max) reports R2 ready: 16
+    /// members, each one's standing offer captured into `outputConsent` and folded into the `standingRoster`, with 16 bound changes of
+    /// the largest legal payloads and the pending queue full. The module's onResolved burns its own cap down to 20,000 together with the
+    /// 16 clears and captures (its own floor: elect and outputOf keep 700,000, which outputOf needs to answer).
+    function test_standingReadyBoundary() public {
+        _configure();
+        if (!isStanding) return;
+        _begin("standing-ready-boundary");
+        _maxBounds(module);
+        _custodyGeneration16();
+        MockModule next = _maxNext();
+        _occupyActivations(60);
+        for (uint64 id = 1; id <= 16; ++id) {
+            Keys memory k = keysOf[id];
+            IdentityView memory v = vr.identity(id);
+            _offerStanding(id, k, address(uint160(0xF000 + id)), v.generation + 1);
+        }
+        module.setMembers(_stagedMembers());
+        bytes32 r1 = _rid("R1");
+        assertEq(_moduleReserve(r1, true), VRC.ELECT_RESERVED);
+        assertEq(_state(r1), VRC.OUT_PUBLISHED);
+        assertEq(vr.output(r1).changes.length, 0);
+        _bindSixteenMax(address(next));
+        _occupyPending();
+        module.clearMembers(); // R2 is the committee in force when it is elected: the one R1's Boundary installs
+        module.clearLog();
+        module.setMode(S_ELECT, M_GRIEF);
+        module.setMode(S_OUTPUT, M_GRIEF);
+        module.setMode(S_RESOLVED, M_GRIEF);
+        module.setGriefLeave(700_000);
+        MockModuleFloors(MOCK_ADDR).setGriefLeaveOf(MockModule.onResolved.selector, 20_000);
+        module.setElect(VRC.ELECT_RESERVED, true, _rid("R2"));
+        custody.setGrief(true, 60_000);
+        _openBlock();
+        for (uint256 i = 0; i < H - 2; ++i) {
+            _filler(i);
+        }
+        _recAck(r1);
+        _recBoundary(r1, _nextEpoch(), false, 0);
+        assertEq(seal.recordCount() - _fillRecords, H);
+        assertEq(_runBlock(H), VRC.ELECT_RESERVED);
+        assertEq(vr.health(), VRC.HEALTHY);
+        assertEq(_state(r1), VRC.OUT_ACKNOWLEDGED);
+        assertEq(custody.cursor(), seal.recordCount(), "the custody followed the whole batch");
+        bytes32 r2 = _rid("R2");
+        assertEq(vr.openOutput(), r2);
+        assertEq(_state(r2), VRC.OUT_PUBLISHED);
+        assertEq(vr.output(r2).members.length, 16);
+        assertEq(vr.output(r2).changes.length, 16);
+        for (uint64 id = 1; id <= 16; ++id) {
+            VRLayout.ConsentState memory st = VRStandingFacet(VR_ADDR).standingState(id);
+            assertEq(st.current, 2, "R1 installed the staged offer");
+            assertEq(st.staged, 0, "and cleared it");
+            assertEq(vr.identity(id).generation, 2);
+            assertEq(vr.identity(id).stagedRef, bytes32(0));
+        }
+        assertTrue(_roster(r2) != 0, "R2's roster");
+        assertEq(module.log(0), "onResolved:1");
+        assertEq(module.log(1), "elect");
+        assertEq(module.logLength(), 2, "holder 0's module gets no onRecords");
+    }
+
+    function _roster(bytes32 rid) internal view returns (bytes32) {
+        return vm.load(VR_ADDR, keccak256(abi.encode(rid, uint256(VRC.NAMESPACE) + 61)));
+    }
+
+    /// @dev What the custody's reserveNative leaves of its forwarded gas in the standing-native scenarios: enough to return the lots and
+    /// record the reservation, so it uses its whole CAP_ELECT. The step budget's NATIVE_VR_GAS covers VR's own native work around the call
+    /// (the trial search before it and the 16-seat publication with the standing captures after it), so the repair still publishes.
+    uint256 internal constant NATIVE_CUSTODY_LEAVE = 60_000;
+
+    /// @dev VRShared.NATIVE_VR_GAS (internal there): the custody repair step's allowance for VR's own work around the custody's call.
+    uint256 internal constant NATIVE_VR_GAS = 7_500_000;
+
+    /// @dev VR's own work in the custody repair step (the elect hook less what the custody's reserveNative spent) keeps a 30% margin
+    /// under NATIVE_VR_GAS: a change that makes the native search or publication dearer fails here, not as a repair that cannot publish.
+    function _nativeWorkFits(uint256 hookGas) internal view {
+        uint256 own = hookGas - (custody.nativeForwarded() - custody.nativeLeft());
+        console2.log("VR's own work in the custody repair step:", own);
+        assertLe(
+            own * 13 / 10, NATIVE_VR_GAS, "VR's native work keeps a 30% margin under NATIVE_VR_GAS"
+        );
+    }
+
+    /// @dev The custody was called with its whole CAP_ELECT (it reads gasleft() after its own dispatch, under 1,000 gas) and used it.
+    function _custodyUsedItsCap() internal view {
+        assertGe(
+            custody.nativeForwarded() + 1_000,
+            CAP_ELECT,
+            "the custody is called with its whole CAP_ELECT"
+        );
+    }
+
+    /// @dev The custody repair scenarios' queue at its legal maximum: MAX_PENDING_CHANGES (32) Scheduled changes, every one of them
+    /// scanned by the candidate search and the binding. Four ForceRemoves of members 3, 7, 11 and 15 (MAX_PENDING_FORCE) come first;
+    /// then the sixteen largest-payload changes of _bindSixteenMax (MAX_BOUND_TOTAL, 64 KiB, 8 root-side), which the native output
+    /// binds as far as the root-side and total bounds let it after the ForceRemoves it performs; then twelve UpdatePartitions on
+    /// distinct partitions that no selection can still take.
+    function _nativeQueueFull() internal {
+        for (uint64 i = 0; i < 4; ++i) {
+            _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(3 + 4 * i)));
+        }
+        _bindSixteenMax(address(_maxNext()));
+        uint64[] memory extra = new uint64[](12);
+        for (uint256 i = 0; i < 12; ++i) {
+            extra[i] = _queue(
+                VRC.K_UPDATE_PARTITION,
+                abi.encode(
+                    uint32(100 + i),
+                    abi.encodePacked(uint8(0x80), uint8(100 + i)),
+                    keccak256(abi.encode("extra", i)),
+                    new bytes(32)
+                )
+            );
+        }
+        _passDelays();
+        for (uint64 i = 1; i <= 4; ++i) {
+            vr.execute(i);
+        }
+        for (uint256 i = 0; i < 12; ++i) {
+            vr.execute(extra[i]);
+        }
+        assertEq(vr.pendingChanges().length, VRC.MAX_PENDING_CHANGES, "the pending queue is full");
+    }
+
+    /// @dev The custody repair path at its worst search (native-worst's search in a custody generation, the queue full): 16 members, four
+    /// ForceRemove candidates through the full trial search among 32 Scheduled changes, the module Faulted by a reverting elect in an
+    /// earlier block; the native output performs three removals and binds them with 13 more changes. With
+    /// a standing custody VR runs the native output as a contained step (CAP_ELECT plus NATIVE_VR_GAS); the custody's reserveNative is
+    /// called with its whole CAP_ELECT and burns it down to NATIVE_CUSTODY_LEAVE before returning the lots, and the 13-member native
+    /// output captures each member's current standing offer.
+    function test_standingNativeWorst() public {
+        _configure();
+        if (!isStanding) return;
+        _begin("standing-native-worst");
+        _coldElect = true;
+        _custodyGeneration16();
+        _nativeQueueFull();
+        module.setMode(S_ELECT, M_REVERT);
+        assertEq(_elect(), VRC.ELECT_NO_CANDIDATE);
+        assertEq(vr.health(), VRC.FAULTED);
+        custody.setGrief(true, NATIVE_CUSTODY_LEAVE);
+        _advance(VRC.MIN_EPOCH_GAP, 1);
+        _openBlock();
+        assertEq(_runBlock(H), VRC.ELECT_RESERVED);
+        bytes32 rid = vr.openOutput();
+        assertTrue(vr.output(rid).native);
+        assertEq(vr.output(rid).members.length, 13);
+        assertEq(
+            vr.output(rid).changes.length, 16, "the three performed ForceRemoves and 13 others"
+        );
+        assertTrue(custody.reservations(rid) != 0, "the custody reserved the lots");
+        assertTrue(_roster(rid) != 0);
+        _custodyUsedItsCap();
+        _nativeWorkFits(_electGas);
+    }
+
+    /// @dev The custody repair path at its legal maximum: 16 members and the pending queue full (_nativeQueueFull: four ForceRemove
+    /// candidates and 28 other Scheduled changes) under a continuity budget no removal passes (maxM 1, distance 1/100), so all 16 trials
+    /// run, the native output keeps all 16 members and binds 16 changes (8 root-side, 64 KiB of payload), measured cold: 16 lots from the custody (its whole CAP_ELECT, burnt down to NATIVE_CUSTODY_LEAVE), 16 standing captures and the
+    /// roster.
+    function test_standingNativeFull() public {
+        _configure();
+        if (!isStanding) return;
+        _begin("standing-native-full");
+        _coldElect = true;
+        contMaxM = 1;
+        contDistNum = 1;
+        contDistDen = 100;
+        _custodyGeneration16();
+        _nativeQueueFull();
+        module.setMode(S_ELECT, M_REVERT);
+        assertEq(_elect(), VRC.ELECT_NO_CANDIDATE);
+        assertEq(vr.health(), VRC.FAULTED);
+        custody.setGrief(true, NATIVE_CUSTODY_LEAVE);
+        _advance(VRC.MIN_EPOCH_GAP, 1);
+        _openBlock();
+        assertEq(_runBlock(H), VRC.ELECT_RESERVED);
+        bytes32 rid = vr.openOutput();
+        assertTrue(vr.output(rid).native);
+        assertEq(vr.output(rid).members.length, 16);
+        assertEq(
+            vr.output(rid).changes.length,
+            16,
+            "sixteen of the 28 other changes; no ForceRemove performed"
+        );
+        assertTrue(custody.reservations(rid) != 0, "the custody reserved the lots");
+        assertTrue(_roster(rid) != 0);
+        _custodyUsedItsCap();
+        _nativeWorkFits(_electGas);
+    }
+
+    /// @dev The custody repair path's whole contained budget: standing-native-full's state (the queue full) with a custody whose reserveNative burns
+    /// everything it is forwarded and runs out of gas itself (a failing custody, not one answering within its cap). The call reverts, so
+    /// VR's step reverts (no reservation, nativeAttempt unchanged), the hook answers NoCandidate and the module stays Faulted: the elect
+    /// hook spends its full native step budget (CAP_ELECT and NATIVE_VR_GAS with the inner and outer reserves).
+    function test_standingNativeExhausted() public {
+        _configure();
+        if (!isStanding) return;
+        _begin("standing-native-exhausted");
+        contMaxM = 1;
+        contDistNum = 1;
+        contDistDen = 100;
+        _custodyGeneration16();
+        _nativeQueueFull();
+        module.setMode(S_ELECT, M_REVERT);
+        assertEq(_elect(), VRC.ELECT_NO_CANDIDATE);
+        assertEq(vr.health(), VRC.FAULTED);
+        custody.setGrief(true, 0);
+        _advance(VRC.MIN_EPOCH_GAP, 1);
+        _openBlock();
+        assertEq(_runBlock(H), VRC.ELECT_NO_CANDIDATE);
+        assertEq(vr.openOutput(), bytes32(0));
+        assertEq(vr.health(), VRC.FAULTED);
     }
 
     // =============================================================================================
@@ -1259,6 +1775,19 @@ contract VRHookStateTest is PoaBase {
         _queueTx(MOCK_ADDR, abi.encodeCall(MockModule.setOutputStatus, (VRC.STATUS_READY)), 100_000);
         _queueTx(DRIVER_ADDR, abi.encodeCall(PublishDriver.shortThenPublish, (rid)), 10_000_000);
         _openBlock();
+        if (isStanding) {
+            // A standing generation publishes only in the reserving call (VR refuses an asynchronous reservation): the elect step
+            // fails, the module is Faulted and R is never reserved, so every publish of it answers NotMine.
+            assertEq(_runBlock(H), VRC.ELECT_NO_CANDIDATE);
+            assertEq(vr.health(), VRC.FAULTED);
+            assertEq(_state(rid), VRC.OUT_NONE);
+            assertFalse(_txs[0].success, "the first publish answers NotMine, not Pending");
+            assertTrue(_txs[1].success, "NotMine");
+            assertTrue(_txs[2].success);
+            assertFalse(_txs[3].success, "the short publish is not refused: NotMine");
+            assertEq(PublishDriver(DRIVER_ADDR).pendingSeen(), 0);
+            return;
+        }
         assertEq(_runBlock(H), VRC.ELECT_RESERVED);
         assertTrue(_txs[0].success, "100 early publishes");
         assertFalse(_txs[1].success, "the low-gas publish reverts BudgetShort");
@@ -1271,6 +1800,10 @@ contract VRHookStateTest is PoaBase {
         assertEq(_state(rid), VRC.OUT_PUBLISHED);
         assertEq(vr.health(), VRC.HEALTHY);
     }
+}
+
+interface IStanding {
+    function standingEnabled() external view returns (bool);
 }
 
 /// @notice The public caller of the publish trace (test only, at 0xc0de6): it records what VR answered.

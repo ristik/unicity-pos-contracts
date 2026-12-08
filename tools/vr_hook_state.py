@@ -6,12 +6,16 @@ Usage (from the repository root; CI runs the same and compares the result with t
     VR_WRITE_HOOK_STATE=test/vr/fixtures/vr-hook-raw forge test --match-contract VRHookStateTest
     python3 tools/vr_hook_state.py test/vr/fixtures/vr-hook-raw test/vr/fixtures/vr-hook.json
 The PoS-capable build (VR_BUILD=pos) adds `--pos` and writes test/vr/fixtures/vr-hook-pos.json (it also declares the PoS-only scenarios).
+Its standing-consent variant (VR_BUILD=pos VR_STANDING=1, raw directory test/vr/fixtures/vr-hook-pos-standing-raw) adds `--pos --standing`
+and writes test/vr/fixtures/vr-hook-pos-standing.json: every scenario plus the standing-only ones, and the standing facet (0xff..0a) and
+the custody stand-in among the accounts.
 
 The raw directory must hold exactly the current scenarios: every dump must name a scenario the generator still declares
 (`_begin("<name>")` or a variant helper's first argument in test/vr/VRHookState.t.sol), and every declared scenario must be dumped.
 
 The fixture holds, once, the runtime code and its keccak256 of every account the scenarios use (the VR core and its three facets,
-the PoA module and composer, and the test modules), each identical across scenarios; then per scenario the nonzero storage of those
+the PoA module and composer, the standing facet and custody stand-in of the standing variant, and the test modules), each identical
+across scenarios; then per scenario the nonzero storage of those
 accounts before the block, the slots the block changes (zero for a cleared slot), the block's records, clock and pinned H, and what
 forge observed after the hooks (outcome, health, cursor, open output, last acknowledged, active module).
 """
@@ -47,6 +51,9 @@ ACCOUNTS = {
     "holderNext": "0x00000000000000000000000000000000000c0de4",
     "governorNext": "0x00000000000000000000000000000000000c0de5",
     "publishDriver": "0x00000000000000000000000000000000000c0de6",
+    # the standing-consent variant only (absent from the other fixtures' dumps)
+    "standingFacet": "0xff0000000000000000000000000000000000000a",
+    "custody": "0x00000000000000000000000000000000000c0de8",
 }
 
 
@@ -64,11 +71,24 @@ DECLARED = re.compile(r'_(?:begin|electVariant|outputVariant|recordsVariant)\(\s
 NOT_DUMPED = {"fixture-check"}
 # scenarios only the PoS-capable build's generation declares (`--pos`: VR_BUILD=pos); the PoA fixture does not carry them
 POS_ONLY = {"batch32-retire"}
+# scenarios only the standing-consent variant declares (`--standing`: VR_BUILD=pos VR_STANDING=1)
+STANDING_ONLY = {
+    "standing-ready-boundary",
+    "standing-native-worst",
+    "standing-native-full",
+    "standing-native-exhausted",
+}
 
 
-def main(raw, dest, pos=False):
+def main(raw, dest, pos=False, standing=False):
+    assert pos or not standing, "--standing is the PoS-capable build's variant: add --pos"
     raw, dest = pathlib.Path(raw), pathlib.Path(dest)
-    declared = set(DECLARED.findall(GENERATOR.read_text())) - NOT_DUMPED - (set() if pos else POS_ONLY)
+    declared = (
+        set(DECLARED.findall(GENERATOR.read_text()))
+        - NOT_DUMPED
+        - (set() if pos else POS_ONLY)
+        - (set() if standing else STANDING_ONLY)
+    )
     dumped = {p.name[: -len(".meta.json")] for p in raw.glob("*.meta.json")}
     stale = sorted(dumped - declared)
     missing = sorted(declared - dumped)
@@ -135,6 +155,7 @@ def main(raw, dest, pos=False):
         }
         chain = meta["chainId"]
         origin = meta["origin"]
+    assert ("standingFacet" in code) == standing, "the standing facet is in exactly the standing variant's dumps"
     fixture = {
         "format": "unicity-vr-hook-state-v1",
         "generator": "unicity-pos-contracts test/vr/VRHookState.t.sol + tools/vr_hook_state.py",
@@ -147,4 +168,4 @@ def main(raw, dest, pos=False):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:3], pos="--pos" in sys.argv[3:])
+    main(*sys.argv[1:3], pos="--pos" in sys.argv[3:], standing="--standing" in sys.argv[3:])

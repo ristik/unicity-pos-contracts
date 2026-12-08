@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {PosBase} from "./PosBase.sol";
+import {console2} from "forge-std/console2.sol";
 import {NodeIdText} from "../NodeIdText.sol";
 import {StandingConsent} from "../../../src/vr/StandingConsent.sol";
 import {VRStandingFacet} from "../../../src/vr/VRStandingFacet.sol";
@@ -277,6 +278,80 @@ contract PosStandingCompactTest is PosStandingFixture {
         _checkNativeReservation(custody.lastAckedAssignment(), 16);
     }
 
+    /// @dev The deployed custody under the native repair's worst: the full 16-member committee, the pending queue full (32 Scheduled
+    /// changes: four ForceRemove candidates through all 16 trials of the search, and 28 others of which the output binds 16), and a continuity budget none of them passes (the generation's budget narrowed to maxM 1 and distance
+    /// 1/100 once the committee is full), so the native output publishes all 16 seats: StakeCustody reserves 16 lots and VR captures
+    /// 16 standing offers and writes the roster, every account cold. The step's NATIVE_VR_GAS covers VR's own work around the
+    /// custody's call.
+    function test_realCustodyNativeFullSearchSixteenSeats() public {
+        _fillIndex();
+        bytes32 incumbent = custody.lastAckedAssignment();
+        uint64[] memory ids = new uint64[](VRC.MAX_PENDING_CHANGES);
+        uint256 k;
+        for (uint256 i; i < 4; ++i) {
+            ids[k++] = _queueOnly(VRC.K_FORCE_REMOVE, abi.encode(gid(4 * i)));
+        }
+        ids[k++] =
+            _queueOnly(VRC.K_FEE_PARAMS, abi.encode(uint64(2_000_000), uint64(8), address(0xFEE)));
+        ids[k++] = _queueOnly(VRC.K_COMMITTEE_LIMITS, abi.encode(uint32(1), uint32(16), uint32(16)));
+        uint64 e = vr.config().knownRootEpoch;
+        for (uint256 i; i < 6; ++i) {
+            ids[k++] = _queueOnly(
+                VRC.K_SCHEDULE_ACTIVATION,
+                abi.encode(
+                    keccak256(abi.encode("unicity.rule/native", i)),
+                    keccak256("rel"),
+                    e + 3,
+                    uint64(ucTime + 7 days),
+                    "gas"
+                )
+            );
+        }
+        for (uint256 i; i < 20; ++i) {
+            ids[k++] = _queueOnly(
+                VRC.K_UPDATE_PARTITION,
+                abi.encode(
+                    uint32(7 + i),
+                    abi.encodePacked(uint8(0x80), uint8(i)),
+                    keccak256(abi.encode(i)),
+                    new bytes(32)
+                )
+            );
+        }
+        _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
+        for (uint256 i; i < k; ++i) {
+            vr.execute(ids[i]);
+        }
+        assertEq(vr.pendingChanges().length, VRC.MAX_PENDING_CHANGES, "the pending queue is full");
+        _narrowContinuity(1, 1, 100);
+        vm.etch(ADAPTER, hex"60006000fd");
+        _vrElect(ORIGIN);
+        assertEq(vr.health(), VRC.FAULTED);
+        _coolAll();
+        vm.cool(standingFacet);
+        uint256 g0 = gasleft();
+        uint8 outcome = _vrElect(ORIGIN);
+        uint256 used = g0 - gasleft();
+        assertEq(outcome, VRC.ELECT_RESERVED);
+        bytes32 result = _checkNativeReservation(incumbent, 16);
+        assertEq(
+            vr.output(result).changes.length,
+            16,
+            "the fee and limits changes, six activations, eight partition updates; no ForceRemove"
+        );
+        console2.log(
+            "elect, custody repair path, full queue, 16 seats after 16 trials, cold:", used
+        );
+    }
+
+    /// @dev Narrows the generation's continuity budget (V+24: maxM, distNum, distDen, then maxGas) in storage.
+    function _narrowContinuity(uint64 maxM, uint64 num, uint64 den) private {
+        bytes32 slot = bytes32(uint256(VRC.NAMESPACE) + 24);
+        uint256 w = uint256(vm.load(VR_ADDR, slot));
+        w = ((w >> 192) << 192) | (uint256(den) << 128) | (uint256(num) << 64) | uint256(maxM);
+        vm.store(VR_ADDR, slot, bytes32(w));
+    }
+
     function _dumpNativeHook(string memory stage) private {
         string memory dir = vm.envOr("VR_NATIVE_HOOK_STATE", string(""));
         if (bytes(dir).length == 0) return;
@@ -288,6 +363,11 @@ contract PosStandingCompactTest is PosStandingFixture {
         uint64 n = roots.recordCount() - vr.recordCursor();
         if (n > 16) n = 16;
         if (n != 0) _vrApply(uint32(n));
+    }
+
+    function _queueOnly(uint8 kind, bytes memory payload) private returns (uint64 change) {
+        vm.prank(MULTISIG);
+        change = vr.queue(kind, payload);
     }
 
     function _queueBoundary(uint8 kind, bytes memory payload) private returns (uint64 change) {

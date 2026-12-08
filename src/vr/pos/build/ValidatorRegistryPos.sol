@@ -417,7 +417,7 @@ contract ValidatorRegistryPos is VRSharedPos {
             if ($.standing.custody != address(0)) {
                 (bool repaired, bool shortNative) = _contained(
                     STEP_ELECT,
-                    _inner(CAP_ELECT) + ELECT_VR_GAS,
+                    _inner(CAP_ELECT) + NATIVE_VR_GAS,
                     abi.encodeCall(this.stepNative, (origin, p))
                 );
                 if (shortNative) return VRC.ELECT_DISABLED;
