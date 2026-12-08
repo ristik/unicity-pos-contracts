@@ -69,6 +69,8 @@ contract VRHookStateTest is PoaBase {
     address internal constant STANDING_FACET_ADDR = address(uint160((uint256(0xff) << 152) | 0x0a));
     /// @dev The custody stand-in (MockCustody) and the election address the standing deployment names (no code: VR never calls it).
     address internal constant CUSTODY_ADDR = address(uint160(0xc0de8));
+    /// @dev A third module (standing-foreign-*: the switch between two modules neither of which is the custody's).
+    address internal constant MOCK_THIRD_ADDR = address(uint160(0xc0dea));
     address internal constant ELECTION_ADDR = address(uint160(0xc0de9));
     uint64 internal constant ROOT_NETWORK = 3;
     bytes32 internal constant ROOT_GENESIS = keccak256("unicity.vr.hook-state.root-genesis");
@@ -603,7 +605,7 @@ contract VRHookStateTest is PoaBase {
     function test_fixtureMatchesTheBuiltRuntimes() public {
         _begin("fixture-check");
         _poaGenesis(5, 1, 6, 16);
-        string memory f = vm.readFile(
+        string memory f = _fixtureAccounts(
             isStanding
                 ? "test/vr/fixtures/vr-hook-pos-standing.json"
                 : isPos ? "test/vr/fixtures/vr-hook-pos.json" : "test/vr/fixtures/vr-hook.json"
@@ -637,6 +639,26 @@ contract VRHookStateTest is PoaBase {
         if (!isStanding) {
             assertFalse(vm.keyExistsJson(f, ".accounts.standingFacet"), "no standing facet");
         }
+    }
+
+    /// @dev The fixture's `accounts` object without the runtimes' `code` (their addresses and code hashes), read line by line: the
+    /// fixtures are several megabytes (the standing one over 8), and reading a whole one into memory and handing it to the JSON
+    /// cheatcodes costs more memory gas than a test has. The fold tool writes the object first, one field per line.
+    function _fixtureAccounts(string memory path) internal returns (string memory json) {
+        assertEq(vm.readLine(path), "{");
+        json = "{";
+        string memory prev = vm.readLine(path);
+        assertEq(prev, ' "accounts": {');
+        for (;;) {
+            string memory line = vm.readLine(path);
+            if (vm.indexOf(line, ' "chainId": ') == 0) break;
+            if (vm.indexOf(line, '   "code": ') == 0) continue;
+            json = string.concat(json, prev);
+            prev = line;
+        }
+        vm.closeFile(path);
+        assertEq(prev, " },", "the accounts object closes before chainId");
+        json = string.concat(json, " }}");
     }
 
     // =============================================================================================
@@ -1641,7 +1663,18 @@ contract VRHookStateTest is PoaBase {
             _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(3 + 4 * i)));
         }
         _bindSixteenMax(address(_maxNext()));
-        uint64[] memory extra = new uint64[](12);
+        uint64[] memory extra = _queueUnbindable();
+        _passDelays();
+        for (uint64 i = 1; i <= 4; ++i) {
+            vr.execute(i);
+        }
+        _executeFull(extra);
+    }
+
+    /// @dev Queues twelve UpdatePartitions on distinct partitions after _bindSixteenMax's sixteen: once Scheduled no selection can
+    /// still take them (the 16-change and 8-root-side bounds are full), and the pending queue is full.
+    function _queueUnbindable() internal returns (uint64[] memory extra) {
+        extra = new uint64[](12);
         for (uint256 i = 0; i < 12; ++i) {
             extra[i] = _queue(
                 VRC.K_UPDATE_PARTITION,
@@ -1653,14 +1686,34 @@ contract VRHookStateTest is PoaBase {
                 )
             );
         }
-        _passDelays();
-        for (uint64 i = 1; i <= 4; ++i) {
-            vr.execute(i);
-        }
-        for (uint256 i = 0; i < 12; ++i) {
+    }
+
+    function _executeFull(uint64[] memory extra) internal {
+        for (uint256 i = 0; i < extra.length; ++i) {
             vr.execute(extra[i]);
         }
         assertEq(vr.pendingChanges().length, VRC.MAX_PENDING_CHANGES, "the pending queue is full");
+    }
+
+    /// @dev The full queue of _nativeQueueFull with the four ForceRemoves overdue and the work clock fresh: the ForceRemoves are
+    /// scheduled first and age past the stall deadline (a ForceRemove ages by its own scheduledAt), then the 28 other changes are
+    /// scheduled, which starts the work clock. The next election's `watch` scans the whole queue and tests each overdue ForceRemove's
+    /// feasibility in pending order.
+    function _stallQueue(address nextModule) internal {
+        uint64[4] memory fr;
+        for (uint64 i = 0; i < 4; ++i) {
+            fr[i] = _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(3 + 4 * i)));
+        }
+        _passDelays();
+        for (uint256 i = 0; i < 4; ++i) {
+            vr.execute(fr[i]);
+        }
+        uint64 d = vr.activeModule().stallDeadline;
+        _advance(d + 1, d + 1);
+        _bindSixteenMax(nextModule);
+        uint64[] memory extra = _queueUnbindable();
+        _passDelays();
+        _executeFull(extra);
     }
 
     /// @dev The custody repair path at its worst search (native-worst's search in a custody generation, the queue full): 16 members, four
@@ -1752,6 +1805,176 @@ contract VRHookStateTest is PoaBase {
         assertEq(_runBlock(H), VRC.ELECT_NO_CANDIDATE);
         assertEq(vr.openOutput(), bytes32(0));
         assertEq(vr.health(), VRC.FAULTED);
+    }
+
+    /// @dev The election that first stalls the module and repairs in the same call (every build; with a standing custody the repair is
+    /// the contained custody step). A Healthy 16-member generation whose members 3, 7 and 11 weigh 20 and the others 1 (removing one moves the weight distance 2 x 20/73 past the budget of 1/2), with the queue
+    /// of _stallQueue: the work clock is fresh, so `watch` reaches the overdue ForceRemoves and tests them in pending order. Removing a
+    /// heavy member fails continuity and removing member 15 passes, so it runs all four feasibility tests before it marks the module
+    /// Stalled; the same call then runs the native repair (the custody, in a standing generation, using its whole CAP_ELECT).
+    function test_nativeStall() public {
+        _begin("native-stall");
+        _coldElect = true;
+        for (uint256 i = 0; i < 16; ++i) {
+            genesisWeights.push(i == 2 || i == 6 || i == 10 ? 20 : 1);
+        }
+        if (isStanding) _custodyGeneration16();
+        else _mockGenesis(16, 1, 16, 16);
+        _stallQueue(address(_maxNext()));
+        if (isStanding) custody.setGrief(true, NATIVE_CUSTODY_LEAVE);
+        _openBlock();
+        assertEq(vr.health(), VRC.HEALTHY);
+        assertEq(_runBlock(H), VRC.ELECT_RESERVED);
+        bytes32 rid = vr.openOutput();
+        assertTrue(vr.output(rid).native, "the same call repaired natively");
+        assertEq(vr.output(rid).members.length, 15, "member 15 removed");
+        if (isStanding) {
+            assertTrue(custody.reservations(rid) != 0);
+            _custodyUsedItsCap();
+        }
+    }
+
+    /// @dev The module path after the most expensive `watch` that does not stall (every build): elect-max's maximum compound election
+    /// (16 members, the module's elect and outputOf burning their caps, 16 bound changes) after a `watch` that scans the full queue of
+    /// _stallQueue and tests all four overdue ForceRemoves, none of which passes the narrowed continuity budget (maxM 1, distance
+    /// 1/100). Healthy.
+    function test_watchElectMax() public {
+        _begin("watch-elect-max");
+        _maxBounds(module);
+        _mockGenesis(16, 1, 16, 16);
+        _narrowContinuity(1, 1, 100);
+        MockModule next = _maxNext();
+        _occupyActivations(60);
+        _stallQueue(address(next));
+        module.setMembers(vr.committee());
+        module.setMode(S_ELECT, M_GRIEF);
+        module.setMode(S_OUTPUT, M_GRIEF);
+        module.setGriefLeave(700_000);
+        module.setElect(VRC.ELECT_RESERVED, true, _rid("R"));
+        _openBlock();
+        assertEq(_runBlock(H), VRC.ELECT_RESERVED);
+        assertEq(vr.health(), VRC.HEALTHY, "no ForceRemove is feasible: no stall");
+        assertEq(vr.openOutput(), _rid("R"));
+        assertEq(vr.output(_rid("R")).members.length, 16);
+        assertEq(vr.output(_rid("R")).changes.length, 16);
+    }
+
+    /// @dev The standing records batch at its largest (standing generations only): after the custody's module has switched to a
+    /// foreign module A, a switch from A to a third module B. The custody (holder 0) takes the whole H-record batch at CAP_RECORD per
+    /// record, and both modules take their segments (A through the Boundary, B the rest: H records together), with every switch
+    /// callback at its cap: the batch rule's combined requirement with no segment skipped. The Ack and the Boundary of A's 16-member
+    /// output R (SetModule B and 15 largest-payload changes) are in the batch, at the start, the middle or the end.
+    function test_standingForeignFirst() public {
+        _begin("standing-foreign-first");
+        _mixedForeign(0, false);
+    }
+
+    function test_standingForeignMiddle() public {
+        _begin("standing-foreign-middle");
+        _mixedForeign((H - 2) / 2, false);
+    }
+
+    function test_standingForeignLast() public {
+        _begin("standing-foreign-last");
+        _mixedForeign(H - 2, false);
+    }
+
+    /// @dev The split pair: R's Ack applied in an earlier block, the batch its Boundary and H - 1 ordinary records, so A's segment is
+    /// the Boundary alone and B takes H - 1. It also bounds the custody module's own split first switch (the custody and the new
+    /// module's H - 1, without A's one-record segment).
+    function test_standingForeignSplit() public {
+        _begin("standing-foreign-split");
+        _mixedForeign(0, true);
+    }
+
+    /// @dev Narrows the generation's continuity budget (V+24: maxM, distNum, distDen, then maxGas) in storage, on every build (the
+    /// non-standing mock genesis takes VRBase's budget).
+    function _narrowContinuity(uint64 maxM, uint64 num, uint64 den) internal {
+        bytes32 slot = bytes32(uint256(VRC.NAMESPACE) + 24);
+        uint256 w = uint256(vm.load(VR_ADDR, slot));
+        w = ((w >> 192) << 192) | (uint256(den) << 128) | (uint256(num) << 64) | uint256(maxM);
+        vm.store(VR_ADDR, slot, bytes32(w));
+    }
+
+    function _mixedForeign(uint256 beforeBoundary, bool split) internal {
+        _configure();
+        if (!isStanding) return;
+        _maxBounds(module);
+        _custodyGeneration16();
+        // A: the custody's module switches to a foreign module first
+        MockModule a = _maxNext();
+        uint64 away = _queueScheduled(
+            VRC.K_SET_MODULE, abi.encode(MOCK_NEXT_ADDR, MOCK_NEXT_ADDR.codehash, bytes(""))
+        );
+        module.setMembers(vr.committee());
+        bytes32 r0 = _rid("away");
+        assertEq(_moduleReserve(r0, true), VRC.ELECT_RESERVED);
+        _acknowledge(r0, 0);
+        assertEq(_changeState(away), VRC.CH_ACTIVE);
+        assertEq(vr.activeModule().module, MOCK_NEXT_ADDR);
+        module = a; // the helpers drive A from here
+        // B: a third module, with adoption and its own liability holder
+        MockModule b = _mockAt(MOCK_THIRD_ADDR, keccak256("unicity.vr.third"));
+        deployCodeTo("VRMocks.sol:MockHolder", HOLDER_ADDR);
+        b.setCaps(VRC.CAP_ADOPTION_CHECK | VRC.CAP_LIABILITY_HOLDER);
+        b.setHolder(HOLDER_ADDR);
+        _maxBounds(b);
+        _occupyActivations(60);
+        _bindSixteenMax(address(b));
+        _occupyPending();
+        bytes32 r = _rid("R");
+        a.setMembers(vr.committee());
+        assertEq(_moduleReserve(r, true), VRC.ELECT_RESERVED);
+        a.clearLog();
+        a.setGriefLeave(20_000);
+        a.setMode(S_RECORDS, M_GRIEF);
+        a.setMode(S_RESOLVED, M_GRIEF);
+        a.setMode(S_DETACH, M_GRIEF);
+        b.setMode(S_ATTACH, M_GRIEF);
+        b.setMode(S_ADOPT, M_GRIEF);
+        b.setMode(S_RECORDS, M_GRIEF);
+        b.setGriefLeave(60_000);
+        custody.setGrief(true, 60_000);
+        if (split) {
+            _recAck(r);
+            _applyAll();
+            a.clearLog();
+        }
+        _openBlock();
+        uint64 base = seal.recordCount();
+        for (uint256 i; i < beforeBoundary; ++i) {
+            _filler(i);
+        }
+        if (!split) _recAck(r);
+        _recBoundary(r, _nextEpoch(), false, 0);
+        uint256 ordinary = split ? H - 1 : H - 2;
+        for (uint256 i = beforeBoundary; i < ordinary; ++i) {
+            _filler(i);
+        }
+        _runBlock(H);
+        assertEq(vr.recordCursor(), base + H);
+        assertEq(_state(r), VRC.OUT_ACKNOWLEDGED);
+        assertEq(vr.activeModule().module, MOCK_THIRD_ADDR, "switched from A to B");
+        assertEq(vr.health(), VRC.HEALTHY, "every callback answered at its maximum cap");
+        assertEq(custody.cursor(), base + H, "the custody took the whole batch");
+        assertEq(a.log(0), "onResolved:1", "R resolves at its Boundary");
+        uint256 through = beforeBoundary + (split ? 1 : 2);
+        assertEq(
+            a.log(1),
+            string.concat("onRecords:", vm.toString(base), ":", vm.toString(through)),
+            "A's segment runs through the Boundary"
+        );
+        assertEq(a.log(2), "detach");
+        assertEq(b.log(0), "attach");
+        if (through < H) {
+            assertEq(
+                b.log(1),
+                string.concat(
+                    "onRecords:", vm.toString(base + through), ":", vm.toString(H - through)
+                ),
+                "B gets the rest"
+            );
+        }
     }
 
     /// @dev Returning to the custody's module after a foreign epoch is refused before the pointer moves (not a fixture scenario: no

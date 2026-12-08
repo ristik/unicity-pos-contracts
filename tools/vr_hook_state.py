@@ -54,6 +54,7 @@ ACCOUNTS = {
     # the standing-consent variant only (absent from the other fixtures' dumps)
     "standingFacet": "0xff0000000000000000000000000000000000000a",
     "custody": "0x00000000000000000000000000000000000c0de8",
+    "mockThird": "0x00000000000000000000000000000000000c0dea",
 }
 
 
@@ -78,6 +79,10 @@ STANDING_ONLY = {
     "standing-native-worst",
     "standing-native-full",
     "standing-native-exhausted",
+    "standing-foreign-first",
+    "standing-foreign-middle",
+    "standing-foreign-last",
+    "standing-foreign-split",
 }
 
 
