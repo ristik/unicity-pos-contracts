@@ -11,6 +11,7 @@ import {
 } from "../../src/vr/VRTypes.sol";
 import {VRCodec} from "../../src/vr/VRCodec.sol";
 import {VRC} from "../../src/vr/VRConstants.sol";
+import {IVRNativeCustody} from "../../src/vr/VRNativeCustody.sol";
 import {Vm} from "forge-std/Vm.sol";
 
 /// @notice The SealRegistry's record source and clock as VR reads them (etched at 0xff..02 by the tests): sequential records with
@@ -471,5 +472,52 @@ contract MockHolder {
 
     function version() external pure returns (uint256) {
         return 1;
+    }
+}
+
+/// @notice The standing custody stand-in of the hook fixture's standing variant (VRHookState.t.sol, VR_STANDING=1): VR's pinned holder 0
+/// when the module names it as its liability holder. It follows the root-record prefix as VR hands it over (`applyRootRecords`, its
+/// own `recordCursor`) and reserves the lots of a registry-native output (`reserveNative`, one per member). With `grief` set, each call
+/// first burns the cap VR forwarded down to `griefLeave` and then answers normally (the most a custody VR accepts can cost).
+contract MockCustody is IVRNativeCustody {
+    uint64 public cursor;
+    bool public grief;
+    uint256 public griefLeave = 20_000;
+    uint256 public applyCalls;
+    mapping(bytes32 => bytes32) public reservations;
+
+    function setGrief(bool g, uint256 floor) external {
+        grief = g;
+        griefLeave = floor;
+    }
+
+    function recordCursor() external view returns (uint64) {
+        return cursor;
+    }
+
+    function applyRootRecords(uint32 maxRecords) external {
+        _burn();
+        uint64 count = IVRRecordSource(VRC.SEAL_REGISTRY).recordCount();
+        uint64 due = count > cursor ? count - cursor : 0;
+        if (due > maxRecords) due = maxRecords;
+        cursor += due;
+        ++applyCalls;
+    }
+
+    function reserveNative(bytes32 result, uint64 attempt, Member[] calldata members)
+        external
+        returns (bytes32[] memory lots)
+    {
+        _burn();
+        lots = new bytes32[](members.length);
+        for (uint256 i = 0; i < members.length; ++i) {
+            lots[i] = keccak256(abi.encode(result, attempt, members[i].id));
+        }
+        reservations[result] = keccak256(abi.encode(lots));
+    }
+
+    function _burn() internal view {
+        if (!grief) return;
+        while (gasleft() > griefLeave) {}
     }
 }

@@ -104,3 +104,12 @@ jobs:
           VR_BUILD=pos VR_WRITE_HOOK_STATE=test/vr/fixtures/vr-hook-pos-raw forge test --match-contract VRHookStateTest
           python3 tools/vr_hook_state.py test/vr/fixtures/vr-hook-pos-raw "$RUNNER_TEMP/vr-hook-pos.json" --pos
           cmp "$RUNNER_TEMP/vr-hook-pos.json" test/vr/fixtures/vr-hook-pos.json
+      - name: The standing-consent VR hook fixture is the generator's output
+        # test/vr/fixtures/vr-hook-pos-standing.json: the PoS-capable generator with every genesis under standing consent (VR_STANDING=1:
+        # the standing facet at 0xff..0a, a custody and an election in the standing deployment) plus the standing-only scenarios.
+        run: |
+          rm -rf test/vr/fixtures/vr-hook-pos-standing-raw
+          mkdir -p test/vr/fixtures/vr-hook-pos-standing-raw
+          VR_BUILD=pos VR_STANDING=1 VR_WRITE_HOOK_STATE=test/vr/fixtures/vr-hook-pos-standing-raw forge test --match-contract VRHookStateTest
+          python3 tools/vr_hook_state.py test/vr/fixtures/vr-hook-pos-standing-raw "$RUNNER_TEMP/vr-hook-pos-standing.json" --pos --standing
+          cmp "$RUNNER_TEMP/vr-hook-pos-standing.json" test/vr/fixtures/vr-hook-pos-standing.json
