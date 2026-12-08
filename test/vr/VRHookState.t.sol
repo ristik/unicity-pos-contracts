@@ -1196,7 +1196,20 @@ contract VRHookStateTest is PoaBase {
     /// @dev Sixteen bound changes with the largest legal payloads: Σ exactly MAX_BOUND_PAYLOAD (64 KiB), the SetModule at
     /// MAX_CHANGE_PAYLOAD (16 KiB, its initData 16,256 bytes), 8 root-side UpdatePartitions sharing the rest.
     function _bindSixteenMax(address nextModule) internal returns (bytes memory initData) {
-        uint64[] memory ids = new uint64[](16);
+        uint64[] memory ids;
+        (ids, initData) = _queueSixteenMax(nextModule);
+        _passDelays();
+        for (uint256 i = 0; i < 16; ++i) {
+            vr.execute(ids[i]);
+        }
+    }
+
+    /// @dev Queues _bindSixteenMax's sixteen changes without scheduling them.
+    function _queueSixteenMax(address nextModule)
+        internal
+        returns (uint64[] memory ids, bytes memory initData)
+    {
+        ids = new uint64[](16);
         uint256 k = 0;
         uint256 total = 0;
         initData = new bytes(VRC.MAX_CHANGE_PAYLOAD - 128);
@@ -1245,10 +1258,6 @@ contract VRHookStateTest is PoaBase {
             total += p.length;
         }
         assertEq(total, VRC.MAX_BOUND_PAYLOAD, "the bound payloads sum to exactly 64 KiB");
-        _passDelays();
-        for (uint256 i = 0; i < 16; ++i) {
-            vr.execute(ids[i]);
-        }
     }
 
     // =============================================================================================
@@ -1716,6 +1725,30 @@ contract VRHookStateTest is PoaBase {
         _executeFull(extra);
     }
 
+    /// @dev _stallQueue's queue with the four ForceRemoves last in pending order (sol, ureth #139 r2): the 28 other changes are queued
+    /// first but scheduled only after the ForceRemoves have aged past the stall deadline (progress only; the clock moves one second so
+    /// the activations' times stay ahead), so the work clock is fresh and `watch` reads all 28 before it reaches the ForceRemoves.
+    function _stallQueueTail(address nextModule) internal {
+        (uint64[] memory bound,) = _queueSixteenMax(nextModule);
+        uint64[] memory extra = _queueUnbindable();
+        uint64[4] memory fr;
+        for (uint64 i = 0; i < 4; ++i) {
+            fr[i] = _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(3 + 4 * i)));
+        }
+        _passDelays();
+        for (uint256 i = 0; i < 4; ++i) {
+            vr.execute(fr[i]);
+        }
+        uint64 d = vr.activeModule().stallDeadline;
+        _advance(d + 1, 1);
+        for (uint256 i = 0; i < 16; ++i) {
+            vr.execute(bound[i]);
+        }
+        _executeFull(extra);
+        uint64[] memory pending = vr.pendingChanges();
+        assertEq(pending[pending.length - 1], fr[3], "the ForceRemoves are last in pending order");
+    }
+
     /// @dev The custody repair path at its worst search (native-worst's search in a custody generation, the queue full): 16 members, four
     /// ForceRemove candidates through the full trial search among 32 Scheduled changes, the module Faulted by a reverting elect in an
     /// earlier block; the native output performs three removals and binds them with 13 more changes. With
@@ -1814,13 +1847,25 @@ contract VRHookStateTest is PoaBase {
     /// Stalled; the same call then runs the native repair (the custody, in a standing generation, using its whole CAP_ELECT).
     function test_nativeStall() public {
         _begin("native-stall");
+        _nativeStall(false);
+    }
+
+    /// @dev native-stall with the four ForceRemoves last in pending order (_stallQueueTail): `watch` reads the 28 other Scheduled
+    /// changes before it reaches them (sol, ureth #139 r2).
+    function test_nativeStallTail() public {
+        _begin("native-stall-tail");
+        _nativeStall(true);
+    }
+
+    function _nativeStall(bool tail) internal {
         _coldElect = true;
         for (uint256 i = 0; i < 16; ++i) {
             genesisWeights.push(i == 2 || i == 6 || i == 10 ? 20 : 1);
         }
         if (isStanding) _custodyGeneration16();
         else _mockGenesis(16, 1, 16, 16);
-        _stallQueue(address(_maxNext()));
+        if (tail) _stallQueueTail(address(_maxNext()));
+        else _stallQueue(address(_maxNext()));
         if (isStanding) custody.setGrief(true, NATIVE_CUSTODY_LEAVE);
         _openBlock();
         assertEq(vr.health(), VRC.HEALTHY);
@@ -1866,17 +1911,17 @@ contract VRHookStateTest is PoaBase {
     /// output R (SetModule B and 15 largest-payload changes) are in the batch, at the start, the middle or the end.
     function test_standingForeignFirst() public {
         _begin("standing-foreign-first");
-        _mixedForeign(0, false);
+        _mixedForeign(0, false, false);
     }
 
     function test_standingForeignMiddle() public {
         _begin("standing-foreign-middle");
-        _mixedForeign((H - 2) / 2, false);
+        _mixedForeign((H - 2) / 2, false, false);
     }
 
     function test_standingForeignLast() public {
         _begin("standing-foreign-last");
-        _mixedForeign(H - 2, false);
+        _mixedForeign(H - 2, false, false);
     }
 
     /// @dev The split pair: R's Ack applied in an earlier block, the batch its Boundary and H - 1 ordinary records, so A's segment is
@@ -1884,7 +1929,15 @@ contract VRHookStateTest is PoaBase {
     /// module's H - 1, without A's one-record segment).
     function test_standingForeignSplit() public {
         _begin("standing-foreign-split");
-        _mixedForeign(0, true);
+        _mixedForeign(0, true, false);
+    }
+
+    /// @dev standing-foreign-split with staged standing consent (sol, ureth #139 r2): every member has staged a standing re-offer
+    /// (same keys and node IDs, a new payee, as in standing-ready-boundary) and A's output R captures all 16, so the switching Boundary
+    /// also installs the offers and clears 16 staged offers and staged bindings.
+    function test_standingForeignSplitStaged() public {
+        _begin("standing-foreign-split-staged");
+        _mixedForeign(0, true, true);
     }
 
     /// @dev Narrows the generation's continuity budget (V+24: maxM, distNum, distDen, then maxGas) in storage, on every build (the
@@ -1896,7 +1949,7 @@ contract VRHookStateTest is PoaBase {
         vm.store(VR_ADDR, slot, bytes32(w));
     }
 
-    function _mixedForeign(uint256 beforeBoundary, bool split) internal {
+    function _mixedForeign(uint256 beforeBoundary, bool split, bool staged) internal {
         _configure();
         if (!isStanding) return;
         _maxBounds(module);
@@ -1923,7 +1976,15 @@ contract VRHookStateTest is PoaBase {
         _bindSixteenMax(address(b));
         _occupyPending();
         bytes32 r = _rid("R");
-        a.setMembers(vr.committee());
+        if (staged) {
+            for (uint64 id = 1; id <= 16; ++id) {
+                IdentityView memory v = vr.identity(id);
+                _offerStanding(id, keysOf[id], address(uint160(0xF000 + id)), v.generation + 1);
+            }
+            a.setMembers(_stagedMembers());
+        } else {
+            a.setMembers(vr.committee());
+        }
         assertEq(_moduleReserve(r, true), VRC.ELECT_RESERVED);
         a.clearLog();
         a.setGriefLeave(20_000);
@@ -1974,6 +2035,13 @@ contract VRHookStateTest is PoaBase {
                 ),
                 "B gets the rest"
             );
+        }
+        if (staged) {
+            for (uint64 id = 1; id <= 16; ++id) {
+                VRLayout.ConsentState memory st = VRStandingFacet(VR_ADDR).standingState(id);
+                assertEq(st.staged, 0, "the Boundary cleared the staged offer");
+                assertEq(vr.identity(id).stagedRef, bytes32(0), "and the staged binding");
+            }
         }
     }
 

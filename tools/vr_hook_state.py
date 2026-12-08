@@ -83,6 +83,7 @@ STANDING_ONLY = {
     "standing-foreign-middle",
     "standing-foreign-last",
     "standing-foreign-split",
+    "standing-foreign-split-staged",
 }
 
 
