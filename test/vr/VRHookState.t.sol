@@ -2,8 +2,9 @@
 pragma solidity 0.8.37;
 
 import {PoaBase} from "./poa/PoaBase.sol";
+import {console2} from "forge-std/console2.sol";
 import {NodeIdText} from "./NodeIdText.sol";
-import {MockSeal, MockModule, MockCustody} from "./VRMocks.sol";
+import {MockSeal, MockModule, MockModuleFloors, MockCustody} from "./VRMocks.sol";
 import {ValidatorRegistry} from "../../src/vr/ValidatorRegistry.sol";
 import {VRC} from "../../src/vr/VRConstants.sol";
 import {VRLayout} from "../../src/vr/VRLayout.sol";
@@ -144,7 +145,8 @@ contract VRHookStateTest is PoaBase {
     function _configure() internal {
         isPos = keccak256(bytes(vm.envOr("VR_BUILD", string("")))) == keccak256("pos");
         isStanding = vm.envOr("VR_STANDING", uint256(0)) == 1;
-        require(!isStanding || isPos, "VR_STANDING=1 needs VR_BUILD=pos");
+        // VR_STANDING=1 without VR_BUILD=pos: the PoA build with a standing custody (the PoA -> hybrid -> PoS path), run as tests only
+        // (the standing fixture is the PoS build's)
         H = uint32(vm.envOr("VR_HOOK_H", isPos ? uint256(16) : uint256(32)));
         require(H >= 3 && H <= 32, "H is 3..32");
         if (isPos) {
@@ -185,8 +187,11 @@ contract VRHookStateTest is PoaBase {
         recordsFacet = RECORDS_FACET_ADDR;
         deployCodeTo("PoaComposer.sol:PoaComposerEngine", COMPOSER_ADDR);
         engine = PoaComposerEngine(COMPOSER_ADDR);
+        // the standing fixture's module has a grief floor per callback (standing-ready-boundary); the other fixtures keep MockModule
         deployCodeTo(
-            "VRMocks.sol:MockModule", abi.encode(keccak256("unicity.vr.mock-module")), MOCK_ADDR
+            isStanding ? "VRMocks.sol:MockModuleFloors" : "VRMocks.sol:MockModule",
+            abi.encode(keccak256("unicity.vr.mock-module")),
+            MOCK_ADDR
         );
         module = MockModule(MOCK_ADDR);
         governor = address(this);
@@ -422,6 +427,9 @@ contract VRHookStateTest is PoaBase {
 
     /// @dev The block's hooks as ureth runs them (hook.rs `run_hooks`): the cursor gate, exactly one `applyRootRecords(min(H,
     /// available))` when records are available, then `elect(origin)`. Dumps the state before and after and writes the scenario's meta.
+    /// @dev The gas the last `_runBlock`'s elect hook used.
+    uint256 internal _electGas;
+
     function _runBlock(uint32 h) internal returns (uint8 outcome) {
         string memory dir = _dir();
         _h = h;
@@ -441,7 +449,9 @@ contract VRHookStateTest is PoaBase {
             );
         }
         vm.prank(VRC.SYSTEM_CALLER);
+        uint256 g0 = gasleft();
         outcome = vr.elect(ORIGIN);
+        _electGas = g0 - gasleft();
         assertLe(outcome, 3);
         assertGt(_touch(), 0);
         if (_txs.length != 0) {
@@ -1501,8 +1511,8 @@ contract VRHookStateTest is PoaBase {
     /// Boundary installs R1, reading each seat's `outputConsent` and clearing all 16 staged offers and staged bindings, and latches 60
     /// activations. Then the module's election (elect and outputOf burning to their caps, as in elect-max) reports R2 ready: 16
     /// members, each one's standing offer captured into `outputConsent` and folded into the `standingRoster`, with 16 bound changes of
-    /// the largest legal payloads and the pending queue full. (The module's onResolved answers without burning: MockModule has one
-    /// grief floor, and outputOf needs 700,000 of it to answer; the burning records callbacks are switch-max's and mixed-*.)
+    /// the largest legal payloads and the pending queue full. The module's onResolved burns its own cap down to 20,000 together with the
+    /// 16 clears and captures (its own floor: elect and outputOf keep 700,000, which outputOf needs to answer).
     function test_standingReadyBoundary() public {
         _configure();
         if (!isStanding) return;
@@ -1529,6 +1539,7 @@ contract VRHookStateTest is PoaBase {
         module.setMode(S_OUTPUT, M_GRIEF);
         module.setMode(S_RESOLVED, M_GRIEF);
         module.setGriefLeave(700_000);
+        MockModuleFloors(MOCK_ADDR).setGriefLeaveOf(MockModule.onResolved.selector, 20_000);
         module.setElect(VRC.ELECT_RESERVED, true, _rid("R2"));
         custody.setGrief(true, 60_000);
         _openBlock();
@@ -1564,17 +1575,38 @@ contract VRHookStateTest is PoaBase {
         return vm.load(VR_ADDR, keccak256(abi.encode(rid, uint256(VRC.NAMESPACE) + 61)));
     }
 
-    /// @dev What the custody's reserveNative leaves of its forwarded gas in the successful standing-native scenarios: VR's own native
-    /// work around the call (the trial search before it, about 3.0 M, and the 16-seat publication with the standing captures after it,
-    /// about 1.65 M) exceeds ELECT_VR_GAS, so a custody that used its whole CAP_ELECT would leave VR too little to publish
-    /// (standing-native-exhausted). With this floor the custody uses the most it can (about 4.8 M) while the repair still publishes.
-    uint256 internal constant NATIVE_CUSTODY_LEAVE = 1_750_000;
+    /// @dev What the custody's reserveNative leaves of its forwarded gas in the standing-native scenarios: enough to return the lots and
+    /// record the reservation, so it uses its whole CAP_ELECT. The step budget's NATIVE_VR_GAS covers VR's own native work around the call
+    /// (the trial search before it and the 16-seat publication with the standing captures after it), so the repair still publishes.
+    uint256 internal constant NATIVE_CUSTODY_LEAVE = 60_000;
+
+    /// @dev VRShared.NATIVE_VR_GAS (internal there): the custody repair step's allowance for VR's own work around the custody's call.
+    uint256 internal constant NATIVE_VR_GAS = 6_200_000;
+
+    /// @dev VR's own work in the custody repair step (the elect hook less what the custody's reserveNative spent) keeps a 30% margin
+    /// under NATIVE_VR_GAS: a change that makes the native search or publication dearer fails here, not as a repair that cannot publish.
+    function _nativeWorkFits(uint256 hookGas) internal view {
+        uint256 own = hookGas - (custody.nativeForwarded() - custody.nativeLeft());
+        console2.log("VR's own work in the custody repair step:", own);
+        assertLe(
+            own * 13 / 10, NATIVE_VR_GAS, "VR's native work keeps a 30% margin under NATIVE_VR_GAS"
+        );
+    }
+
+    /// @dev The custody was called with its whole CAP_ELECT (it reads gasleft() after its own dispatch, under 1,000 gas) and used it.
+    function _custodyUsedItsCap() internal view {
+        assertGe(
+            custody.nativeForwarded() + 1_000,
+            CAP_ELECT,
+            "the custody is called with its whole CAP_ELECT"
+        );
+    }
 
     /// @dev The custody repair path at its worst search (native-worst's setup in a custody generation): 16 members, four ForceRemove
     /// candidates through the full trial search and a limits change, the module Faulted by a reverting elect in an earlier block. With
-    /// a standing custody VR runs the native output as a contained step (CAP_ELECT plus ELECT_VR_GAS); the custody's reserveNative burns
-    /// its forwarded gas down to NATIVE_CUSTODY_LEAVE before returning the lots, and the 13-member native output captures each member's
-    /// current standing offer.
+    /// a standing custody VR runs the native output as a contained step (CAP_ELECT plus NATIVE_VR_GAS); the custody's reserveNative is
+    /// called with its whole CAP_ELECT and burns it down to NATIVE_CUSTODY_LEAVE before returning the lots, and the 13-member native
+    /// output captures each member's current standing offer.
     function test_standingNativeWorst() public {
         _configure();
         if (!isStanding) return;
@@ -1600,11 +1632,14 @@ contract VRHookStateTest is PoaBase {
         assertEq(vr.output(rid).members.length, 13);
         assertTrue(custody.reservations(rid) != 0, "the custody reserved the lots");
         assertTrue(_roster(rid) != 0);
+        _custodyUsedItsCap();
+        _nativeWorkFits(_electGas);
     }
 
     /// @dev The custody repair path at its largest output: 16 members and four ForceRemove candidates under a continuity budget no
     /// removal passes (maxM 1, distance 1/100), with a fee change as the due work, so all 16 trials run and the native output keeps all
-    /// 16 members: 16 lots from the custody (burning down to NATIVE_CUSTODY_LEAVE), 16 standing captures and the roster.
+    /// 16 members: 16 lots from the custody (its whole CAP_ELECT, burnt down to NATIVE_CUSTODY_LEAVE), 16 standing captures and the
+    /// roster.
     function test_standingNativeFull() public {
         _configure();
         if (!isStanding) return;
@@ -1634,12 +1669,14 @@ contract VRHookStateTest is PoaBase {
         assertEq(vr.output(rid).changes.length, 1, "the fee change; no ForceRemove performed");
         assertTrue(custody.reservations(rid) != 0, "the custody reserved the lots");
         assertTrue(_roster(rid) != 0);
+        _custodyUsedItsCap();
+        _nativeWorkFits(_electGas);
     }
 
     /// @dev The custody repair path's whole contained budget: standing-native-full's state with a custody whose reserveNative burns
-    /// everything it is forwarded. VR's step runs out of gas after the call and reverts (no reservation, nativeAttempt unchanged), the
-    /// hook answers NoCandidate and the module stays Faulted: the elect hook spends its full native step budget (CAP_ELECT and
-    /// ELECT_VR_GAS with the inner and outer reserves).
+    /// everything it is forwarded and runs out of gas itself (a failing custody, not one answering within its cap). The call reverts, so
+    /// VR's step reverts (no reservation, nativeAttempt unchanged), the hook answers NoCandidate and the module stays Faulted: the elect
+    /// hook spends its full native step budget (CAP_ELECT and NATIVE_VR_GAS with the inner and outer reserves).
     function test_standingNativeExhausted() public {
         _configure();
         if (!isStanding) return;

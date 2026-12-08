@@ -113,3 +113,7 @@ jobs:
           VR_BUILD=pos VR_STANDING=1 VR_WRITE_HOOK_STATE=test/vr/fixtures/vr-hook-pos-standing-raw forge test --match-contract VRHookStateTest
           python3 tools/vr_hook_state.py test/vr/fixtures/vr-hook-pos-standing-raw "$RUNNER_TEMP/vr-hook-pos-standing.json" --pos --standing
           cmp "$RUNNER_TEMP/vr-hook-pos-standing.json" test/vr/fixtures/vr-hook-pos-standing.json
+      - name: The PoA build's custody repair publishes with a custody using its whole cap
+        # VR_STANDING=1 without VR_BUILD=pos: the PoA build with a standing custody (the PoA -> hybrid -> PoS path). The native
+        # scenarios only (no fixture): the custody is called with its whole CAP_ELECT and the repair still publishes.
+        run: VR_STANDING=1 forge test --match-contract VRHookStateTest --match-test "test_standingNative"

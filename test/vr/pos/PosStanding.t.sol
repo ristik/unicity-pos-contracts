@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {PosBase} from "./PosBase.sol";
+import {console2} from "forge-std/console2.sol";
 import {NodeIdText} from "../NodeIdText.sol";
 import {StandingConsent} from "../../../src/vr/StandingConsent.sol";
 import {VRStandingFacet} from "../../../src/vr/VRStandingFacet.sol";
@@ -275,6 +276,41 @@ contract PosStandingCompactTest is PosStandingFixture {
         _dumpNativeHook("full-roster");
         assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
         _checkNativeReservation(custody.lastAckedAssignment(), 16);
+    }
+
+    /// @dev The deployed custody under the native repair's worst: the full 16-member committee, four ForceRemove candidates through all
+    /// 16 trials of the search, and a continuity budget none of them passes (the generation's budget narrowed to maxM 1 and distance
+    /// 1/100 once the committee is full), so the native output publishes all 16 seats: StakeCustody reserves 16 lots and VR captures
+    /// 16 standing offers and writes the roster, every account cold. The step's NATIVE_VR_GAS covers VR's own work around the
+    /// custody's call.
+    function test_realCustodyNativeFullSearchSixteenSeats() public {
+        _fillIndex();
+        bytes32 incumbent = custody.lastAckedAssignment();
+        for (uint256 i; i < 4; ++i) {
+            _queueBoundary(VRC.K_FORCE_REMOVE, abi.encode(gid(4 * i)));
+        }
+        _queueBoundary(VRC.K_FEE_PARAMS, abi.encode(uint64(2_000_000), uint64(8), address(0xFEE)));
+        _narrowContinuity(1, 1, 100);
+        vm.etch(ADAPTER, hex"60006000fd");
+        _vrElect(ORIGIN);
+        assertEq(vr.health(), VRC.FAULTED);
+        _coolAll();
+        vm.cool(standingFacet);
+        uint256 g0 = gasleft();
+        uint8 outcome = _vrElect(ORIGIN);
+        uint256 used = g0 - gasleft();
+        assertEq(outcome, VRC.ELECT_RESERVED);
+        bytes32 result = _checkNativeReservation(incumbent, 16);
+        assertEq(vr.output(result).changes.length, 1, "the fee change; no ForceRemove performed");
+        console2.log("elect, custody repair path, 16 seats after 16 trials, cold:", used);
+    }
+
+    /// @dev Narrows the generation's continuity budget (V+24: maxM, distNum, distDen, then maxGas) in storage.
+    function _narrowContinuity(uint64 maxM, uint64 num, uint64 den) private {
+        bytes32 slot = bytes32(uint256(VRC.NAMESPACE) + 24);
+        uint256 w = uint256(vm.load(VR_ADDR, slot));
+        w = ((w >> 192) << 192) | (uint256(den) << 128) | (uint256(num) << 64) | uint256(maxM);
+        vm.store(VR_ADDR, slot, bytes32(w));
     }
 
     function _dumpNativeHook(string memory stage) private {

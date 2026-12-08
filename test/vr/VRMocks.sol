@@ -233,7 +233,7 @@ contract MockModule is IElectionModule {
         }
     }
 
-    function _grief() internal view {
+    function _grief() internal view virtual {
         while (gasleft() > griefLeave) {}
     }
 
@@ -475,15 +475,37 @@ contract MockHolder {
     }
 }
 
+/// @notice MockModule with a grief floor per callback (the standing fixture's module, VR_STANDING=1): a callback in GRIEF mode burns down
+/// to its own floor (`setGriefLeaveOf`, by selector), or to `griefLeave` when it has none, so callbacks whose caps and answers differ
+/// (onResolved's 500,000 cap; outputOf, which needs 700,000 to answer) all burn to their caps in one case.
+contract MockModuleFloors is MockModule {
+    mapping(bytes4 => uint256) public griefLeaveOf;
+
+    constructor(bytes32 tag_) MockModule(tag_) {}
+
+    function setGriefLeaveOf(bytes4 selector, uint256 g) external {
+        griefLeaveOf[selector] = g;
+    }
+
+    function _grief() internal view override {
+        uint256 floor = griefLeaveOf[msg.sig];
+        if (floor == 0) floor = griefLeave;
+        while (gasleft() > floor) {}
+    }
+}
+
 /// @notice The standing custody stand-in of the hook fixture's standing variant (VRHookState.t.sol, VR_STANDING=1): VR's pinned holder 0
 /// when the module names it as its liability holder. It follows the root-record prefix as VR hands it over (`applyRootRecords`, its
 /// own `recordCursor`) and reserves the lots of a registry-native output (`reserveNative`, one per member). With `grief` set, each call
 /// first burns the cap VR forwarded down to `griefLeave` and then answers normally (the most a custody VR accepts can cost).
+/// `nativeForwarded` is the gas the last `reserveNative` was called with, `nativeLeft` what it had left when it returned.
 contract MockCustody is IVRNativeCustody {
     uint64 public cursor;
     bool public grief;
     uint256 public griefLeave = 20_000;
     uint256 public applyCalls;
+    uint256 public nativeForwarded;
+    uint256 public nativeLeft;
     mapping(bytes32 => bytes32) public reservations;
 
     function setGrief(bool g, uint256 floor) external {
@@ -508,12 +530,14 @@ contract MockCustody is IVRNativeCustody {
         external
         returns (bytes32[] memory lots)
     {
+        nativeForwarded = gasleft();
         _burn();
         lots = new bytes32[](members.length);
         for (uint256 i = 0; i < members.length; ++i) {
             lots[i] = keccak256(abi.encode(result, attempt, members[i].id));
         }
         reservations[result] = keccak256(abi.encode(lots));
+        nativeLeft = gasleft();
     }
 
     function _burn() internal view {

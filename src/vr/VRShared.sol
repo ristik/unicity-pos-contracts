@@ -128,6 +128,13 @@ abstract contract VRShared {
     /// @dev VR's own work inside a step, on top of the module caps: the self-call and calldata, the inner call's /63 headroom, decoding,
     /// validation and the writes (a 16-member output with 16 bound changes is the worst case).
     uint256 internal constant ELECT_VR_GAS = 2_600_000;
+    /// @dev VR's own work in the custody repair step (`stepNative` with a standing custody): the bounded trial search before the
+    /// custody's `reserveNative` and the native output's publication with its standing captures after it. The step budget is
+    /// `_inner(CAP_ELECT) + NATIVE_VR_GAS`, so a custody answering within CAP_ELECT is always called with it and the repair still
+    /// publishes (design 3.3.1). The work does not depend on the build's caps (the committee is at most MAX_COMMITTEE in both): the
+    /// elect hook's own work is 4.70 M at its worst, 16 seats after all 16 trials (test/vr/VRHookState.t.sol standing-native-full, with
+    /// and without VR_BUILD=pos), and this keeps 30% over it (asserted there).
+    uint256 internal constant NATIVE_VR_GAS = 6_200_000;
     uint256 internal constant PUBLISH_VR_GAS = 2_600_000;
     uint256 internal constant VOID_VR_GAS = 40_000;
     /// @dev What `_callModule` requires on top of the cap before it calls (the inner call's EIP-150 headroom check).
