@@ -1754,6 +1754,67 @@ contract VRHookStateTest is PoaBase {
         assertEq(vr.health(), VRC.FAULTED);
     }
 
+    /// @dev Returning to the custody's module after a foreign epoch is refused before the pointer moves (not a fixture scenario: no
+    /// hook block). A custody generation switches to a foreign module (its own records only; the custody skips its Ack and keeps its
+    /// last known assignment), whose output is installed at a foreign Boundary. A SetModule back to holder 0's module, bound to the
+    /// foreign module's next output, is rejected AdoptionNotReady at that output's Boundary: the foreign module keeps the pointer,
+    /// health stays Healthy, the epoch completes, and the next epoch completes under the foreign module too.
+    function test_standingReturnToTheCustodyModuleIsRefused() public {
+        _configure();
+        if (!isStanding) return;
+        _begin("standing-return-refused");
+        _custodyGeneration16();
+        MockModule foreign = _mockAt(MOCK_NEXT_ADDR, keccak256("unicity.vr.foreign"));
+        foreign.setCaps(0);
+        uint64 away = _queueScheduled(
+            VRC.K_SET_MODULE, abi.encode(MOCK_NEXT_ADDR, MOCK_NEXT_ADDR.codehash, bytes(""))
+        );
+        module.setMembers(vr.committee());
+        bytes32 r1 = _rid("away");
+        assertEq(_moduleReserve(r1, true), VRC.ELECT_RESERVED);
+        assertEq(vr.output(r1).changes.length, 1);
+        _acknowledge(r1, 0);
+        assertEq(_changeState(away), VRC.CH_ACTIVE);
+        assertEq(vr.activeModule().module, MOCK_NEXT_ADDR, "switched away");
+        assertEq(vr.health(), VRC.HEALTHY);
+
+        // a foreign epoch: the foreign module's output, installed at its Boundary
+        foreign.setMembers(vr.committee());
+        bytes32 r2 = _rid("foreign");
+        foreign.setElect(VRC.ELECT_RESERVED, true, r2);
+        assertEq(_elect(), VRC.ELECT_RESERVED);
+        foreign.setElect(VRC.ELECT_NOT_DUE, false, 0);
+        _acknowledge(r2, 0);
+        assertEq(vr.lastAcked(), r2);
+
+        // the switch back to holder 0's module, bound to the foreign module's next output
+        uint64 back =
+            _queueScheduled(VRC.K_SET_MODULE, abi.encode(MOCK_ADDR, MOCK_ADDR.codehash, bytes("")));
+        bytes32 r3 = _rid("back");
+        foreign.setMembers(vr.committee());
+        foreign.setElect(VRC.ELECT_RESERVED, true, r3);
+        assertEq(_elect(), VRC.ELECT_RESERVED);
+        foreign.setElect(VRC.ELECT_NOT_DUE, false, 0);
+        assertEq(vr.output(r3).changes.length, 1, "the switch back is bound");
+        module.clearLog();
+        _acknowledge(r3, 0);
+        assertEq(_changeState(back), VRC.CH_REJECTED);
+        assertEq(vr.change(back).rejectReason, VRC.R_ADOPTION_NOT_READY);
+        assertEq(vr.activeModule().module, MOCK_NEXT_ADDR, "the pointer never moved");
+        assertEq(vr.health(), VRC.HEALTHY);
+        assertEq(vr.lastAcked(), r3, "the epoch completed");
+        assertEq(module.logLength(), 0, "holder 0's module was never called");
+
+        // and the next epoch completes under the foreign module
+        bytes32 r4 = _rid("after");
+        foreign.setMembers(vr.committee());
+        foreign.setElect(VRC.ELECT_RESERVED, true, r4);
+        assertEq(_elect(), VRC.ELECT_RESERVED);
+        _acknowledge(r4, 0);
+        assertEq(vr.lastAcked(), r4);
+        assertEq(vr.health(), VRC.HEALTHY);
+    }
+
     // =============================================================================================
     // fault attribution through public transactions after the hooks
     // =============================================================================================
