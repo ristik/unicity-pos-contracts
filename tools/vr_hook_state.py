@@ -68,7 +68,8 @@ def storage(a):
 GENERATOR = pathlib.Path(__file__).resolve().parent.parent / "test" / "vr" / "VRHookState.t.sol"
 # the scenario names the generator declares: _begin("name") and the variant helpers' first argument
 DECLARED = re.compile(r'_(?:begin|electVariant|outputVariant|recordsVariant)\(\s*"([a-z0-9-]+)"')
-NOT_DUMPED = {"fixture-check"}
+# tests that share the generator's deployment but run no hook block (no dump)
+NOT_DUMPED = {"fixture-check", "standing-return-refused"}
 # scenarios only the PoS-capable build's generation declares (`--pos`: VR_BUILD=pos); the PoA fixture does not carry them
 POS_ONLY = {"batch32-retire"}
 # scenarios only the standing-consent variant declares (`--standing`: VR_BUILD=pos VR_STANDING=1)

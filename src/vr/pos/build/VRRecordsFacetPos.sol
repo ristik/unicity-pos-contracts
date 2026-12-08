@@ -363,7 +363,8 @@ contract VRRecordsFacetPos is VRSharedPos {
 
     /// @dev The switch at the Boundary record `rec` of a batch whose current old-module segment starts at `seg`: code and holder checks,
     /// adoption, then the old module's records through and including the Boundary, detach, the pointer and metadata, attach and the
-    /// holder entry. A refused switch makes no module call and leaves the whole batch to the old module. Returns the new segment start.
+    /// holder entry. A refused switch makes no module call and leaves the whole batch to the old module. With a standing custody, a switch
+    /// to a module the custody backs is refused (AdoptionNotReady). Returns the new segment start.
     function _switchModule(uint64 changeId, uint64 seg, uint64 rec) internal returns (uint64) {
         VRLayout.VRStorage storage $ = VRLayout.load();
         bytes memory p = $.changePayload[changeId];
@@ -373,8 +374,20 @@ contract VRRecordsFacetPos is VRSharedPos {
         bool holder = meta.capabilities & VRC.CAP_LIABILITY_HOLDER != 0;
         uint8 idx = VRC.NO_HOLDER;
         uint8 reason = 0;
+        address custody = $.standing.custody;
         if (next.codehash != codeHash) {
             reason = VRC.R_CODE_MISMATCH;
+        } else if (
+            custody != address(0)
+                && ((holder && meta.liabilityHolder == custody)
+                    || ($.holders[0].holder == custody && next == $.holders[0].module))
+        ) {
+            // A standing custody cannot adopt a committee it did not follow: it skips foreign Acks and keeps its last known
+            // assignment, so a module backed by it again (holder 0's module, or any module naming it as the liability holder) would
+            // take the pointer with a stale incumbent, and its native repair would fail on every attempt. Until an authenticated
+            // adoption path exists, the switch is refused before any module call: the old module keeps the pointer and the epoch
+            // completes under it.
+            reason = VRC.R_ADOPTION_NOT_READY;
         } else if (holder) {
             uint8 known = $.holderIndexPlusOne[meta.liabilityHolder];
             if (meta.liabilityHolder.codehash != meta.liabilityHolderCodeHash) {
