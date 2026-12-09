@@ -25,7 +25,8 @@ import {
     RootRecord,
     RecordKind,
     ClosureData,
-    AckData
+    AckData,
+    BoundaryData
 } from "../../src/p85/P85Types.sol";
 
 /// @notice The validator registry's view custody asks for the native repair's hook, and the hook itself: enabled, and admitting every
@@ -43,12 +44,13 @@ contract StandingRegistry {
 /// @notice The cross-repository consistency suite, contracts half of the native closure vector (bft-core: `xrepo/native_closure_test.go`).
 ///
 /// `fixtures/xrepo-go-native-closure.json` is one native repair output of a validator-registry chain, published after a removal that
-/// changes the retained identities' quantized weights: four holders bonded at 20,000 raw units had to be quantized to q = 10,000 each
-/// (80,000 > B = 65,536); removing one leaves 60,000, under the cap, so the native output commits q = x = 20,000 to each of the three
+/// changes the retained identities' quantized weights: five holders bonded at 16,000 raw units had to be quantized to q = 8,000 each
+/// (80,000 > B = 65,536); removing one leaves 64,000, under the cap, so the native output commits q = x = 16,000 to each of the four
 /// it keeps. The file carries the assignment id the root derives for that output (its result's custody key), both closure digests the
-/// root folds over the retained identity records, and the five root records around it: the Closure of the genesis assignment, the Ack
-/// that installs the elected primary, the Closure of the primary, the Ack that installs the native assignment and the later Closure of
-/// the native assignment.
+/// root folds over the retained identity records, and the seven root records around it: the Closure of the genesis assignment, the Ack
+/// and Boundary that install the elected primary, the Closure of the primary, the Ack and Boundary that install the native assignment
+/// and the later Closure of the native assignment. The records are the root's own: the candidates are the registry's projections and
+/// every acknowledgement is the production VR acknowledgement, an Ack followed by its Boundary.
 ///
 /// This test does what the root and custody do in production, each on its own side: custody itself reserves the primary and then the
 /// native output through `reserveNative`, and this test's only inputs are the file's bytes. Custody must accept every record verbatim
@@ -170,7 +172,7 @@ contract XRepoNativeClosureTest is P85Base {
     }
 
     /// @dev The file's identities as custody's genesis takes them, from the primary (the full committee): the records' keys, node words
-    /// and payees, bonded at their raw weight, so the genesis seats hold q = x = 20,000 exactly as the root's model of the genesis does.
+    /// and payees, bonded at their raw weight, so the genesis seats hold q = x = 16,000 exactly as the root's model of the genesis does.
     function _fileIdentities(string memory json) internal returns (GenesisIdentity[] memory ids) {
         uint256 n = _count(json, ".primary.identities");
         ids = new GenesisIdentity[](n);
@@ -204,7 +206,7 @@ contract XRepoNativeClosureTest is P85Base {
     }
 
     /// @dev The primary candidate as custody's own reservation takes it: the election result's custody key, the incumbent's lineage and
-    /// epochs, and the four holders at their quantized weight q = 10,000 over the lots they bonded.
+    /// epochs, and the five holders at their quantized weight q = 8,000 over the lots they bonded.
     function _reservePrimary(string memory json) internal {
         result = vm.parseJsonBytes32(json, ".primary.resultId");
         primaryID = vm.parseJsonBytes32(json, ".primary.assignmentId");
@@ -214,7 +216,7 @@ contract XRepoNativeClosureTest is P85Base {
             string memory p = _idPath(".primary", i);
             assertEq(
                 vm.parseJsonUint(json, string.concat(p, "weight")),
-                10_000,
+                8_000,
                 "the elected primary commits the quantization of 80,000 raw weight"
             );
             ms[i] = ReserveMember({
@@ -334,7 +336,7 @@ contract XRepoNativeClosureTest is P85Base {
         assertEq(custody.recordCursor(), i + 1, "the cursor advanced by one");
     }
 
-    /// @dev The file's five records, applied in order, with the state each must leave. Returns the decoded closures of the genesis, the
+    /// @dev The file's seven records, applied in order, with the state each must leave. Returns the decoded closures of the genesis, the
     /// primary and the native assignment.
     function _history(string memory json)
         internal
@@ -375,11 +377,32 @@ contract XRepoNativeClosureTest is P85Base {
         assertTrue(asg(genesis.assignmentID).closed, "the genesis assignment closes");
         // The Ack of the primary: it names the result, not the assignment (custody derives the id from the result it reserved).
         r = _apply(json, 1);
+        RootRecord memory ack = r;
         assertEq(
             abi.decode(r.data, (AckData)).resultID, result, "the Ack names the primary's result"
         );
         assertEq(custody.lastAckedAssignment(), primaryID, "custody acknowledges the primary");
         assertEq(custody.session(result).state, 2, "the primary's session is acked");
+        // The Boundary of the primary: the VR generation's second record, which moves the cursor and changes nothing else. It names the
+        // result the Ack completed, the epochs of the acknowledgement and the activation round of the installed assignment.
+        r = _apply(json, 2);
+        assertTrue(r.kind == RecordKind.Boundary, "the Ack is followed by its Boundary");
+        assertEq(
+            uint256(r.progress), uint256(ack.progress), "the Boundary sits at the Ack's anchor"
+        );
+        BoundaryData memory primaryBoundary = abi.decode(r.data, (BoundaryData));
+        assertEq(primaryBoundary.resultID, result, "the Boundary names the acknowledged result");
+        assertEq(
+            primaryBoundary.installedRootEpoch, 2, "the primary is the handoff of root epoch 2"
+        );
+        assertEq(
+            primaryBoundary.installedShardEpoch,
+            vm.parseJsonUint(json, ".primary.evmEpoch"),
+            "the file reports the EVM epoch the Boundary installs"
+        );
+        assertFalse(primaryBoundary.recovered, "the primary is not a recovery");
+        assertEq(custody.lastAckedAssignment(), primaryID, "the Boundary changes no assignment");
+        assertEq(custody.session(result).state, 2, "the Boundary changes no session");
 
         // The native output, through custody's real reservation, and the closure of the primary it replaces.
         uint64 cursor = custody.recordCursor();
@@ -404,7 +427,7 @@ contract XRepoNativeClosureTest is P85Base {
             "custody's reservation fold is the root's key digest"
         );
 
-        r = _apply(json, 2);
+        r = _apply(json, 3);
         primary = abi.decode(r.data, (ClosureData));
         assertEq(primary.assignmentID, primaryID, "the second closure names the primary");
         assertEq(
@@ -412,7 +435,7 @@ contract XRepoNativeClosureTest is P85Base {
         );
         assertTrue(asg(primaryID).closed, "the primary closes");
 
-        r = _apply(json, 3);
+        r = _apply(json, 4);
         assertEq(
             abi.decode(r.data, (AckData)).resultID,
             vm.parseJsonBytes32(json, ".native.resultId"),
@@ -442,8 +465,20 @@ contract XRepoNativeClosureTest is P85Base {
             "the next reservation's incumbent is the native assignment"
         );
 
-        // The closure of the native assignment.
-        r = _apply(json, 4);
+        // The Boundary of the native assignment, then its closure.
+        r = _apply(json, 5);
+        assertTrue(r.kind == RecordKind.Boundary, "the native Ack is followed by its Boundary");
+        BoundaryData memory nativeBoundary = abi.decode(r.data, (BoundaryData));
+        assertEq(
+            nativeBoundary.resultID,
+            vm.parseJsonBytes32(json, ".native.resultId"),
+            "the Boundary names the native result"
+        );
+        assertEq(
+            nativeBoundary.installedRootEpoch, 3, "the native output is the handoff of root epoch 3"
+        );
+        assertEq(custody.lastAckedAssignment(), nativeID, "the Boundary changes no assignment");
+        r = _apply(json, 6);
         native = abi.decode(r.data, (ClosureData));
         assertEq(
             native.assignmentID,
@@ -483,7 +518,7 @@ contract XRepoNativeClosureTest is P85Base {
         assertTrue(a.closed, "the native assignment closes");
         assertEq(a.pClose, r.progress, "closed at the record's progress");
         assertEq(a.tClose, r.ucTime, "closed at the record's time");
-        assertEq(custody.recordCursor(), 5, "the cursor is at the file's end");
+        assertEq(custody.recordCursor(), 7, "the cursor is at the file's end");
         assertEq(custody.recordCursor(), roots.recordCount(), "every root record is applied");
     }
 
@@ -518,10 +553,10 @@ contract XRepoNativeClosureTest is P85Base {
         string memory json = vm.readFile(string.concat(vm.projectRoot(), FILE));
         _history(json);
 
-        // The file's closure of the native assignment, re-linked at the cursor (index 5, after the file's five records) with one byte of
+        // The file's closure of the native assignment, re-linked at the cursor (index 7, after the file's seven records) with one byte of
         // its exposure digest changed. The record is otherwise the root's, so only the digest can be what custody refuses.
-        RootRecord memory bad = _record(json, 4);
-        bad.index = 5;
+        RootRecord memory bad = _record(json, 6);
+        bad.index = 7;
         ClosureData memory c = abi.decode(bad.data, (ClosureData));
         c.exposureDigest = bytes32(uint256(c.exposureDigest) ^ 1);
         bad.data = abi.encode(c);
