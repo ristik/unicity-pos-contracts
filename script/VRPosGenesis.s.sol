@@ -174,6 +174,12 @@ contract VRPosGenesis is VRGenesis {
         vm.serializeAddress(d, "genesisImpl", genesisImpl);
         vm.serializeBytes32(d, "genesisImplCodeHash", genesisImpl.codehash);
         vm.serializeAddress(d, "factory", factory);
+        vm.serializeBytes32(d, "factoryCodeHash", factory.codehash);
+        vm.serializeBytes32(
+            d, "evidenceCodeHash", address(PosFactoryRef(factory).EVIDENCE()).codehash
+        );
+        vm.serializeBytes32(d, "selectionCodeHash", address(e.selection()).codehash);
+        vm.serializeBytes32(d, "readerCodeHash", address(e.reader()).codehash);
         vm.serializeBytes32(d, "manifestHash", PosFactoryRef(factory).MANIFEST_HASH());
         vm.serializeBytes32(d, "posAssignmentId", genesisAssignment);
         string memory dep = vm.serializeBool(d, "pos", true);
@@ -245,7 +251,9 @@ contract VRPosGenesis is VRGenesis {
             assignmentID: vm.parseJsonBytes32(json, ".pos.assignmentId"),
             lineage: keccak256("p85/lane/lineage"),
             rootEpoch: 1,
-            evmEpoch: 1,
+            // The first native EVM PDR and its TR use epoch zero. Boundary
+            // subsequently carries the installed shard epoch verbatim.
+            evmEpoch: vm.keyExistsJson(json, ".qualityProfile") ? 0 : 1,
             firstRound: 1
         });
         c.electionParams = ElectionParams({
