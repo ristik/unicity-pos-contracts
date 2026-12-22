@@ -8,6 +8,6 @@
   "exits": [
     {"boundary": true,  "excluded": false, "reserved": true},
     {"boundary": false, "excluded": false, "reserved": false},
-    {"boundary": true,  "excluded": true,  "reserved": false}
+    {"boundary": true,  "excluded": true,  "reserved": true}
   ]
 }

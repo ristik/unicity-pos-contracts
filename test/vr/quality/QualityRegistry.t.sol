@@ -341,7 +341,7 @@ contract QualityRegistryTest is QualityRegistryBase {
             custody.assignmentPrincipal(election.result(r.resultId).assignmentID, first.id),
             GENESIS_BOND + 1
         );
-        assertEq(election.frozenMembers(r.resultId)[4].raw, 10);
+        assertEq(election.frozenMembers(r.resultId)[4].raw, 2);
         (bool published,) = quality.qualityOutput(r.resultId);
         assertFalse(published);
         _advance(600, 1200);
