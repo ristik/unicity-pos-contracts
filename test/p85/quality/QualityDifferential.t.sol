@@ -58,7 +58,7 @@ contract QualityDifferentialTest is QualityBase {
             Offer memory o = x.q.offers[i];
             o.principal = _read(c, 8);
             o.completeAt.blockNumber = uint64(_read(c, 1));
-            o.completeAt.transactionIndex = uint32(_read(c, 1));
+            o.completeAt.counter = uint32(_read(c, 1));
             o.eligible = _read(c, 1) != 0;
         }
         x.q.removals = new ChangeRef[](_read(c, 1));

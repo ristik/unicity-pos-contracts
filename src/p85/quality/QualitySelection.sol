@@ -48,7 +48,7 @@ library QualitySelection {
     }
 
     function _pos(Position memory a) private pure returns (uint256) {
-        return (uint256(a.blockNumber) << 32) | a.transactionIndex;
+        return (uint256(a.blockNumber) << 64) | a.counter;
     }
 
     function _better(Offer memory a, Offer memory b) private pure returns (bool) {

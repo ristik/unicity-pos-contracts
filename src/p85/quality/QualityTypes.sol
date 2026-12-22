@@ -120,7 +120,7 @@ struct Seat {
 
 struct Position {
     uint64 blockNumber;
-    uint32 transactionIndex;
+    uint64 counter;
 }
 
 struct Offer {

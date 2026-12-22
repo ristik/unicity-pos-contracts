@@ -64,7 +64,7 @@ library Service {
         );
     }
 
-    /// @dev The caller supplies the certified transaction position. A renewed
+    /// @dev The caller supplies the certified execution position. A renewed
     /// application after a cancellation must not inherit the previous priority.
     function completedAt(Offer memory prior, Offer memory current, Position memory txPosition)
         internal
@@ -106,7 +106,7 @@ library Service {
         a.eligible = false;
         a.consentDigest = 0;
         a.completeAt.blockNumber = 0;
-        a.completeAt.transactionIndex = 0;
+        a.completeAt.counter = 0;
     }
 
     function eligible(Offer memory a, Clock memory nowClock, PolicySpec memory p)
