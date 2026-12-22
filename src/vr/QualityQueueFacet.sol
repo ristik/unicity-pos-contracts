@@ -68,21 +68,74 @@ contract QualityQueueFacet is VRShared {
         return _hasBoundaryWork();
     }
 
-    function _trial(
-        Limits.Base memory b,
-        Seat[] memory old,
-        uint256[] memory units,
-        uint256 mask,
-        Limits.Trial memory t
-    ) private pure returns (bool) {
+    struct NativePlan {
+        Seat[] old;
+        uint256[] units;
+        uint8[] reasons;
+        uint256 mask;
+        bool samePrincipal;
+        Limits.Base base;
+        Limits.Trial trial;
+        ChangeRef[] work;
+        bool overdue;
+    }
+
+    function _trial(NativePlan memory plan, uint256 mask) private pure returns (bool) {
+        Limits.Trial memory t = plan.trial;
+        Seat[] memory old = plan.old;
         t.n = 0;
         for (uint256 i = 0; i < old.length; ++i) {
             if (mask & (1 << i) != 0) continue;
             t.bit[t.n] = 1 << i;
             t.prior[t.n] = old[i].weight;
-            t.units[t.n++] = units[i];
+            t.units[t.n++] = plan.units[i];
         }
-        return Limits.feasible(b, t, mask, old.length - t.n, 0, false);
+        return Limits.feasible(plan.base, t, mask, old.length - t.n, 0, false);
+    }
+
+    /// @dev Both the watchdog and repair must find the same first feasible
+    /// overdue target. Start with mandatory bars, never with cached raw votes.
+    function _nativePlan() private view returns (NativePlan memory plan) {
+        Quality.State storage s = Quality.state();
+        Seat[] memory old = QualityRoster.seats();
+        plan.old = old;
+        plan.units = new uint256[](old.length);
+        plan.reasons = new uint8[](old.length);
+        plan.samePrincipal = true;
+        PolicySpec memory p = s.spec;
+        Classes memory empty;
+        plan.base = Limits.base(old, p, empty, Mode.Routine, false);
+        for (uint256 i = 0; i < old.length; ++i) {
+            Seat memory a = old[i];
+            uint256 stake = QualityRoster.stake(IStakeCustody(s.custody), a.id, a.generation);
+            if (stake != a.principal) plan.samePrincipal = false;
+            plan.units[i] = stake / p.bondUnit;
+            if (IEvidence(s.evidence).excluded(a.id)) plan.reasons[i] = 1;
+            else if (stake < p.minBond || plan.units[i] == 0) plan.reasons[i] = 2;
+            if (plan.reasons[i] != 0) plan.mask |= 1 << i;
+        }
+        plan.work = _removals();
+        // A later change ID can have an earlier UC deadline at the same progress.
+        // Lock the first overdue feasible removal before the normal ordered pass.
+        IVRRecordSource seal = IVRRecordSource(VRC.SEAL_REGISTRY);
+        uint64 progress = seal.progress();
+        uint64 time = seal.ucTime();
+        for (uint256 i = 0; i < plan.work.length; ++i) {
+            ChangeRef memory change = plan.work[i];
+            if (!_overdue(progress, time, change.scheduledAt, change.scheduledTime)) continue;
+            (bool found, uint256 pos) = _seatIndex(change.id);
+            if (!found || plan.reasons[pos] != 0) continue;
+            uint256 next = plan.mask | (1 << pos);
+            if (!_trial(plan, next)) continue;
+            plan.mask = next;
+            plan.overdue = true;
+            plan.reasons[pos] = 3;
+            break;
+        }
+    }
+
+    function overdueFeasible() external view onlySelf returns (bool) {
+        return _nativePlan().overdue;
     }
 
     /// @dev The pinned evidence and custody contracts remain readable on failure.
@@ -93,57 +146,27 @@ contract QualityQueueFacet is VRShared {
         onlySelf
         returns (Member[] memory members, uint64[] memory removed, uint8[] memory reasons)
     {
-        Quality.State storage s = Quality.state();
-        Seat[] memory old = QualityRoster.seats();
-        uint256[] memory units = new uint256[](old.length);
-        reasons = new uint8[](old.length);
-        uint256 mask = 0;
-        bool samePrincipal = true;
-        PolicySpec memory p = s.spec;
-        Classes memory empty;
-        Limits.Base memory b = Limits.base(old, p, empty, Mode.Routine, false);
-        Limits.Trial memory t;
-        for (uint256 i = 0; i < old.length; ++i) {
-            Seat memory a = old[i];
-            uint256 stake = QualityRoster.stake(IStakeCustody(s.custody), a.id, a.generation);
-            if (stake != a.principal) samePrincipal = false;
-            units[i] = stake / p.bondUnit;
-            if (IEvidence(s.evidence).excluded(a.id)) reasons[i] = 1;
-            else if (stake < p.minBond || units[i] == 0) reasons[i] = 2;
-            if (reasons[i] != 0) mask |= 1 << i;
-        }
-        ChangeRef[] memory work = _removals();
-        // A later change ID can have an earlier UC deadline at the same progress.
-        // Lock the first overdue feasible removal before the normal ordered pass.
-        IVRRecordSource seal = IVRRecordSource(VRC.SEAL_REGISTRY);
-        uint64 progress = seal.progress();
-        uint64 time = seal.ucTime();
-        for (uint256 i = 0; i < work.length; ++i) {
-            ChangeRef memory change = work[i];
-            if (!_overdue(progress, time, change.scheduledAt, change.scheduledTime)) continue;
-            (bool found, uint256 pos) = _seatIndex(change.id);
-            if (!found || reasons[pos] != 0) continue;
-            uint256 next = mask | (1 << pos);
-            if (!_trial(b, old, units, next, t)) continue;
-            mask = next;
-            reasons[pos] = 3;
-            break;
-        }
+        NativePlan memory plan = _nativePlan();
+        Seat[] memory old = plan.old;
+        reasons = plan.reasons;
+        uint256 mask = plan.mask;
+        Limits.Trial memory t = plan.trial;
+        ChangeRef[] memory work = plan.work;
         for (uint256 i = 0; i < work.length; ++i) {
             (bool found, uint256 pos) = _seatIndex(work[i].id);
             if (!found || reasons[pos] != 0) continue;
             uint256 next = mask | (1 << pos);
-            if (_trial(b, old, units, next, t)) {
+            if (_trial(plan, next)) {
                 mask = next;
                 reasons[pos] = 3;
             }
         }
         // An unchanged committee can carry corrective governance even after
         // a limits revision. Never relax the range for a removal trial.
-        if (mask == 0 && samePrincipal && _hasBoundaryWork()) {
-            b.minSeats = b.maxSeats = old.length;
+        if (mask == 0 && plan.samePrincipal && _hasBoundaryWork()) {
+            plan.base.minSeats = plan.base.maxSeats = old.length;
         }
-        if (!_trial(b, old, units, mask, t) || (mask == 0 && !_hasBoundaryWork())) {
+        if (!_trial(plan, mask) || (mask == 0 && !_hasBoundaryWork())) {
             return (new Member[](0), new uint64[](0), reasons);
         }
         members = new Member[](t.n);

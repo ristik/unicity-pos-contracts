@@ -70,6 +70,14 @@ contract VRRepairFacet is VRShared {
             VRLayout.Change storage ch = $.changes[id];
             if (ch.kind != VRC.K_FORCE_REMOVE || ch.state != VRC.CH_SCHEDULED) continue;
             if (!_overdue(p, t, ch.scheduledAt, $.scheduledTime[id])) continue;
+            // The governed trial evaluates all overdue targets from fresh custody
+            // data in one pass. Keep the legacy snapshot for other modules only.
+            if (Quality.enabled() && _standingCustody() != address(0)) {
+                if (!IQuality(address(this)).overdueFeasible()) return;
+                $.status.health = VRC.STALLED;
+                emit ModuleStalled($.activeModule, 2);
+                return;
+            }
             if (!read) {
                 snap = _snap();
                 read = true;
