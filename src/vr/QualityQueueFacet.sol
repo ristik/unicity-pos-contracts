@@ -124,12 +124,14 @@ contract QualityQueueFacet is VRShared {
             ChangeRef memory change = plan.work[i];
             if (!_overdue(progress, time, change.scheduledAt, change.scheduledTime)) continue;
             (bool found, uint256 pos) = _seatIndex(change.id);
-            if (!found || plan.reasons[pos] != 0) continue;
+            if (!found) continue;
+            // A mandatory departure of this same identity satisfies the change.
+            // Test the union once and keep the mandatory reason for custody.
             uint256 next = plan.mask | (1 << pos);
             if (!_trial(plan, next)) continue;
             plan.mask = next;
             plan.overdue = true;
-            plan.reasons[pos] = 3;
+            if (plan.reasons[pos] == 0) plan.reasons[pos] = 3;
             break;
         }
     }

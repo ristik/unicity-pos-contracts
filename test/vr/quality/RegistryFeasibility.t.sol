@@ -4,7 +4,8 @@ pragma solidity 0.8.37;
 import {QualityRegistryBase} from "./QualityRegistry.t.sol";
 import {ValidatorRegistry} from "../../../src/vr/ValidatorRegistry.sol";
 import {VRC} from "../../../src/vr/VRConstants.sol";
-import {Gate, Offer} from "../../../src/p85/quality/QualityTypes.sol";
+import {QualityResult} from "../../../src/vr/Quality.sol";
+import {Gate, Offer, QualityEvidence} from "../../../src/p85/quality/QualityTypes.sol";
 
 abstract contract RegistryFeasibility is QualityRegistryBase {
     string internal constant FIXTURE = "test/p85/fixtures/registry-feasibility.json";
@@ -127,5 +128,55 @@ contract DeferredExitTest is RegistryFeasibility {
         assertEq(vr.committee().length, 4);
         (, Offer memory o) = quality.qualityOffer(1);
         assertTrue(o.exitPending && o.eligible);
+    }
+}
+
+contract OverdueExclusionTest is RegistryFeasibility {
+    constructor() {
+        genesisSize = 6;
+    }
+
+    function _overdueWithExclusion(uint64 excluded) private returns (uint64 id) {
+        id = _schedule(VRC.K_FORCE_REMOVE, abi.encode(uint64(1)));
+        vm.mockCall(
+            address(evidence), abi.encodeCall(evidence.excluded, (excluded)), abi.encode(true)
+        );
+        _advance(vr.activeModule().stallDeadline + 1, 1200);
+    }
+
+    function test_overdueRemovalAlreadyExcludedBindsOnceWithEvidenceReason() public {
+        uint64 id = _overdueWithExclusion(1);
+        assertEq(gate().path, 3);
+        assertEq(vr.health(), VRC.STALLED);
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
+        bytes32 rid = vr.openOutput();
+        assertEq(vr.change(id).state, VRC.CH_BOUND);
+        assertEq(vr.change(id).boundTo, rid);
+        (bool published, QualityResult memory r) = quality.qualityOutput(rid);
+        assertTrue(published);
+        assertEq(r.primary.length, 5);
+        assertEq(r.departures.length, 6);
+        assertEq(r.departures[0], 1);
+        for (uint256 i = 1; i < r.departures.length; ++i) {
+            assertEq(r.departures[i], 0);
+        }
+    }
+
+    function test_distinctExclusionExceedsBudgetAndHoldPreservesRemovalAge() public {
+        uint64 id = _overdueWithExclusion(2);
+        uint64 start = vr.change(id).scheduledAt;
+        Gate memory g = gate();
+        assertEq(g.path, 2);
+        assertEq(vr.health(), VRC.HEALTHY);
+        QualityEvidence memory e = sample(g);
+        for (uint256 i; i < e.n; ++i) {
+            e.rows[i].evmTurns = e.rows[i].evmSuccesses = 0;
+        }
+        assertEq(consume(e), VRC.ELECT_NO_CANDIDATE);
+        assertEq(vr.change(id).state, VRC.CH_SCHEDULED);
+        assertEq(vr.change(id).scheduledAt, start);
+        _advance(600, 1200);
+        assertEq(gate().path, 2);
+        assertEq(vr.health(), VRC.HEALTHY);
     }
 }
