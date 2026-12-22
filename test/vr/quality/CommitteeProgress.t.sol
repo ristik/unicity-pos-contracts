@@ -147,15 +147,24 @@ contract CommitteeWatchTest is QualityRegistryBase {
         assertEq(vr.committee()[1].id, 3);
     }
 
-    function test_overdueFeeWaitsForLateApplicant() public {
+    function test_overdueFeeCanBindWithUnchangedBarredRoster() public {
         uint64 id = _fee();
         _exclude();
         _advance(vr.activeModule().stallDeadline + 1, 1200);
         Gate memory g = gate();
-        assertEq(g.path, 2);
-        assertEq(consume(sample(g)), VRC.ELECT_NO_CANDIDATE);
-        assertEq(vr.health(), VRC.HEALTHY);
-        _late(id);
+        assertEq(g.path, 3);
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
+        assertEq(vr.change(id).boundTo, vr.openOutput());
+        assertEq(vr.output(vr.openOutput()).members.length, 4);
+    }
+
+    function test_serviceBindsFeeWithoutRemovingBarredMember() public {
+        uint64 id = _fee();
+        _exclude();
+        _advance(600, 1200);
+        assertEq(consume(sample(gate())), VRC.ELECT_RESERVED);
+        assertEq(vr.change(id).boundTo, vr.openOutput());
+        assertTrue(evidence.excluded(2));
     }
 
     function test_stalledWithoutBindableWorkResumesService() public {
@@ -176,7 +185,7 @@ contract CommitteeWatchTest is QualityRegistryBase {
         _late(id);
     }
 
-    function test_faultWithNoNativeCandidateRetriesService() public {
+    function test_permanentAdapterFaultCannotBlockGovernance() public {
         uint64 id = _fee();
         _exclude();
         _advance(600, 1200);
@@ -184,8 +193,10 @@ contract CommitteeWatchTest is QualityRegistryBase {
         vm.mockCallRevert(ADAPTER, bytes(""), bytes("fault"));
         assertEq(consume(e), VRC.ELECT_NO_CANDIDATE);
         assertEq(vr.health(), VRC.FAULTED);
-        vm.clearMockedCalls();
-        _exclude();
-        _late(id);
+        _advance(600, 1200);
+        assertEq(gate().path, 3);
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
+        assertEq(vr.change(id).boundTo, vr.openOutput());
+        assertTrue(evidence.excluded(2));
     }
 }

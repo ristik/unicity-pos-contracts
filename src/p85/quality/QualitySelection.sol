@@ -230,7 +230,7 @@ library QualitySelection {
 
     function _routine(State memory s) private pure {
         Classes memory c = s.result.classes;
-        uint256 poor = c.poor & ~c.silent & ~s.departed;
+        uint256 poor = c.poor & ~c.silent & ~s.departed & ~s.q.excluded;
         uint256 two =
             (c.poorRoot & c.poorVotes) | (c.poorRoot & c.poorEvm) | (c.poorVotes & c.poorEvm);
         uint256 three = c.poorRoot & c.poorEvm & c.poorVotes;
@@ -245,8 +245,10 @@ library QualitySelection {
                 group >>= 1;
             }
         }
-        _ordered(s, s.paused & ~c.poor & ~s.departed, Departure.VoluntaryExit);
-        _ordered(s, s.exits & ~s.paused & ~c.poor & ~s.departed, Departure.VoluntaryExit);
+        _ordered(s, s.paused & ~c.poor & ~s.departed & ~s.q.excluded, Departure.VoluntaryExit);
+        _ordered(
+            s, s.exits & ~s.paused & ~c.poor & ~s.departed & ~s.q.excluded, Departure.VoluntaryExit
+        );
         // A staged authority is an optional departure and arrival. Never
         // discard earlier feasible work because it cannot also fit.
         for (uint256 i = 0; i < s.old.length && s.rebound != 0; ++i) {
@@ -303,19 +305,15 @@ library QualitySelection {
         // to fit one turnover budget. Repair may still touch only silent seats.
         s.base.carryMask = bars | s.paused | s.exits | (routine ? s.rebound : s.changed);
         _ordered(s, routine ? bars : bars & s.result.classes.silent, Departure.Retained);
-        if (routine && bars != 0 && s.departures == 0) {
-            s.result.reason = Reason.Infeasible;
-            return;
-        }
-        if (routine && bars & ~s.departed == 0) {
+        // A failed exclusion stays marked. It cannot veto work that
+        // changes the next election's roster, budget or governance.
+        if (routine) {
             for (uint256 i = 0; i < s.q.removals.length; ++i) {
                 _depart(s, _oldIndex(s.old, s.q.removals[i].id), Departure.GovernanceRemoval);
             }
         }
-        if (!routine || bars & ~s.departed == 0) {
-            _ordered(s, s.result.classes.silent & ~s.departed & ~bars, Departure.PoorService);
-        }
-        if (routine && bars & ~s.departed == 0) _routine(s);
+        _ordered(s, s.result.classes.silent & ~s.departed & ~bars, Departure.PoorService);
+        if (routine) _routine(s);
         if (s.q.underbonded & ~s.departed != 0) {
             s.result.reason = Reason.Infeasible;
             s.result.departures = new uint8[](s.old.length);

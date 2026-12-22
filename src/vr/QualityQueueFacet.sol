@@ -78,7 +78,6 @@ contract QualityQueueFacet is VRShared {
         Limits.Trial trial;
         ChangeRef[] work;
         bool overdue;
-        bool blocked;
     }
 
     function _trial(NativePlan memory plan, uint256 mask) private pure returns (bool) {
@@ -122,7 +121,6 @@ contract QualityQueueFacet is VRShared {
         for (uint256 i = 0; i < old.length; ++i) {
             if (plan.reasons[i] != 0) todo |= 1 << i;
         }
-        plan.blocked = todo != 0;
         while (todo != 0) {
             uint256 best = 0;
             uint256 votes = 0;
@@ -137,8 +135,6 @@ contract QualityQueueFacet is VRShared {
             if (_trial(plan, next)) plan.mask = next;
             else plan.reasons[best] = 0;
         }
-        if (plan.mask != 0) plan.blocked = false;
-        if (plan.blocked) return plan;
         plan.work = _removals();
         // A later change ID can have an earlier UC deadline at the same progress.
         // Lock the first overdue feasible removal before the normal ordered pass.
@@ -191,12 +187,6 @@ contract QualityQueueFacet is VRShared {
         // An unchanged committee can carry corrective governance even after
         // a limits revision. Never relax the range for a removal trial.
         if (mask == 0 && plan.samePrincipal && _hasBoundaryWork()) {
-            // Outside the active range even a replacement can be impossible.
-            // Keep the existing identical-roster correction available. A
-            // carried exclusion still blocks ordinary in-range no-op repair.
-            if (old.length < plan.base.minSeats || old.length > plan.base.maxSeats) {
-                plan.blocked = false;
-            }
             plan.base.minSeats = plan.base.maxSeats = old.length;
         }
         // An exclusion alone cannot bind a native output. Prove a matching
@@ -206,7 +196,7 @@ contract QualityQueueFacet is VRShared {
             (bool present, uint256 pos) = _seatIndex(work[i].id);
             binds = present && reasons[pos] != 0;
         }
-        if (plan.blocked || !binds || !_trial(plan, mask)) {
+        if (!binds || !_trial(plan, mask)) {
             return (new Member[](0), new uint64[](0), reasons);
         }
         members = new Member[](t.n);
