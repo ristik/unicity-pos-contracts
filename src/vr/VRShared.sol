@@ -318,6 +318,17 @@ abstract contract VRShared {
         return uint256(VRLayout.load().module.maxElectionInterval) + 2 * uint256(VRC.LIFETIME);
     }
 
+    /// @dev LIFETIME is measured only in qualified progress. UC time independently
+    /// protects the full election interval, even if progress races ahead.
+    function _overdue(uint64 p, uint64 t, uint64 start, uint64 startTime)
+        internal
+        view
+        returns (bool)
+    {
+        return uint256(p) > uint256(start) + _deadline()
+            && uint256(t) >= uint256(startTime) + VRLayout.load().module.maxElectionSeconds;
+    }
+
     /// @dev Ends the work clock at the transition that empties the outstanding work (a cancel, a Boundary's activations or
     /// rejections, a refused switch), so later work always starts a fresh clock whatever the election timing.
     function _settleWork() internal {

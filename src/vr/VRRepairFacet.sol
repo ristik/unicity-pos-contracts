@@ -43,17 +43,6 @@ contract VRRepairFacet is VRShared {
         return _electNative(origin, p);
     }
 
-    /// @dev LIFETIME is measured only in qualified progress. UC time independently
-    /// protects the full election interval, even if progress races ahead.
-    function _overdue(uint64 p, uint64 t, uint64 start, uint64 startTime)
-        private
-        view
-        returns (bool)
-    {
-        return uint256(p) > uint256(start) + _deadline()
-            && uint256(t) >= uint256(startTime) + VRLayout.load().module.maxElectionSeconds;
-    }
-
     /// @dev Work deadline and ForceRemove age, evaluated from both SealRegistry clocks. Only a Healthy module can become Stalled; the
     /// deadlines are reset only by the Boundary of an output from the active module or a successful SetModule activation, never by a
     /// reservation, an expiry or a withdrawal.

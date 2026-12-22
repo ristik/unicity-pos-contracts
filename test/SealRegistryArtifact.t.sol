@@ -30,7 +30,8 @@ contract SealRegistryArtifactTest is SealRegistryBase {
                 vm.parseJsonBytes32(json, string.concat(path, ".key")), slotKey(names[i]), names[i]
             );
         }
-        string[7] memory fixedNames = [
+        string[8] memory fixedNames = [
+            "quality.receipt",
             "b1.network",
             "b1.format",
             "b1.profileHash",
@@ -49,8 +50,10 @@ contract SealRegistryArtifactTest is SealRegistryBase {
             );
         }
         // No layoutVersion word survives in the single fresh layout.
-        string memory last = string.concat(".slotKeys[", vm.toString(FIELD_COUNT + 6), "]");
-        string memory beyond = string.concat(".slotKeys[", vm.toString(FIELD_COUNT + 7), "]");
+        string memory last =
+            string.concat(".slotKeys[", vm.toString(FIELD_COUNT + fixedNames.length - 1), "]");
+        string memory beyond =
+            string.concat(".slotKeys[", vm.toString(FIELD_COUNT + fixedNames.length), "]");
         assertTrue(vm.keyExists(json, last), "last slot key");
         assertFalse(vm.keyExists(json, beyond), "no extra slot key");
     }

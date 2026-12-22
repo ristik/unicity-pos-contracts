@@ -27,7 +27,7 @@ import {
 } from "../../../src/p85/P85Types.sol";
 import {VRC} from "../../../src/vr/VRConstants.sol";
 
-contract QualityRegistryTest is PosBase {
+abstract contract QualityRegistryBase is PosBase {
     IQuality internal constant quality = IQuality(VR_ADDR);
     address[4] internal qualityFacets;
 
@@ -47,10 +47,10 @@ contract QualityRegistryTest is PosBase {
     function _vrElect(bytes32 origin) internal override returns (uint8) {
         return _ordinary(origin);
     }
-    uint256 private genesisSize = 4;
-    bool private mixed;
+    uint256 internal genesisSize = 4;
+    bool internal mixed;
 
-    function _initialBond(uint256 i) internal view override returns (uint256) {
+    function _initialBond(uint256 i) internal view virtual override returns (uint256) {
         if (!mixed) return GENESIS_BOND;
         return i >= 14 ? 200 * UCT : 100 * UCT;
     }
@@ -61,8 +61,12 @@ contract QualityRegistryTest is PosBase {
 
     function setUp() public override {
         mixed = vm.envOr("QUALITY_MIXED", false);
-        genesisSize = vm.envOr("QUALITY_SEATS", uint256(4));
+        genesisSize = vm.envOr("QUALITY_SEATS", genesisSize);
         super.setUp();
+        _installEpoch(1);
+    }
+
+    function _installEpoch(uint64 epoch) internal {
         bytes[] memory keys = new bytes[](genesisSize);
         uint64[] memory votes = new uint64[](genesisSize);
         for (uint256 i; i < genesisSize; ++i) {
@@ -70,8 +74,8 @@ contract QualityRegistryTest is PosBase {
             votes[i] = uint64(_initialBond(i) / (100 * UCT));
             evmPkOf[uint64(i + 1)] = evmPk(i);
         }
-        roots.installEpoch(1, 1, false, 0, 1, 0, keys, votes);
-        roots.prepareQuality(ORIGIN, 1, 1);
+        roots.installEpoch(epoch, 1, false, 0, 1, 0, keys, votes);
+        roots.prepareQuality(ORIGIN, epoch, epoch);
     }
 
     function gate() internal returns (Gate memory g) {
@@ -106,7 +110,39 @@ contract QualityRegistryTest is PosBase {
         vm.prank(SYS);
         return quality.electWithQuality(ORIGIN, e);
     }
+}
 
+contract QualityRepairPriorityTest is QualityRegistryBase {
+    constructor() {
+        // F stays one on the first shrink, and the Routine budget permits
+        // only one departure. Both candidates are individually feasible.
+        genesisSize = 6;
+    }
+
+    function _initialBond(uint256) internal pure override returns (uint256) {
+        return 100 * UCT;
+    }
+
+    function test_firstOverdueFeasibleBeatsEarlierIdAtEqualProgress() public {
+        vm.startPrank(MULTISIG);
+        uint64 later = vr.queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(3)));
+        uint64 earlier = vr.queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(5)));
+        vm.stopPrank();
+        _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
+        vr.execute(earlier);
+        _advance(0, 1);
+        vr.execute(later);
+        assertEq(vr.change(earlier).scheduledAt, vr.change(later).scheduledAt);
+        _advance(vr.activeModule().stallDeadline + 1, 1199);
+        assertEq(gate().path, 3);
+        assertEq(vr.health(), VRC.STALLED);
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
+        assertEq(vr.change(earlier).state, VRC.CH_BOUND);
+        assertEq(vr.change(later).state, VRC.CH_SCHEDULED);
+    }
+}
+
+contract QualityRegistryTest is QualityRegistryBase {
     function test_failedLockConsumesOneAssessmentWithoutAnOutput() public {
         _joinPos(GENESIS_BOND);
         _advance(600, 1200);
@@ -376,6 +412,51 @@ contract QualityRegistryTest is PosBase {
         assertFalse(quality.consumed(ORIGIN));
         assertEq(vr.health(), VRC.HEALTHY);
         assertEq(consume(e), 3);
+    }
+
+    function _scheduleRange(uint32 minimum) private returns (uint64 id) {
+        vm.prank(MULTISIG);
+        id = vr.queue(VRC.K_COMMITTEE_LIMITS, abi.encode(minimum, uint32(16), uint32(16)));
+        _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
+        vr.execute(id);
+    }
+
+    function test_identicalNativeBoundaryRestoresRangeAfterModuleFailure() public {
+        uint64 raised = _scheduleRange(8);
+        _advance(600, 1200);
+        assertEq(consume(sample(gate())), VRC.ELECT_RESERVED);
+        bytes32 first = vr.openOutput();
+        assertEq(_publishResult2(first), VRC.PUB_PUBLISHED);
+        _ackNext(first);
+        assertEq(vr.change(raised).state, VRC.CH_ACTIVE);
+        assertEq(quality.qualityPolicy().minSeats, 8);
+        assertEq(vr.committee().length, 4);
+
+        uint64 restore = _scheduleRange(4);
+        _advance(600, 1200);
+        _installEpoch(2);
+        QualityEvidence memory e = sample(gate());
+        vm.mockCallRevert(ADAPTER, bytes(""), bytes("fault"));
+        assertEq(consume(e), VRC.ELECT_NO_CANDIDATE);
+        assertEq(vr.health(), VRC.FAULTED);
+        _advance(1, 2);
+        assertEq(gate().path, 3);
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
+        bytes32 rid = vr.openOutput();
+        assertEq(vr.change(restore).boundTo, rid);
+        (bool published, QualityResult memory r) = quality.qualityOutput(rid);
+        assertTrue(published);
+        assertEq(r.authority, 2);
+        assertEq(r.policy.minSeats, 8);
+        assertEq(keccak256(abi.encode(r.primary)), keccak256(abi.encode(r.recovery)));
+        _advance(10, 10);
+        pushRecord(RecordKind.Ack, ackData(rid, 150 + progress, 160 + progress, 161 + progress));
+        _boundaryRecord(rid, false);
+        _vrApply(2);
+        assertEq(_state(rid), VRC.OUT_ACKNOWLEDGED);
+        assertEq(vr.change(restore).state, VRC.CH_ACTIVE);
+        assertEq(quality.qualityPolicy().minSeats, 4);
+        assertEq(vr.committee().length, 4);
     }
 
     function test_containedFaultThenNativeRepairWithoutAdapter() public {

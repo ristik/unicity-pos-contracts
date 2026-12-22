@@ -98,6 +98,7 @@ contract QualityQueueFacet is VRShared {
         uint256[] memory units = new uint256[](old.length);
         reasons = new uint8[](old.length);
         uint256 mask = 0;
+        bool samePrincipal = true;
         PolicySpec memory p = s.spec;
         Classes memory empty;
         Limits.Base memory b = Limits.base(old, p, empty, Mode.Routine, false);
@@ -105,12 +106,29 @@ contract QualityQueueFacet is VRShared {
         for (uint256 i = 0; i < old.length; ++i) {
             Seat memory a = old[i];
             uint256 stake = QualityRoster.stake(IStakeCustody(s.custody), a.id, a.generation);
+            if (stake != a.principal) samePrincipal = false;
             units[i] = stake / p.bondUnit;
             if (IEvidence(s.evidence).excluded(a.id)) reasons[i] = 1;
             else if (stake < p.minBond || units[i] == 0) reasons[i] = 2;
             if (reasons[i] != 0) mask |= 1 << i;
         }
         ChangeRef[] memory work = _removals();
+        // A later change ID can have an earlier UC deadline at the same progress.
+        // Lock the first overdue feasible removal before the normal ordered pass.
+        IVRRecordSource seal = IVRRecordSource(VRC.SEAL_REGISTRY);
+        uint64 progress = seal.progress();
+        uint64 time = seal.ucTime();
+        for (uint256 i = 0; i < work.length; ++i) {
+            ChangeRef memory change = work[i];
+            if (!_overdue(progress, time, change.scheduledAt, change.scheduledTime)) continue;
+            (bool found, uint256 pos) = _seatIndex(change.id);
+            if (!found || reasons[pos] != 0) continue;
+            uint256 next = mask | (1 << pos);
+            if (!_trial(b, old, units, next, t)) continue;
+            mask = next;
+            reasons[pos] = 3;
+            break;
+        }
         for (uint256 i = 0; i < work.length; ++i) {
             (bool found, uint256 pos) = _seatIndex(work[i].id);
             if (!found || reasons[pos] != 0) continue;
@@ -119,6 +137,11 @@ contract QualityQueueFacet is VRShared {
                 mask = next;
                 reasons[pos] = 3;
             }
+        }
+        // An unchanged committee can carry corrective governance even after
+        // a limits revision. Never relax the range for a removal trial.
+        if (mask == 0 && samePrincipal && _hasBoundaryWork()) {
+            b.minSeats = b.maxSeats = old.length;
         }
         if (!_trial(b, old, units, mask, t) || (mask == 0 && !_hasBoundaryWork())) {
             return (new Member[](0), new uint64[](0), reasons);
@@ -139,15 +162,21 @@ contract QualityQueueFacet is VRShared {
     }
 
     function checkLimits(QualityResult calldata r) external view returns (bool) {
+        Seat[] memory old = QualityRoster.seats();
+        PolicySpec memory p = r.policy;
+        VRLayout.VRStorage storage v = VRLayout.load();
+        if (
+            r.authority == 2 && v.outputs[r.resultId].native
+                && v.outputChanges[r.resultId].length != 0
+                && (old.length < p.minSeats || old.length > p.maxSeats)
+                && keccak256(abi.encode(old)) == keccak256(abi.encode(r.primary))
+        ) {
+            // The committed policy remains unchanged. Only the local range
+            // predicate admits O, after binding real scheduled work.
+            p.minSeats = p.maxSeats = uint8(old.length);
+        }
         return Limits.check(
-            r.policy,
-            QualityRoster.seats(),
-            r.primary,
-            r.recovery,
-            r.classes,
-            Mode(r.mode),
-            r.departures,
-            r.authority == 1
+            p, old, r.primary, r.recovery, r.classes, Mode(r.mode), r.departures, r.authority == 1
         );
     }
 
