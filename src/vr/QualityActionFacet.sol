@@ -46,6 +46,17 @@ contract QualityActionFacet is VRShared {
         Quality.forward(3);
     }
 
+    function requestExit(uint64 id) external {
+        Quality.State storage s = Quality.state();
+        require(msg.sender == s.custody);
+        s.waiting[id].exit = Quality.next();
+        (bool seated,) = _seatIndex(id);
+        if (!seated) {
+            _cancelStanding(id);
+            IQuality(address(this)).placeOffer(id, 0);
+        }
+    }
+
     // Cold state writes include the evidence, queue and both frozen rosters.
     // Charge forwarding through the routed self call separately from the adapter.
     uint256 private constant STATE_BUDGET = 32_000_000;

@@ -29,6 +29,7 @@ contract QualityDifferentialTest is QualityBase {
         x = sample(n, count, _read(c, 1) != 0);
         x.p.bondUnit = 100;
         x.p.minBond = 100;
+        x.p.maxVotingStake = 200;
         x.gate.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), x.p));
         x.q.excluded = uint16(_read(c, 2));
         x.e.samples = uint16(_read(c, 2));

@@ -87,9 +87,26 @@ contract QualityExamplesTest is QualityBase {
         x.q.offers[5].principal = 8000;
         d = choose(x);
         assertEq(d.primary[4].weight, 4000);
-        // Both trials stay under F, but a 5005-vote entrant erodes the margin.
-        x.q.offers[5].principal = 10010;
-        assertEq(choose(x).primary.length, 0);
+        // A fixed 5005-vote replacement would erode the margin. It
+        // becomes feasible only by reducing the other proven offender.
+        Limits.Base memory b = Limits.base(x.old, x.p, d.classes, d.mode, true);
+        b.doubleSignPoor = b.excluded = 24;
+        Limits.Trial memory t;
+        t.n = 5;
+        for (uint256 i; i < 4; ++i) {
+            uint256 k = i == 3 ? 4 : i;
+            t.bit[i] = 1 << k;
+            t.units[i] = x.old[k].rawWeight;
+            t.prior[i] = x.old[k].weight;
+        }
+        t.units[4] = x.q.offers[5].principal = 10010;
+        t.capped = 0;
+        assertFalse(Limits.feasible(b, t, 8, 1, 1, false));
+        assertEq(t.votes[4], 5005);
+        d = choose(x);
+        assertEq(d.departures[3], 1);
+        assertEq(d.primary[3].weight, 1);
+        assertEq(d.primary[4].weight, 10010);
     }
 
     function test_rebindingCannotVetoMandatoryDeparture() public view {

@@ -388,6 +388,9 @@ library QualitySelection {
                 uint256 j = s.index[i];
                 uint256 before = s.units[j];
                 if (s.base.proven & bit != 0) {
+                    // _fit already tried reductions with turnover. Do not
+                    // debit a second offender gratuitously after a success.
+                    if (s.departures + s.arrivals != 0) continue;
                     s.units[j] = 1;
                 } else if (s.result.classes.healthy & ~s.base.carryMask & bit != 0) {
                     s.units[j] = s.maximum[j];
@@ -462,7 +465,7 @@ library QualitySelection {
         State memory s;
         s.bounded = p.maxVotingStake != type(uint128).max;
         s.changed = changed;
-        s.rebound = rebound;
+        s.rebound = rebound & ~q.excluded;
         s.old = old;
         s.q = q;
         Limits.load(old, p, s.trial, false);

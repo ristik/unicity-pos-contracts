@@ -12,9 +12,9 @@ import types
 from collections import Counter
 from pathlib import Path
 
-REV = 'dcc8c49f145e6dffff410eb6fdd349af6a1ace13'
+REV = 'e22b0475885bca2016570f00db27c68e3b57bff0'
 SOURCE = 'core/continuity/testdata/validator_quality_reference.py'
-HASH = 'a93d7fbeb7b9125c4e06e0c5a9726a6f4cfc93195ee2310edac5aedb48debea5'
+HASH = 'a3bc9a62dfab6df460c3192dab6ebff220c79b02d8e27fe1b4b8f9a5ae430fa0'
 OUT = Path(__file__).resolve().parents[1] / 'test/p85/fixtures/quality-crosscheck.bin'
 REASONS = {'excluded': 1, 'governance': 3, 'service': 4, 'exit': 5, 'displacement': 6}
 
@@ -100,7 +100,7 @@ def run(ref):
         changed = decision.seats != old
         put('B', len(decision.seats) if changed else 0)
         if changed:
-            raw, _ = ref.effective(tuple(s.principal // p.bond_unit for s in decision.seats), p)
+            raw, _ = ref.effective(tuple(s.allocation or s.principal // p.bond_unit for s in decision.seats), p)
             for s, y in zip(decision.seats, raw):
                 put('BQI', s.identity, y, s.weight)
 

@@ -31,6 +31,9 @@ contract VotingStakeTest is QualityBase {
             Limits.checkProven(x.p, x.old, next, x.old, d.classes, d.mode, d.departures, true, 1, 1)
         );
         assertFalse(
+            Limits.checkProven(x.p, x.old, next, x.old, d.classes, d.mode, d.departures, true, 0, 1)
+        );
+        assertFalse(
             Limits.checkProven(x.p, x.old, next, next, d.classes, d.mode, d.departures, true, 1, 1)
         );
         x = _roster(7, 8);

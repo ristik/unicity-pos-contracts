@@ -331,17 +331,6 @@ contract QualityQueueFacet is VRShared {
         }
     }
 
-    function requestExit(uint64 id) external {
-        Quality.State storage s = Quality.state();
-        require(msg.sender == s.custody);
-        s.waiting[id].exit = Quality.next();
-        (bool seated,) = _seatIndex(id);
-        if (!seated) {
-            _cancelStanding(id);
-            IQuality(address(this)).placeOffer(id, 0);
-        }
-    }
-
     function qualityQueue() external view returns (Queue memory queue) {
         Quality.State storage s = Quality.state();
         if (s.policy != address(0)) {

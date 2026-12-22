@@ -245,7 +245,10 @@ library Limits {
             for (uint256 i = 0; i < t.n; ++i) {
                 uint256 vote = t.votes[i];
                 uint256 bit = t.bit[i];
-                if (vote < v.min && (bit != 0 || t.capped & (1 << i) == 0)) v.min = vote;
+                if (
+                    vote < v.min
+                        && (bit != 0 || (t.capped & (1 << i) == 0 && t.raw[i] == t.units[i]))
+                ) v.min = vote;
                 if (b.excluded & bit != 0) {
                     if (vote > t.prior[i]) return false;
                     if (b.riskMask & bit == 0) v.barred += vote;
@@ -287,7 +290,9 @@ library Limits {
                                 && ((swap && b.uncertain >= b.fault)
                                     || removed & b.doubleSignPoor != 0) && v.risk <= f
                                 && b.total * f + w * b.uncertain >= b.total * v.risk + w * b.fault))
-                    return false;
+                    {
+                        return false;
+                    }
                 }
             }
             // No survivor gains and a nondecreasing F imply the group rule.
@@ -362,6 +367,13 @@ library Limits {
             bool present = j < next.length && next[j].id == old[i].id;
             if (present && same(old[i], next[j])) {
                 if (why[i] != 0) return false;
+                // Only proof permits a discretionary reduction of an
+                // installed seat. Restore other inputs before recomputing
+                // the quarter cap so incidental clipping is still allowed.
+                if (next[j].rawWeight < old[i].rawWeight && proven & excluded & (1 << i) == 0) {
+                    uint256 backed = votingUnits(p, next[j].principal);
+                    t.units[j] = old[i].rawWeight < backed ? old[i].rawWeight : backed;
+                }
                 t.bit[j] = 1 << i;
                 t.prior[j] = old[i].weight;
                 continue;
@@ -400,6 +412,10 @@ library Limits {
         }
         uint256 a = next.length + d - old.length;
         if (!service && a != 0) return false;
-        return feasible(b, t, mask, d, a, swap && !rebind);
+        if (!feasible(b, t, mask, d, a, swap && !rebind)) return false;
+        for (uint256 i = 0; i < next.length; ++i) {
+            if (t.raw[i] != next[i].rawWeight) return false;
+        }
+        return true;
     }
 }
