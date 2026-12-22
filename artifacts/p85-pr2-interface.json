@@ -111,9 +111,10 @@
     "methodIdentifiers": {
       "CUSTODY()": "5bc357c6",
       "EVIDENCE()": "2398a77d",
+      "carriedBinding(address,uint64,uint64,uint64,bytes32)": "a08ea315",
       "choose(address,address,bytes32,(bytes32,bytes32,bytes32,uint64,uint8,uint64,uint64,uint64,bytes32,uint8,uint16,uint64,(uint16,uint16,uint16,uint16,uint16,uint8,uint8,uint32,uint8,uint8)[]))": "0ca406e9",
       "covered(uint64,uint64,uint64,bytes32)": "8a39d3bd",
-      "coveredSeat(uint64,uint64,uint64,uint256,bool)": "520966d2",
+      "coveredSeat(uint64,uint64,uint64,bytes32,uint256,bool)": "9eed6460",
       "digests(bytes32)": "01ac4293",
       "evmKeyHashOf(bytes32)": "019e7a4d",
       "head(bytes32)": "f339e3b2",
@@ -181,6 +182,7 @@
       "caseInfo(bytes32)": "92cc5551",
       "caseLocation(bytes32)": "e9a6d631",
       "custody()": "dda79b75",
+      "doubleSigned(uint64)": "3f61cc78",
       "election()": "4b1d3ede",
       "excluded(uint64)": "46b67646",
       "initialize(bytes32,(bytes32,uint256,address,address,address,address,address,address,address,address,uint128,uint128,(uint32,uint32,uint32,uint32),(bytes32,bytes32,uint64,uint64,uint64),(uint32,uint32,uint32,uint64,uint64,uint64,uint64,uint64),uint64,bytes32,(address,address,bytes,bytes,bytes32,bytes32,address,uint256)[],address,address))": "8bf9e339",
@@ -295,7 +297,7 @@
     },
     "events": {},
     "methodIdentifiers": {
-      "select((uint32,bytes32,bytes32,uint8,uint8,uint8,uint8,uint8,uint8,uint8,(uint64,uint64),(uint64,uint64),uint8,uint8,uint8,uint8,uint128,uint128,uint64,(uint16,uint16),(uint16,uint16),(uint16,uint16),(uint16,uint16),uint8,(uint16,uint16),(uint16,uint16),uint8,uint8,uint8),(uint64,uint64,uint64,uint64,bytes32,bytes32,bytes32,bytes32,address,bytes32,uint256)[],((uint64,uint64,uint256,bytes32,bytes32,bytes32,(uint64,uint64),bool,bool,(uint64,uint64),uint64,uint256,uint256,bool)[],(uint64,uint64,uint64,uint64,bytes32)[],uint16,uint16),(bool,uint8,uint8,bytes32,bytes32,uint64,uint64,uint64,uint8,uint8,(uint64,uint64),bytes32),bytes32,(bytes32,bytes32,bytes32,uint64,uint8,uint64,uint64,uint64,bytes32,uint8,uint16,uint64,(uint16,uint16,uint16,uint16,uint16,uint8,uint8,uint32,uint8,uint8)[]),bool,uint16,uint16)": "8d3cb875"
+      "select((uint32,bytes32,bytes32,uint8,uint8,uint8,uint8,uint8,uint8,uint8,(uint64,uint64),(uint64,uint64),uint8,uint8,uint8,uint8,uint128,uint128,uint64,(uint16,uint16),(uint16,uint16),(uint16,uint16),(uint16,uint16),uint8,(uint16,uint16),(uint16,uint16),uint8,uint8,uint8),(uint64,uint64,uint64,uint64,bytes32,bytes32,bytes32,bytes32,address,bytes32,uint256)[],((uint64,uint64,uint256,bytes32,bytes32,bytes32,(uint64,uint64),bool,bool,(uint64,uint64),uint64,uint256,uint256,bool)[],(uint64,uint64,uint64,uint64,bytes32)[],uint16,uint16),(bool,uint8,uint8,bytes32,bytes32,uint64,uint64,uint64,uint8,uint8,(uint64,uint64),bytes32),bytes32,(bytes32,bytes32,bytes32,uint64,uint8,uint64,uint64,uint64,bytes32,uint8,uint16,uint64,(uint16,uint16,uint16,uint16,uint16,uint8,uint8,uint32,uint8,uint8)[]),bool,uint16,uint16,uint16)": "896ab296"
     }
   },
   "RewardPool": {
@@ -400,6 +402,7 @@
       "NotOwner()": "30cd7471",
       "NotRegistry()": "c85d9d6c",
       "PenaltyAlreadyApplied()": "a5b39a2d",
+      "PenaltyAwaitingDeparture()": "3a8fd337",
       "PendingClosureUnresolved()": "9d7354a9",
       "PrimaryRetiring()": "8238dee0",
       "RecordOutOfOrder()": "7b817be6",
@@ -465,6 +468,7 @@
       "assignments(bytes32)": "82c2901c",
       "bond(uint64)": "6b0432ef",
       "bondUnit()": "39f320cc",
+      "carriedExclusion(bytes32)": "be2618ce",
       "caseDebited(bytes32)": "5ee27d6e",
       "claim(uint256,address)": "ddd5e1b2",
       "credit(address)": "d5d44d80",
