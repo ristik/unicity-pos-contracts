@@ -128,6 +128,8 @@ contract SelectionResumeTest is QualityBase {
             x.p, x.old, x.q, x.gate, x.e.origin, x.e, true, changed, changed, proven, first
         );
         ++repairs;
+        assertEq(b.resume, first | a.resume, "independent sweeps");
+        b.resume = a.resume;
         assertEq(abi.encode(b), abi.encode(a), "repair changed by stale marks");
     }
 
@@ -228,7 +230,7 @@ contract SelectionResumeTest is QualityBase {
         uint128 done = type(uint128).max;
         uint128 rest = QualitySelection.remaining(done, 2, 8);
         for (uint256 i; i < 128; ++i) {
-            bool cleared = i < 80 && (i % 16 == 1 || i % 16 == 3);
+            bool cleared = (i < 80 || i >= 112) && (i % 16 == 1 || i % 16 == 3);
             assertEq(rest & (1 << i) == 0, cleared);
         }
     }

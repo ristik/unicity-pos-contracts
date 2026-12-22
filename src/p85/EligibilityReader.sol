@@ -7,7 +7,8 @@ pragma solidity 0.8.37;
 import {AssignmentSeat, Position} from "./P85Types.sol";
 import {QualityRoster} from "../vr/QualityRoster.sol";
 import {VRLayout} from "../vr/VRLayout.sol";
-import {Mode} from "./quality/QualityTypes.sol";
+import {Mode, Classes, PolicySpec} from "./quality/QualityTypes.sol";
+import {Service} from "./quality/Service.sol";
 import {IQuality} from "../vr/Quality.sol";
 import {Queue, Seat, QualityEvidence, Decision, Offer} from "./quality/QualityTypes.sol";
 import {QualitySelectionEngine, QualitySelection} from "./quality/QualitySelection.sol";
@@ -89,8 +90,8 @@ contract EligibilityReader {
         QualitySelectionEngine engine,
         bytes32 origin,
         QualityEvidence calldata e,
-        uint128 resume
-    ) external view returns (Decision memory d, Offer[] memory offers) {
+        uint176 work
+    ) external view returns (Decision memory d, Offer[] memory offers, uint176 next) {
         // forge-lint: disable-next-line(unused-return)
         (,,,, Seat[] memory old) = vr.qualityAssignment();
         Queue memory q = vr.qualityQueue();
@@ -128,14 +129,20 @@ contract EligibilityReader {
             }
             ++k;
         }
-        if (resume != 0) {
+        PolicySpec memory spec = vr.qualityPolicy();
+        uint128 resume = 0;
+        uint16 routine = 0;
+        uint16 repair = 0;
+        if (work != 0) {
             (uint16 moved, uint16 prior) = vr.selectionChanges();
-            resume = QualitySelection.remaining(resume, moved, q.excluded & ~prior);
+            (Classes memory c,) = Service.classify(old, e, spec);
+            (resume, routine, repair) =
+                QualitySelection.reopen(work, moved, q.excluded & ~prior, c.silent);
         }
         // The policy only consumes the decision.
         // forge-lint: disable-start(unused-return)
         (d,) = engine.select(
-            vr.qualityPolicy(),
+            spec,
             old,
             q,
             vr.prepared(),
@@ -180,7 +187,11 @@ contract EligibilityReader {
                 }
             }
         }
-        return (d, q.offers);
+        return (
+            d,
+            q.offers,
+            QualitySelection.progress(d.resume, d.classes.silent, routine, repair, d.mode)
+        );
     }
 
     /// @notice custody's assignment head: its lineage and epochs.

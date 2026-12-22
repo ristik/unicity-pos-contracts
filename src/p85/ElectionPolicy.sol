@@ -230,7 +230,7 @@ abstract contract ElectionStorage {
     uint64 public attemptProgress;
     uint64 public attemptTime;
     uint64 public attemptCursor;
-    uint128 internal _selectionWork;
+    uint176 internal _selectionWork;
     bytes32 public openResult; // the one unresolved result, zero when none
 
     mapping(bytes32 => Result) internal _results;
@@ -588,9 +588,9 @@ contract ElectionPolicy is ElectionStorage {
         IQuality vr = IQuality(registry);
         Clock memory nowClock = vr.prepared().nowClock;
         bytes32 predecessor = custody.lastAckedAssignment();
-        (Decision memory d, Offer[] memory offers) =
+        (Decision memory d, Offer[] memory offers, uint176 work) =
             reader.choose(vr, selection, origin, e, _selectionWork);
-        _selectionWork = d.resume;
+        _selectionWork = work;
         bytes32 digest = _snapshotSeed(origin, nowClock.progress, nowClock.ucTime, predecessor);
         Cand[] memory chosen;
         (chosen, digest) = _chosen(d.primary, offers, digest);

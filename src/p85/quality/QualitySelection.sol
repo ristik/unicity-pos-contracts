@@ -158,7 +158,11 @@ library QualitySelection {
     // trying every profile takes <= 2*(4+4+3+2+1+1) trials including cuts
     // and removal alone. Thus a fresh page always finishes an action.
     // 0..47 departures, 48..63 rebindings, 64..79 resizes,
-    // 80..95 growth, 96..115 displacements.
+    // 80..95 growth, 96..111 displacements (20 offers minus >=4 incumbents).
+    // Repair has exactly one action per silent seat, regardless of reason.
+    uint128 internal constant REPAIR = uint128(type(uint16).max) << 112;
+    uint128 internal constant ROUTINE_SEAT = 0x00010001000100010001;
+
     // Five groups are seat-indexed. Growth and bid rank are independent.
     function remaining(uint128 done, uint16 moved, uint16 newlyExcluded)
         internal
@@ -166,11 +170,48 @@ library QualitySelection {
         returns (uint128)
     {
         uint128 affected = moved | newlyExcluded;
-        return done & ~(affected * 0x00010001000100010001);
+        return done & ~(affected * ROUTINE_SEAT | (affected << 112));
+    }
+
+    // The policy packs the two sweeps, the last silence mask and a
+    // once-per-sweep silence retry per seat and mode beside attemptCursor.
+    // Repeatedly resuming and stopping service cannot reset an entire page.
+    // forge-lint: disable-start(unsafe-typecast)
+    function reopen(uint176 work, uint16 moved, uint16 excluded, uint16 silent)
+        internal
+        pure
+        returns (uint128 done, uint16 routine, uint16 repair)
+    {
+        done = remaining(uint128(work), moved, excluded);
+        uint16 fresh = silent & ~uint16(work >> 128);
+        routine = uint16(work >> 144) & ~moved;
+        repair = uint16(work >> 160) & ~moved;
+        // Only spend a retry when there is a completed action to reopen.
+        uint128 seats = done | (done >> 16) | (done >> 32) | (done >> 48) | (done >> 64);
+        uint16 r = fresh & ~routine & uint16(seats);
+        uint16 e = fresh & ~repair & uint16(done >> 112);
+        done &= ~(uint128(r) * ROUTINE_SEAT | (uint128(e) << 112));
+        routine |= r;
+        repair |= e;
+    }
+    // forge-lint: disable-end(unsafe-typecast)
+
+    function progress(uint128 done, uint16 silent, uint16 routine, uint16 repair, Mode mode)
+        internal
+        pure
+        returns (uint176 work)
+    {
+        // An inactive sweep may have had every mark reopened. It has not
+        // completed, so do not restore its retry allowances yet.
+        if (mode == Mode.Routine && done & ~REPAIR == 0) routine = 0;
+        if (mode == Mode.EmergencyRepair && done & REPAIR == 0) repair = 0;
+        if (done == 0 && routine == 0 && repair == 0) return 0;
+        work = uint176(done) | (uint176(silent) << 128) | (uint176(routine) << 144)
+            | (uint176(repair) << 160);
     }
 
     function _enter(State memory s, uint256 slot) private pure returns (bool) {
-        // Action slots end at 115.
+        // Action slots end at 127.
         // forge-lint: disable-next-line(unsafe-typecast)
         s.current = uint128(1 << slot);
         if (s.stopped || s.done & s.current != 0) return false;
@@ -315,6 +356,7 @@ library QualitySelection {
         uint256 group = why == Departure.GovernanceRemoval
             ? 16
             : why == Departure.EvidenceExclusion || why == Departure.BondIneligible ? 0 : 32;
+        if (s.result.mode == Mode.EmergencyRepair) group = 112;
         if (!_enter(s, group + i)) return false;
         // Interchangeable outgoing seats have the same limits until the
         // next acceptance. Include every per-seat input to the tally.
@@ -542,8 +584,10 @@ library QualitySelection {
         s.q = q;
         Limits.load(old, p, s.trial, false);
         (result.classes, result.mode) = Service.classify(old, e, p);
-        // An emergency never skips a silent member because of an earlier page.
-        if (result.mode == Mode.Routine) s.done = resume;
+        // Disjoint sweeps. On completion clear only the active sweep.
+        // On interruption _test saves both, excluding the unfinished action.
+        s.done = resume;
+        result.resume = resume & (result.mode == Mode.Routine ? REPAIR : ~REPAIR);
         result.queueDigest = keccak256(abi.encode(keccak256("unicity.vr.queue.v1"), q));
         result.evidenceDigest = keccak256(abi.encode(keccak256("unicity.vr.evidence.v1"), e));
         result.departures = new uint8[](old.length);

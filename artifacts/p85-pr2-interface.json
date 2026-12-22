@@ -105,14 +105,15 @@
   },
   "EligibilityReader": {
     "errors": {
-      "CustodyRead()": "de63b483"
+      "CustodyRead()": "de63b483",
+      "InvalidEvidence()": "c9779e3c"
     },
     "events": {},
     "methodIdentifiers": {
       "CUSTODY()": "5bc357c6",
       "EVIDENCE()": "2398a77d",
       "carriedBinding(address,uint64,uint64,uint64,bytes32)": "a08ea315",
-      "choose(address,address,bytes32,(bytes32,bytes32,bytes32,uint64,uint8,uint64,uint64,uint64,bytes32,uint8,uint16,uint64,(uint16,uint16,uint16,uint16,uint16,uint8,uint8,uint32,uint8,uint8)[]),uint128)": "63abf402",
+      "choose(address,address,bytes32,(bytes32,bytes32,bytes32,uint64,uint8,uint64,uint64,uint64,bytes32,uint8,uint16,uint64,(uint16,uint16,uint16,uint16,uint16,uint8,uint8,uint32,uint8,uint8)[]),uint176)": "a7eb9b67",
       "covered(uint64,uint64,uint64,bytes32)": "8a39d3bd",
       "coveredSeat(uint64,uint64,uint64,bytes32,uint256,bool)": "9eed6460",
       "digests(bytes32)": "01ac4293",
