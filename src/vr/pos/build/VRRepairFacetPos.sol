@@ -13,7 +13,7 @@ import {VRCodec} from "../../VRCodec.sol";
 import {VRLayout} from "../../VRLayout.sol";
 import {VRSharedPos} from "./VRSharedPos.sol";
 import {IVRNativeCustody} from "../../VRNativeCustody.sol";
-import {Member} from "../../VRTypes.sol";
+import {Member, IVRRecordSource} from "../../VRTypes.sol";
 import {Quantize} from "../../../p85/Quantize.sol";
 
 /// @title VRRepairFacetPos
@@ -45,22 +45,31 @@ contract VRRepairFacetPos is VRSharedPos {
         return _electNative(origin, p);
     }
 
-    /// @dev Work deadline and ForceRemove age, evaluated from SealRegistry progress. Only a Healthy module can become Stalled; the
+    /// @dev LIFETIME is measured only in qualified progress. UC time independently
+    /// protects the full election interval, even if progress races ahead.
+    function _overdue(uint64 p, uint64 t, uint64 start, uint64 startTime)
+        private
+        view
+        returns (bool)
+    {
+        return uint256(p) > uint256(start) + _deadline()
+            && uint256(t) >= uint256(startTime) + VRLayout.load().module.maxElectionSeconds;
+    }
+
+    /// @dev Work deadline and ForceRemove age, evaluated from both SealRegistry clocks. Only a Healthy module can become Stalled; the
     /// deadlines are reset only by the Boundary of an output from the active module or a successful SetModule activation, never by a
     /// reservation, an expiry or a withdrawal.
     function _watch(uint64 p) private {
         VRLayout.VRStorage storage $ = VRLayout.load();
         if ($.status.health != VRC.HEALTHY) return;
         VRLayout.Watch storage w = $.watch;
+        uint64 t = IVRRecordSource(VRC.SEAL_REGISTRY).ucTime();
         bool work = w.actionWork || _hasBoundaryWork();
         if (!work) {
             if (w.workPending) w.workPending = false;
         } else {
-            if (!w.workPending) {
-                w.workPending = true;
-                w.workSince = p;
-            }
-            if (uint256(p) > uint256(w.workSince) + _deadline()) {
+            _noteWork(p, t);
+            if (_overdue(p, t, w.workSince, $.clock.workSinceTime)) {
                 $.status.health = VRC.STALLED;
                 emit ModuleStalled($.activeModule, 1);
                 return;
@@ -73,7 +82,7 @@ contract VRRepairFacetPos is VRSharedPos {
             uint64 id = $.pendingIds[i];
             VRLayout.Change storage ch = $.changes[id];
             if (ch.kind != VRC.K_FORCE_REMOVE || ch.state != VRC.CH_SCHEDULED) continue;
-            if (uint256(p) <= uint256(ch.scheduledAt) + _deadline()) continue;
+            if (!_overdue(p, t, ch.scheduledAt, $.scheduledTime[id])) continue;
             if (!read) {
                 snap = _snap();
                 read = true;
@@ -98,13 +107,22 @@ contract VRRepairFacetPos is VRSharedPos {
     /// MIN_EPOCH_GAP progress since the epoch's first ordinary round.
     function _electNative(bytes32 origin, uint64 p) private returns (uint8) {
         VRLayout.VRStorage storage $ = VRLayout.load();
+        uint64 t = IVRRecordSource(VRC.SEAL_REGISTRY).ucTime();
+        VRLayout.ModuleCache storage m = $.module;
+        // A PoA module advertises no UC cadence and keeps its epoch gap. For PoS,
+        // use cached floors even if the adapter or policy is no longer callable.
+        if (
+            m.maxElectionSeconds != 0
+                && (uint256(p) < uint256($.clock.progress) + m.maxElectionInterval
+                    || uint256(t) < uint256($.clock.ucTime) + m.maxElectionSeconds)
+        ) return VRC.ELECT_NOT_DUE;
         Snap memory snap = _snap();
         (FrCandidate[] memory cands, uint256 nc, uint256 dueWork) = _frCandidates(snap);
         if (dueWork == 0 && nc == 0) return VRC.ELECT_NOT_DUE; // NoScheduledWork
         if (uint256(p) < uint256($.watch.epochStartProgress) + VRC.MIN_EPOCH_GAP) {
             return VRC.ELECT_NOT_DUE; // EpochGap
         }
-        (bool found, uint256 mask) = _trialSearch(snap, cands, nc, dueWork, p);
+        (bool found, uint256 mask) = _trialSearch(snap, cands, nc, dueWork, p, t);
         if (!found) return VRC.ELECT_NO_CANDIDATE;
         uint64[] memory removed = new uint64[](_popcount(mask));
         uint256 r = 0;
@@ -208,11 +226,13 @@ contract VRRepairFacetPos is VRSharedPos {
         FrCandidate[] memory c,
         uint256 nc,
         uint256 dueWork,
-        uint64 p
+        uint64 p,
+        uint64 t
     ) private view returns (bool found, uint256 best) {
         uint256 oldestFeasible = type(uint256).max;
         if (nc > 0 && c[0].feasible) oldestFeasible = 0;
-        bool mandatory = oldestFeasible == 0 && uint256(p) > uint256(c[0].scheduledAt) + _deadline();
+        bool mandatory = oldestFeasible == 0
+            && _overdue(p, t, c[0].scheduledAt, VRLayout.load().scheduledTime[c[0].changeId]);
         uint256 o = snap.o.length;
         for (uint256 mask = 0; mask < (1 << nc); ++mask) {
             if (mandatory && mask & 1 == 0) continue;

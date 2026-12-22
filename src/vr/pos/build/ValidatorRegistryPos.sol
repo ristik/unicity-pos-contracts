@@ -162,6 +162,10 @@ contract ValidatorRegistryPos is VRSharedPos {
             VRLayout.Fees(g.fees.baseFeeFloor, g.fees.changeDenominator, g.fees.feeCollector);
         $.feesCurrent = $.feesPrevious;
         $.watch.epochStartProgress = g.epochStartProgress;
+        if (meta.maxElectionSeconds != 0) {
+            IVRRecordSource seal = IVRRecordSource(VRC.SEAL_REGISTRY);
+            _noteElection(seal.progress(), seal.ucTime());
+        }
         $.params = VRLayout.GenerationParams(g.maxM, g.distNum, g.distDen, g.maxGas, g.systemGas);
 
         uint256 n = g.identities.length;
@@ -413,6 +417,7 @@ contract ValidatorRegistryPos is VRSharedPos {
         _delegate(REPAIR_FACET, REPAIR_FACET_HASH, abi.encodeCall(VRRepairFacetPos.watch, (p)));
         if ($.openOutput != 0 || $.pendingPair != 0) return VRC.ELECT_DISABLED;
         uint8 h = $.status.health;
+        uint64 t = seal.ucTime();
         if (h == VRC.FAULTED || h == VRC.STALLED) {
             if ($.standing.custody != address(0)) {
                 (bool repaired, bool shortNative) = _contained(
@@ -421,22 +426,34 @@ contract ValidatorRegistryPos is VRSharedPos {
                     abi.encodeCall(this.stepNative, (origin, p))
                 );
                 if (shortNative) return VRC.ELECT_DISABLED;
-                if (!repaired) return VRC.ELECT_NO_CANDIDATE;
-                return uint8(_tload(RESULT_SLOT));
+                outcome = repaired ? uint8(_tload(RESULT_SLOT)) : VRC.ELECT_NO_CANDIDATE;
+            } else {
+                outcome = abi.decode(
+                    _delegate(
+                        REPAIR_FACET,
+                        REPAIR_FACET_HASH,
+                        abi.encodeCall(VRRepairFacetPos.electNative, (origin, p))
+                    ),
+                    (uint8)
+                );
             }
-            return abi.decode(
-                _delegate(
-                    REPAIR_FACET,
-                    REPAIR_FACET_HASH,
-                    abi.encodeCall(VRRepairFacetPos.electNative, (origin, p))
-                ),
-                (uint8)
-            );
+        } else {
+            outcome = _electModule(origin, p, t);
+            // A reverted module step rolled back the policy attempt as well.
+            if ($.status.health == VRC.FAULTED) return outcome;
         }
+        // NotDue, Disabled and skipped gates consume no attempt. Record a funded
+        // native failure outside its reverted frame so it cannot replay every block.
+        if (outcome == VRC.ELECT_RESERVED || outcome == VRC.ELECT_NO_CANDIDATE) {
+            _noteElection(p, t);
+        }
+    }
 
+    function _electModule(bytes32 origin, uint64 p, uint64 t) private returns (uint8) {
+        VRLayout.VRStorage storage $ = VRLayout.load();
         uint256 budget = _inner(_cap($.module, G_ELECT, CAP_ELECT))
             + _inner(_cap($.module, G_OUTPUT, CAP_OUTPUT)) + ELECT_VR_GAS;
-        bytes memory ctx = VRCodec.encodeContext(_context(origin, p, seal.ucTime()));
+        bytes memory ctx = VRCodec.encodeContext(_context(origin, p, t));
         (bool ok, bool short) =
             _contained(STEP_ELECT, budget, abi.encodeCall(IVRSteps.stepElect, (ctx)));
         if (short) return VRC.ELECT_DISABLED;

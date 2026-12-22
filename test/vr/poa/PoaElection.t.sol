@@ -32,7 +32,7 @@ contract PoaElectionTest is PoaBase {
             PoaElection.maxElectionInterval.selector,
             PoaElection.liabilityHolder.selector
         ];
-        uint256[5] memory size = [uint256(32), 32, 256, 32, 64];
+        uint256[5] memory size = [uint256(32), 32, 256, 64, 64];
         for (uint256 i = 0; i < 5; ++i) {
             (bool ok, bytes memory ret) =
                 address(poa).staticcall{gas: 50_000}(abi.encodePacked(sel[i]));

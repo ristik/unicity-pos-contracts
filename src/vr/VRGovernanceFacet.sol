@@ -116,13 +116,15 @@ contract VRGovernanceFacet is VRShared {
         if ($.status.health == VRC.INCONSISTENT) revert Inconsistent();
         IVRRecordSource seal = IVRRecordSource(VRC.SEAL_REGISTRY);
         uint64 p = seal.progress();
-        if (p < ch.notBeforeProgress || seal.ucTime() < ch.notBeforeTime) {
+        uint64 t = seal.ucTime();
+        if (p < ch.notBeforeProgress || t < ch.notBeforeTime) {
             revert DelayNotElapsed();
         }
         if (ch.kind != VRC.K_MODULE_ACTION) {
             ch.state = VRC.CH_SCHEDULED;
             ch.scheduledAt = p;
-            if (ch.kind != VRC.K_FORCE_REMOVE) _noteWork(p); // a ForceRemove ages by its own scheduledAt
+            if (ch.kind == VRC.K_FORCE_REMOVE) $.scheduledTime[changeId] = t;
+            else _noteWork(p, t);
             emit ChangeScheduled(changeId, p);
             return; // `locked` clears the lock on this path too
         }
@@ -145,7 +147,7 @@ contract VRGovernanceFacet is VRShared {
         if (ok) {
             _terminate(changeId, VRC.CH_ACTIVE, 0);
             $.watch.actionWork = true;
-            _noteWork(p);
+            _noteWork(p, t);
         } else {
             // a fully funded contained step that failed: the action is Rejected and the module Faulted (design 3.3.1 outcome classes)
             _terminate(changeId, VRC.CH_REJECTED, VRC.R_ACTION_FAILED);
@@ -332,6 +334,7 @@ contract VRGovernanceFacet is VRShared {
             m.moduleTag,
             m.capabilities,
             m.maxElectionInterval,
+            m.maxElectionSeconds,
             m.gasBounds,
             m.liabilityHolder,
             m.liabilityHolderCodeHash
@@ -339,6 +342,7 @@ contract VRGovernanceFacet is VRShared {
         v.health = $.status.health;
         v.workPending = $.watch.workPending;
         v.workSince = $.watch.workSince;
+        v.workSinceTime = $.clock.workSinceTime;
         v.stallDeadline = uint64(_deadline());
     }
 

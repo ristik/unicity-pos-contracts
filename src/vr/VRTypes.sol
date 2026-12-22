@@ -89,6 +89,7 @@ struct ModuleMeta {
     bytes32 moduleTag;
     uint32 capabilities;
     uint64 maxElectionInterval;
+    uint64 maxElectionSeconds;
     uint64[8] gasBounds; // electGas, outputGas, recordGas, resolvedGas, attachGas, detachGas, govGas, adoptGas
     address liabilityHolder;
     bytes32 liabilityHolderCodeHash;
@@ -101,7 +102,8 @@ struct ModuleView {
     uint8 health;
     bool workPending;
     uint64 workSince;
-    uint64 stallDeadline; // maxElectionInterval + 2 * LIFETIME
+    uint64 stallDeadline; // maxElectionInterval + 2 * LIFETIME, in progress units
+    uint64 workSinceTime; // certified UC seconds, deadline offset is meta.maxElectionSeconds
 }
 
 struct FeeSet {
@@ -187,7 +189,7 @@ interface IElectionModule {
             uint64 govGas,
             uint64 adoptGas
         );
-    function maxElectionInterval() external view returns (uint64);
+    function maxElectionInterval() external view returns (uint64 rounds, uint64 ucSeconds);
     function liabilityHolder() external view returns (address holder, bytes32 codeHash);
 
     function adoptionReady(bytes calldata attachContext)
