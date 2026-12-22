@@ -57,4 +57,27 @@ contract VotingStakeTest is QualityBase {
         d = choose(x);
         assertEq(d.primary[0].weight, 2);
     }
+
+    function test_mixedFullQueueSkipsEquivalentFailures() public view {
+        Input memory x = _roster(16, 20);
+        for (uint256 i; i < 16; ++i) {
+            if (i >= 14) {
+                x.old[i].principal = x.q.offers[i].principal = 2;
+                x.old[i].rawWeight = x.old[i].weight = 2;
+            }
+            x.q.offers[i].exitPending = true;
+            x.q.offers[i].exitAt = Position(1, uint32(i));
+            if (i < 4 || i == 15) x.e.rows[i].evmTurns = x.e.rows[i].evmSuccesses = 0;
+        }
+        x.e.collectorWeight = 18;
+        x.q.removals = new ChangeRef[](4);
+        for (uint64 i; i < 4; ++i) {
+            x.q.removals[i] = ChangeRef(i + 1, i + 5, 1, 1, bytes32("remove"));
+            x.q.offers[16 + i].principal = 1_000_000_000 + i;
+        }
+        (Decision memory d, uint256 count) = callEngine(x);
+        assertEq(d.departures[15], 5);
+        assertEq(d.primary.length, 15);
+        assertLe(count, 20 * 3 + 2 + 1);
+    }
 }
