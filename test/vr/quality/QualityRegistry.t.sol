@@ -736,7 +736,7 @@ contract UnequalGovernedGenesisTest is QualityRegistryBase {
     }
 
     function _initialBond(uint256 i) internal pure override returns (uint256) {
-        return (i < 3 ? 20000 : i == 3 ? 10001 : 9999) * 100 * UCT;
+        return uint256(i < 3 ? 20000 : i == 3 ? 10001 : 9999) * 100 * UCT;
     }
 
     function test_governedUnequalGenesis() public view {
