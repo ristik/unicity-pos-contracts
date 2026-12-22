@@ -1,4 +1,6 @@
-# P85 hook gas, COLD, at the deployment's caps
+# Historical P85 hook gas
+
+For regen13 use [the registry election measurements](registry-election.md). The records script still measures acknowledgement, staging, closure and recovery. The figures below describe the previous generation.
 
 Measured by `script/measure-hook-gas.sh V L C [kind...]` (test `test/p85/HookGasCold.t.sol`). The committee is the worst the caps admit: `nMax` members of `lMax` lots each. The scenario is built in `setUp`, so the measured call (`custody.applyRootRecords(1)` or `election.elect`) is the first touch of every account and slot it reads, as the system call meets them in a fresh transaction (the older `HookGas.t.sol` figures are measured inside the transaction that built the state: warm, a lower bound). `RecoveryAck + saved closure` is the RecoveryAck of a J whose closure is already staged (pending-J path): it activates J, derives K (one exposure per incumbent member) and applies the saved closure. Gas, `forge 1.8.1`, solc 0.8.37, p85 profile (`optimizer_runs = 1`).
 
