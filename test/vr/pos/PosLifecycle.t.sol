@@ -586,9 +586,17 @@ contract PosLifecycleTest is PosBase {
         Registration memory r = _rotatedEvm(0, newEvm);
         _admitWords(1, ownerPk(0), newEvm, r);
         _advance(300, 500);
-        assertEq(_vrElect(ORIGIN), VRC.ELECT_NO_CANDIDATE);
+        // An available replacement lets this incumbent leave. Neither its
+        // old key nor its unstaged new key can appear in the reservation.
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
         assertEq(vr.health(), VRC.HEALTHY);
-        assertEq(vr.openOutput(), bytes32(0), "no authority to use either key");
+        bytes32 first = vr.openOutput();
+        (bool stale,) = _frozenOf(first, 1);
+        (bool replaced,) = _frozenOf(first, j.id);
+        assertFalse(stale);
+        assertTrue(replaced);
+        _closedRecord(first);
+        _vrApplyAll();
 
         _stageWords(1, ownerPk(0), rootPk(0), newEvm, r);
         evmPkOf[1] = newEvm;

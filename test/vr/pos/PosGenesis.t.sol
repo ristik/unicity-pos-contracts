@@ -157,7 +157,10 @@ contract PosGenesisTest is Test {
         }
         assertEq(first, VRC.ELECT_NO_CANDIDATE);
         assertEq(vr.health(), VRC.FAULTED);
-        assertEq(_electAt(302400, 604800), VRC.ELECT_RESERVED);
+        // The funded failure advances both clocks, also across blocks.
+        assertEq(_electAt(302400, 604800), VRC.ELECT_NOT_DUE);
+        assertEq(_electAt(604800, 1209599), VRC.ELECT_NOT_DUE);
+        assertEq(_electAt(604800, 1209600), VRC.ELECT_RESERVED);
     }
 
     function test_theProductionPlanSetsRetirementTerms() public {
