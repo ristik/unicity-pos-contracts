@@ -191,6 +191,12 @@ contract QualityQueueFacet is VRShared {
         // An unchanged committee can carry corrective governance even after
         // a limits revision. Never relax the range for a removal trial.
         if (mask == 0 && plan.samePrincipal && _hasBoundaryWork()) {
+            // Outside the active range even a replacement can be impossible.
+            // Keep the existing identical-roster correction available. A
+            // carried exclusion still blocks ordinary in-range no-op repair.
+            if (old.length < plan.base.minSeats || old.length > plan.base.maxSeats) {
+                plan.blocked = false;
+            }
             plan.base.minSeats = plan.base.maxSeats = old.length;
         }
         // An exclusion alone cannot bind a native output. Prove a matching

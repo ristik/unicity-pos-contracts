@@ -520,11 +520,11 @@ contract QualityRegistryTest is QualityRegistryBase {
     }
 
     function test_identicalNativeBoundaryRestoresRangeAfterModuleFailure() public {
-        _restoreRange(false);
+        _restoreRange(false, false);
     }
 
     function test_identicalNativeBoundaryRestoresRangeAfterExactReturn() public {
-        _restoreRange(true);
+        _restoreRange(true, false);
     }
 
     function _exactReturn(bytes32 first) private {
@@ -562,7 +562,11 @@ contract QualityRegistryTest is QualityRegistryBase {
         assertEq(abi.encode(before), abi.encode(carried));
     }
 
-    function _restoreRange(bool exactReturn) private {
+    function test_correctiveRangeStillBindsWithCarriedExclusion() public {
+        _restoreRange(false, true);
+    }
+
+    function _restoreRange(bool exactReturn, bool excluded) private {
         uint64 raised = _scheduleRange(8);
         _advance(600, 1200);
         assertEq(consume(sample(gate())), VRC.ELECT_RESERVED);
@@ -574,6 +578,14 @@ contract QualityRegistryTest is QualityRegistryBase {
         assertEq(quality.qualityPolicy().minSeats, 8);
         assertEq(vr.committee().length, 4);
 
+        if (excluded) {
+            vm.store(
+                address(evidence),
+                keccak256(abi.encode(uint64(1), uint256(11))),
+                bytes32(uint256(1))
+            );
+            assertTrue(evidence.excluded(1));
+        }
         uint64 restore = _scheduleRange(4);
         _advance(600, 1200);
         _installEpoch(exactReturn ? 3 : 2);
