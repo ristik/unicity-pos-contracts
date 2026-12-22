@@ -78,12 +78,12 @@ contract QualityActionFacet is VRShared {
         if (short) revert BudgetShort(STEP_ELECT);
         s.pending = false;
         IQualitySeal(VRC.SEAL_REGISTRY).recordQualityEntry(origin);
+        s.attempt = g.nowClock;
+        _noteElection(g.nowClock.progress, g.nowClock.ucTime);
         if (!ok) {
             _fault(STEP_ELECT);
             return VRC.ELECT_NO_CANDIDATE;
         }
-        s.attempt = g.nowClock;
-        _noteElection(g.nowClock.progress, g.nowClock.ucTime);
         return uint8(_tload(RESULT_SLOT));
     }
 

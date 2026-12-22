@@ -320,6 +320,10 @@ abstract contract CustodyStorage is ReentrancyGuard {
     mapping(bytes32 => mapping(uint64 => uint256)) internal _principal;
     mapping(bytes32 => bytes32) internal _principalSource;
 
+    // Appended. An exclusion known at reservation is distinct from a new loss.
+    mapping(bytes32 => bool) public carriedExclusion;
+    bytes32 internal pendingPrimary;
+
     function assignmentPrincipal(bytes32 assignment, uint64 id) public view returns (uint256) {
         bytes32 source = _principalSource[assignment];
         return _principal[source == 0 ? assignment : source][id];

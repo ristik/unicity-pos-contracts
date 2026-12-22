@@ -26,8 +26,10 @@ contract QualityExamplesTest is QualityBase {
         assertEq(trials, 3); // failed swap, shrink, final recheck
         x.q.excluded = 1;
         d = choose(x);
-        assertEq(d.primary.length, 0);
-        assertEq(d.departures[3], 0);
+        // The non-silent exclusion remains pending during silent-only repair.
+        assertEq(d.primary.length, 4);
+        assertEq(d.departures[0], 0);
+        assertEq(d.departures[3], 4);
     }
 
     function test_twoSilentCanBeReplacedWithoutRootOpportunities() public view {
@@ -47,6 +49,58 @@ contract QualityExamplesTest is QualityBase {
         d = choose(x);
         assertEq(uint8(d.mode), uint8(Mode.EmergencyRepair));
         assertEq(uint8(d.reason), uint8(Reason.Infeasible));
+    }
+
+    function test_exclusionDoesNotHidePoorServiceWhenReserveExhausted() public view {
+        Input memory x = sample(7, 9, false);
+        x.q.excluded = 6;
+        x.e.rows[1].evmSuccesses = x.e.rows[2].evmSuccesses = 0;
+        Decision memory d = choose(x);
+        assertEq(d.primary.length, 7);
+        assertEq(d.departures[1], 1);
+        assertEq(d.departures[2], 0);
+        x.e.rows[3].evmTurns = x.e.rows[3].evmSuccesses = 0;
+        assertEq(choose(x).primary.length, 0);
+    }
+
+    function test_onlyProvenPoorSwapBelowFaultBudgetUsesActualReplacementWeight() public view {
+        Input memory x = sample(5, 6, false);
+        for (uint256 i; i < 5; ++i) {
+            uint64 u = i < 3 ? 20000 : (i == 3 ? 10001 : 9999);
+            x.old[i].principal = x.q.offers[i].principal = u;
+            x.old[i].rawWeight = u;
+            x.old[i].weight = i < 3 ? 9999 : u / 2;
+        }
+        x.e.collectorWeight = 39996;
+        x.q.excluded = 24;
+        x.e.rows[3].evmSuccesses = x.e.rows[4].evmSuccesses = 0;
+        x.q.offers[5].principal = 10002;
+        // An exclusion alone (e.g. post-term signing) cannot enable this swap.
+        (Decision memory d,) =
+            engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 0, 0, 0);
+        assertEq(d.primary.length, 0);
+        d = choose(x);
+        assertEq(d.primary.length, 5);
+        assertEq(d.departures[3], 1);
+        assertEq(d.departures[4], 0);
+        assertEq(d.primary[4].weight, 5001);
+        x.q.offers[5].principal = 8000;
+        d = choose(x);
+        assertEq(d.primary[4].weight, 4000);
+        // Both trials stay under F, but a 5005-vote entrant erodes the margin.
+        x.q.offers[5].principal = 10010;
+        assertEq(choose(x).primary.length, 0);
+    }
+
+    function test_heaviestMandatoryDepartureBeforeLowerId() public view {
+        Input memory x = sample(8, 9, false);
+        x.old[6].principal = x.q.offers[6].principal = 2;
+        x.old[6].rawWeight = x.old[6].weight = 2;
+        x.e.collectorWeight = 9;
+        x.q.excluded = 65;
+        Decision memory d = choose(x);
+        assertEq(d.departures[6], 1);
+        assertEq(d.departures[0], 0);
     }
 
     function test_exhaustedReserveOnlyForSingleServiceSwap() public view {

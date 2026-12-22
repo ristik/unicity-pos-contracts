@@ -227,7 +227,7 @@ contract CustodyGenesis is CustodyStorage {
                 ReserveMember calldata m = in_.members[i];
                 if (m.id <= previous) revert MembersUnsorted();
                 previous = m.id;
-                _principal[in_.assignmentID][m.id] = _checkPrimaryMember(m);
+                _principal[in_.assignmentID][m.id] = _checkPrimaryMember(in_.assignmentID, m);
                 a.exposureIDs
                     .push(
                         _createExposure(
@@ -256,6 +256,7 @@ contract CustodyGenesis is CustodyStorage {
         private
     {
         Assignment storage incumbent = assignments[incumbentID];
+        if (deploymentDomain != address(this)) pendingPrimary = assignmentID;
         _sessions[result] = Session({
             state: SESSION_OPEN,
             assignmentID: assignmentID,
@@ -476,6 +477,23 @@ contract CustodyGenesis is CustodyStorage {
         l.unanchoredTerms--;
     }
 
+    function _matches(uint64 handle, ReserveMember calldata m) private view returns (bool) {
+        SeatBinding storage b = _bindings[handle];
+        return handle != 0 && b.rootKeyHash == m.rootKeyHash && b.evmKeyHash == m.evmKeyHash
+            && b.payee == m.operatorPayee;
+    }
+
+    function _incumbentHandle(ReserveMember calldata m) private view returns (uint64) {
+        uint256[] storage seats = _seats[_source(lastAckedAssignment)];
+        for (uint256 i = 0; i < seats.length; ++i) {
+            uint256 word = seats[i];
+            // forge-lint: disable-start(unsafe-typecast)
+            if (uint64(word) == m.id && m.weight <= uint64(word >> 128)) return uint64(word >> 64);
+            // forge-lint: disable-end(unsafe-typecast)
+        }
+        revert WrongKey();
+    }
+
     function _reserveCompact(ReserveInput calldata in_) private {
         uint64 previous = 0;
         uint256[] storage seats = _seats[in_.assignmentID];
@@ -483,8 +501,12 @@ contract CustodyGenesis is CustodyStorage {
             ReserveMember calldata m = in_.members[i];
             if (m.id <= previous) revert MembersUnsorted();
             previous = m.id;
-            _principal[in_.assignmentID][m.id] = _checkPrimaryMember(m);
+            _principal[in_.assignmentID][m.id] = _checkPrimaryMember(in_.assignmentID, m);
             uint64 handle = _latestBinding[m.id][positions[m.id].generation];
+            // A newer delegation must never replace a carried binding.
+            if (!_matches(handle, m) || carriedExclusion[_exposureID(in_.assignmentID, m.id)]) {
+                handle = _incumbentHandle(m);
+            }
             SeatBinding storage b = _bindings[handle];
             if (
                 handle == 0 || m.rootKeyHash != b.rootKeyHash || m.evmKeyHash != b.evmKeyHash
@@ -495,7 +517,10 @@ contract CustodyGenesis is CustodyStorage {
         _foldCompact(in_.assignmentID, true);
     }
 
-    function _checkPrimaryMember(ReserveMember calldata m) private view returns (uint256 backing) {
+    function _checkPrimaryMember(bytes32 assignment, ReserveMember calldata m)
+        private
+        returns (uint256 backing)
+    {
         Position storage p = positions[m.id];
         if (p.owner == address(0)) revert UnknownIdentity();
         if (
@@ -503,7 +528,13 @@ contract CustodyGenesis is CustodyStorage {
                 && (deploymentDomain == address(this)
                     || assignmentPrincipal(lastAckedAssignment, m.id) == 0)
         ) revert PrimaryRetiring();
-        if (IEvidence(evidence).excluded(m.id)) revert IdentityExcluded();
+        if (IEvidence(evidence).excluded(m.id)) {
+            if (
+                deploymentDomain == address(this)
+                    || assignmentPrincipal(lastAckedAssignment, m.id) == 0
+            ) revert IdentityExcluded();
+            carriedExclusion[_exposureID(assignment, m.id)] = true;
+        }
         if (m.weight == 0) revert ZeroWeight();
         if (
             m.rootKeyHash != p.rootKeyHash

@@ -24,6 +24,8 @@ library Limits {
         uint256 silent;
         uint256 riskMask;
         uint256 silentMask;
+        uint256 carryMask;
+        uint256 doubleSignPoor;
         uint256 minSeats;
         uint256 maxSeats;
         Mode mode;
@@ -215,6 +217,7 @@ library Limits {
                 if (bit == 0 || b.riskMask & bit != 0) v.risk += vote;
                 if (bit == 0) continue;
                 uint256 prior = t.prior[i];
+                if (b.carryMask & bit != 0 && vote > prior) return false;
                 if (b.mode == Mode.Hold && vote != prior) return false;
                 if (t.n < b.n && b.fault * vote / prior > f) return false;
                 if (b.silentMask & bit != 0) v.silent += vote;
@@ -238,8 +241,11 @@ library Limits {
             if (2 * v.distance > product) return false;
             if (!b.service || (d == 0 && a == 0 && v.distance == 0)) return true;
             if (v.risk <= v.min || v.risk + v.min <= f) return true;
-            return swap && d == 1 && a == 1 && b.uncertain >= b.fault && v.risk <= f
-                && b.total * f + w * b.uncertain >= b.total * v.risk + w * b.fault;
+            // Only a certified poor double signer may use the margin test
+            // below F. The retained risk and actual incoming votes still count.
+            return d == 1 && a == 1
+                && ((swap && b.uncertain >= b.fault) || removed & b.doubleSignPoor != 0)
+                && v.risk <= f && b.total * f + w * b.uncertain >= b.total * v.risk + w * b.fault;
         }
     }
 
@@ -261,6 +267,20 @@ library Limits {
         Mode mode,
         uint8[] memory why,
         bool service
+    ) internal pure returns (bool) {
+        return checkProven(p, old, next, recovery, c, mode, why, service, 0);
+    }
+
+    function checkProven(
+        PolicySpec memory p,
+        Seat[] memory old,
+        Seat[] memory next,
+        Seat[] memory recovery,
+        Classes memory c,
+        Mode mode,
+        uint8[] memory why,
+        bool service,
+        uint16 proven
     ) internal pure returns (bool) {
         Service.validate(p);
         if (
@@ -303,6 +323,11 @@ library Limits {
             }
             if (!service && why[i] > uint8(Departure.GovernanceRemoval)) return false;
             if (present) rebind = true;
+            // The higher-priority evidence reason cannot erase certified poor
+            // service. The same sole-swap margin and uncertainty tests apply.
+            if (why[i] == uint8(Departure.EvidenceExclusion)) {
+                b.doubleSignPoor |= proven & c.poor & (1 << i);
+            }
             if (why[i] == uint8(Departure.PoorService)) {
                 if (!service || c.poor & (1 << i) == 0) return false;
                 if (c.silent & (1 << i) == 0 && ++servicePoor > p.otherPoorMax) return false;

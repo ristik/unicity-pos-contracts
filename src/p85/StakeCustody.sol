@@ -161,6 +161,9 @@ contract StakeCustody is CustodyStorage {
     function bond(uint64 id) external payable whenInitialized returns (uint256 lotID) {
         Position storage p = _owned(id);
         if (msg.value == 0) revert ZeroValue();
+        if (deploymentDomain != address(this) && IEvidence(evidence).excluded(id)) {
+            revert IdentityExcluded();
+        }
         if (deploymentDomain != address(this) && assignmentPrincipal(lastAckedAssignment, id) != 0)
         {
             revert LotCapacity();
@@ -582,6 +585,8 @@ contract StakeCustody is CustodyStorage {
 
     // --- evidence penalty ---------------------------------------------------------------------
 
+    error PenaltyAwaitingDeparture();
+
     /// @notice Apply the capped penalty of an accepted case to one attributable lot. The case,
     /// exposure, remaining budget, remaining lifetime cap and debit marker are all read here; the
     /// caller (the fixed Evidence module) only triggers the transition.
@@ -593,6 +598,15 @@ contract StakeCustody is CustodyStorage {
         if (msg.sender != evidence) revert NotEvidence();
         if (penaltyApplied[caseID][lotID]) revert PenaltyAlreadyApplied();
         CaseView memory c = IEvidence(evidence).caseInfo(caseID);
+        // K remains lastAcked until the session resolves, including on an
+        // exact return. A reserved primary can still be installed by a root Ack.
+        // Revert before touching the cursor, holds, budget, caps or credits.
+        if (
+            deploymentDomain != address(this)
+                && (assignmentPrincipal(lastAckedAssignment, c.id) != 0
+                    || (assignments[pendingPrimary].state == ASSIGN_RESERVED
+                        && assignmentPrincipal(pendingPrimary, c.id) != 0))
+        ) revert PenaltyAwaitingDeparture();
         bytes32 exposureID = c.exposureID;
         bytes32 assignmentID;
         if (_compact()) {

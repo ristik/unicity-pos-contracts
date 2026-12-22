@@ -437,6 +437,17 @@ abstract contract VRShared {
         if (version == 0 && (pos || m.generation == $.identities[m.id].generation)) {
             version = _liveStanding(m.id, generation, ref, false);
         }
+        if (version == 0 && pos && Quality.enabled()) {
+            (bool found, uint256 i) = _seatIndex(m.id);
+            if (found) {
+                VRLayout.Seat storage old = $.committee[i];
+                if (
+                    old.bindingRef == ref && old.generation == generation && m.weight <= old.weight
+                        && $.offers[m.id][state.current].bindingRef == ref
+                        && $.offers[m.id][state.current].custodyGeneration == generation
+                ) version = state.current;
+            }
+        }
         if (version == 0) revert StandingConsentRequired();
     }
 

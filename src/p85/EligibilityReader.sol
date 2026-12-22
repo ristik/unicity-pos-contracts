@@ -29,6 +29,42 @@ contract EligibilityReader {
         EVIDENCE = IEvidence(evidence);
     }
 
+    /// An incumbent can withdraw an offer, never its installed obligations.
+    function carriedBinding(IQuality vr, uint64 id, uint64 generation, uint64 weight, bytes32 ref)
+        external
+        view
+        returns (bytes32 binding, bytes32 root, bytes32 evm, address payee)
+    {
+        // forge-lint: disable-next-line(unused-return)
+        (,,,, Seat[] memory old) = vr.qualityAssignment();
+        for (uint256 i = 0; i < old.length; ++i) {
+            Seat memory a = old[i];
+            if (a.id != id) continue;
+            require(
+                a.generation == generation && weight <= a.weight
+                    && keccak256(
+                        abi.encode(
+                            a.rootNodeWord, a.rootKeyHash, a.evmNodeWord, a.evmKeyHash, a.payee
+                        )
+                    ) == ref
+            );
+            binding = keccak256(
+                abi.encode(
+                    keccak256("unicity.p85.delegation-binding"),
+                    id,
+                    generation,
+                    a.rootNodeWord,
+                    a.rootKeyHash,
+                    a.evmNodeWord,
+                    a.evmKeyHash,
+                    a.payee
+                )
+            );
+            return (binding, a.rootKeyHash, a.evmKeyHash, a.payee);
+        }
+        revert CustodyRead();
+    }
+
     function openLots(uint64 id, uint64 generation)
         external
         view
@@ -48,6 +84,7 @@ contract EligibilityReader {
         Queue memory q = vr.qualityQueue();
         // The registry supplies an incumbent's staged ref only after checking
         // both authorizations. Distinguish payee-only changes from new authorities.
+        uint16 proven = 0;
         uint16 changed = 0;
         uint16 rebound = 0;
         uint256 k = 0;
@@ -55,6 +92,9 @@ contract EligibilityReader {
             Offer memory a = q.offers[i];
             Seat memory seat = old[k];
             if (seat.id != a.id) continue;
+            // forge-lint: disable-next-line(unsafe-typecast)
+            uint16 bit = uint16(1 << k);
+            if (q.excluded & bit != 0 && EVIDENCE.doubleSigned(a.id)) proven |= bit;
             if (
                 a.eligible
                     && a.bindingRef
@@ -87,7 +127,8 @@ contract EligibilityReader {
             e,
             vr.scheduledBoundary(),
             changed,
-            rebound
+            rebound,
+            proven
         );
         // forge-lint: disable-end(unused-return)
         return (d, q.offers);
@@ -244,7 +285,7 @@ contract EligibilityReader {
         bytes32 exposureID,
         bool retirementCounts
     ) private view returns (bool) {
-        if (!_eligibleForCoverage(id, generation, retirementCounts)) {
+        if (!_eligibleForCoverage(id, generation, retirementCounts, exposureID)) {
             return false;
         }
         uint256[] memory lots = CUSTODY.exposureLots(exposureID);
@@ -261,26 +302,35 @@ contract EligibilityReader {
         uint64 id,
         uint64 generation,
         uint64 weight,
-        uint256 lotID,
+        bytes32 assignmentID,
+        uint256 index,
         bool retirementCounts
     ) external view returns (bool) {
-        if (!_eligibleForCoverage(id, generation, retirementCounts)) return false;
+        AssignmentSeat memory locked = CUSTODY.assignmentSeat(assignmentID, index);
+        bytes32 exposureID = locked.exposureID;
+        uint256 lotID = locked.lotID;
+        if (!_eligibleForCoverage(id, generation, retirementCounts, exposureID)) {
+            return false;
+        }
         (uint256 remaining, uint256 category) = _lotWords(lotID);
         return category != 4 && remaining >= uint256(weight) * CUSTODY.bondUnit();
     }
 
-    function _eligibleForCoverage(uint64 id, uint64 generation, bool retirementCounts)
-        private
-        view
-        returns (bool)
-    {
-        (bool read, bytes memory ret) =
-            address(CUSTODY).staticcall(abi.encodeCall(IStakeCustody.positions, (id)));
+    function _eligibleForCoverage(
+        uint64 id,
+        uint64 generation,
+        bool retirementCounts,
+        bytes32 exposureID
+    ) private view returns (bool) {
+        (bool read, bytes memory ret) = address(CUSTODY)
+            .staticcall(abi.encodeCall(IStakeCustody.positions, (id)));
         if (!read) revert CustodyRead();
         Position memory pos = abi.decode(ret, (Position));
         if (
             pos.owner == address(0) || (retirementCounts && pos.retirementRequested)
-                || pos.generation != generation || EVIDENCE.excluded(id)
+                || pos.generation != generation
+                || (EVIDENCE.excluded(id)
+                    && (retirementCounts || !CUSTODY.carriedExclusion(exposureID)))
         ) return false;
         return true;
     }

@@ -186,6 +186,8 @@ contract Evidence {
     mapping(uint64 => bool) internal _excluded;
     mapping(bytes32 => bytes32) internal _caseAssignments;
     mapping(bytes32 => uint256) internal _caseOrdinals;
+    // A post-term seal also excludes, but is not a double-signed vote.
+    mapping(uint64 => bool) public doubleSigned;
 
     /// @param factory_ the deployment factory that will initialize this module, fixed at construction. The module is deployed first so
     /// the factory's own creation code stays small; only that factory can initialize it, and it can do so once.
@@ -390,6 +392,7 @@ contract Evidence {
         _verifyEvidence(h, a, b);
         (bytes32 assignmentID, uint64 id, bytes32 rootKeyHash) = _exposure(exposureID);
         _attributeVote(h, assignmentID, rootKeyHash);
+        doubleSigned[id] = true;
         return
             _admit(offenceIDOf(h), exposureID, assignmentID, id, custody.exposureLots(exposureID));
     }
@@ -406,6 +409,7 @@ contract Evidence {
         _verifyEvidence(h, a, b);
         AssignmentSeat memory m = _seat(assignmentID, ordinal, exposureID);
         _attributeVote(h, assignmentID, m.binding.rootKeyHash);
+        doubleSigned[m.binding.id] = true;
         caseID = _admitSeat(offenceIDOf(h), exposureID, assignmentID, ordinal, m);
     }
 

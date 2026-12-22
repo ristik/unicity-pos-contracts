@@ -582,6 +582,9 @@ contract QualityRegistryTest is QualityRegistryBase {
         assertEq(consume(e), VRC.ELECT_NO_CANDIDATE);
         assertEq(vr.health(), VRC.FAULTED);
         _advance(1, 2);
+        assertEq(gate().path, 1);
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_NOT_DUE);
+        _advance(599, 1198);
         assertEq(gate().path, 3);
         assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
         bytes32 rid = vr.openOutput();
@@ -624,6 +627,9 @@ contract QualityRegistryTest is QualityRegistryBase {
         vm.expectRevert();
         _vrElect(ORIGIN);
         _advance(1, 2);
+        assertEq(gate().path, 1);
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_NOT_DUE);
+        _advance(599, 1198);
         assertEq(gate().path, 3);
         assertEq(_vrElect(ORIGIN), 2);
         (bool published, QualityResult memory r) = quality.qualityOutput(vr.openOutput());

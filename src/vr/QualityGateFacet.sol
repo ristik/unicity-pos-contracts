@@ -96,6 +96,7 @@ contract QualityGateFacet is VRShared {
         p.maxSeats = uint8(v.committeeLimits.nMax);
         p.regular = Interval(v.module.maxElectionInterval, v.module.maxElectionSeconds);
         p.emergencyMin = Interval(v.emergency.progress, v.emergency.ucTime);
+        s.retryService = false;
         s.policy = address(0);
         s.custody = address(0);
         if (p.regular.ucSeconds != 0) {
@@ -229,10 +230,35 @@ contract QualityGateFacet is VRShared {
         require(opened && real == origin);
         IVRRecordSource seal = IVRRecordSource(VRC.SEAL_REGISTRY);
         v.watch.cachedProgress = seal.progress();
-        if (v.status.health != VRC.INCONSISTENT && v.status.recordCursor == seal.recordCount()) {
-            IQuality(address(this)).stepWatch(v.watch.cachedProgress);
-        }
         QualityStatus memory x = qualityStatus();
+        if (s.policy == address(0)) {
+            if (v.status.health != VRC.INCONSISTENT && v.status.recordCursor == seal.recordCount())
+            {
+                IQuality(address(this)).stepWatch(v.watch.cachedProgress);
+            }
+        } else if (
+            x.health != VRC.INCONSISTENT && x.caughtUp && x.acknowledged && x.openOutput == 0
+                && x.pendingPair == 0 && x.nowClock.progress >= x.dueProgress
+                && x.nowClock.ucTime >= x.dueTime
+        ) {
+            if (x.health == VRC.HEALTHY) {
+                IQuality(address(this)).stepWatch(v.watch.cachedProgress);
+            } else if (
+                uint256(x.nowClock.progress)
+                    >= uint256(v.watch.epochStartProgress) + VRC.MIN_EPOCH_GAP
+            ) {
+                // A failed native reservation yields one full Service attempt.
+                // With no native work, use this due gate for Service directly.
+                // forge-lint: disable-next-line(unused-return)
+                (Member[] memory ms,,) = IQuality(address(this)).nativeTrial();
+                if (s.retryService || ms.length == 0) {
+                    s.retryService = false;
+                    v.status.health = VRC.HEALTHY;
+                }
+            }
+        }
+        x.health = v.status.health;
+        x.operational = x.health == VRC.HEALTHY && s.policy != address(0);
         uint8 path = _path(x);
         if (path == 2) {
             IQualityPolicy(s.policy).activateQuality(x.nowClock.progress, x.nowClock.ucTime);

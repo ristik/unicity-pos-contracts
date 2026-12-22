@@ -57,6 +57,11 @@ contract VRRepairFacet is VRShared {
         } else {
             _noteWork(p, t);
             if (_overdue(p, t, w.workSince, $.clock.workSinceTime)) {
+                if (Quality.enabled() && _standingCustody() != address(0)) {
+                    // forge-lint: disable-next-line(unused-return)
+                    (Member[] memory ms,,) = IQuality(address(this)).nativeTrial();
+                    if (ms.length == 0) return;
+                }
                 $.status.health = VRC.STALLED;
                 emit ModuleStalled($.activeModule, 1);
                 return;
@@ -146,7 +151,7 @@ contract VRRepairFacet is VRShared {
             delete $.outputs[rid];
             $.openOutput = 0;
             $.counters.nativeAttempt = attempt;
-            return VRC.ELECT_NOT_DUE;
+            return governed ? VRC.ELECT_NO_CANDIDATE : VRC.ELECT_NOT_DUE;
         }
         if (governed) Quality.state().nativeReasons[rid] = reasons;
         else ms = _nativeMembers(rid, removed);

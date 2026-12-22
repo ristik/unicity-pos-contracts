@@ -234,6 +234,7 @@ library Quality {
         mapping(uint64 => uint32) place;
         mapping(uint64 => uint256) bid;
         mapping(uint64 => bytes32) protectedBy;
+        bool retryService;
     }
 
     function state() internal pure returns (State storage s) {

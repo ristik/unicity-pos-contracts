@@ -197,6 +197,25 @@ contract PosStandingCompactTest is PosStandingFixture {
         assertEq(election.liveCount(), 20);
     }
 
+    function test_pausedIncumbentsUseInstalledConsentOnlyUntilTheirTurn() public {
+        for (uint256 i = 0; i < 2; ++i) {
+            vm.prank(vm.addr(ownerPk(i)));
+            VRStandingFacet(VR_ADDR).pauseStandingBinding(gid(i), 1, "");
+        }
+        _bondAndDelegate(0, GENESIS_BOND);
+        bytes32 rid = _electFromStake();
+        assertEq(vr.output(rid).state, VRC.OUT_PUBLISHED);
+        _ackNext(rid);
+        assertEq(vr.committee()[0].id, 2);
+        assertEq(vr.committee()[0].weight, 10);
+        assertFalse(election.isIndexed(1));
+        _bondAndDelegate(1, GENESIS_BOND);
+        rid = _electFromStake();
+        _ackNext(rid);
+        assertEq(vr.committee()[0].id, 3);
+        assertFalse(election.isIndexed(2));
+    }
+
     function test_pausingUnseatedConsentReleasesOnlyThePlace() public {
         _bondAndDelegate(0, GENESIS_BOND);
         assertTrue(election.isIndexed(5));
@@ -289,7 +308,7 @@ contract PosStandingCompactTest is PosStandingFixture {
         _vrElect(ORIGIN);
         assertEq(vr.health(), VRC.FAULTED);
         assertEq(vr.openOutput(), bytes32(0));
-        _advance(1, 2);
+        _advance(200, 400);
         _dumpNativeHook("full-roster");
         assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
         _checkNativeReservation(custody.lastAckedAssignment(), 16);
@@ -344,7 +363,7 @@ contract PosStandingCompactTest is PosStandingFixture {
         vm.etch(ADAPTER, hex"60006000fd");
         _vrElect(ORIGIN);
         assertEq(vr.health(), VRC.FAULTED);
-        _advance(1, 2);
+        _advance(200, 400);
         _coolAll();
         vm.cool(standingFacet);
         uint256 g0 = gasleft();

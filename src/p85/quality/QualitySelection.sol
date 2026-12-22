@@ -47,7 +47,7 @@ library QualitySelection {
         bool requested;
         uint256 changed;
         uint256 rebound;
-        uint256 unavailable;
+        uint256 paused;
     }
 
     function _pos(Position memory a) private pure returns (uint256) {
@@ -102,13 +102,8 @@ library QualitySelection {
                 s.oldVote[j] = s.old[k].weight;
                 s.members |= 1 << j;
                 if (o.exitPending) s.exits |= bit;
-                // A pending exit by itself preserves incumbent eligibility and consent.
-                if (
-                    (q.excluded | q.underbonded) & bit == 0
-                        && (!o.eligible || o.principal < p.minBond || s.units[j] == 0)
-                ) {
-                    s.unavailable |= bit;
-                }
+                // A withdrawn offer can only carry the installed authority.
+                if (!o.eligible) s.paused |= bit;
                 ++k;
             } else if (Service.eligible(o, nowClock, p)) {
                 uint256 i = s.applicants++;
@@ -250,7 +245,8 @@ library QualitySelection {
                 group >>= 1;
             }
         }
-        _ordered(s, s.exits & ~c.poor & ~s.departed, Departure.VoluntaryExit);
+        _ordered(s, s.paused & ~c.poor & ~s.departed, Departure.VoluntaryExit);
+        _ordered(s, s.exits & ~s.paused & ~c.poor & ~s.departed, Departure.VoluntaryExit);
         while (s.old.length - s.departures + s.arrivals < s.base.maxSeats) {
             bool filled = false;
             for (uint256 k = 0; k < s.applicants; ++k) {
@@ -264,7 +260,7 @@ library QualitySelection {
             }
             if (!filled) return;
         }
-        if ((c.poor | s.exits) & ~s.departed != 0) return;
+        if ((c.poor | s.exits | s.paused) & ~s.departed != 0) return;
         for (uint256 k = 0; k < s.applicants; ++k) {
             uint256 j = s.rank[k];
             if (s.members & (1 << j) != 0) continue;
@@ -286,23 +282,26 @@ library QualitySelection {
 
     function _run(State memory s, bool boundary) private pure {
         uint256 bars = s.q.excluded | s.q.underbonded;
-        if (s.result.mode == Mode.Routine) {
-            for (uint256 i = 0; i < s.old.length; ++i) {
-                uint256 bit = 1 << i;
-                if (bars & bit == 0) continue;
-                s.departed |= bit;
-                s.members &= ~(1 << s.index[i]);
-                s.result.departures[i] = uint8(_reason(s, bit, Departure.Retained));
-                ++s.departures;
-            }
+        bool routine = s.result.mode == Mode.Routine;
+        // A bar survives an Ack in Evidence. Never require several departures
+        // to fit one turnover budget. Repair may still touch only silent seats.
+        s.base.carryMask = bars | s.paused | s.exits;
+        _ordered(s, routine ? bars : bars & s.result.classes.silent, Departure.Retained);
+        if (routine && bars != 0 && s.departures == 0) {
+            s.result.reason = Reason.Infeasible;
+            return;
+        }
+        if (routine && bars & ~s.departed == 0) {
             for (uint256 i = 0; i < s.q.removals.length; ++i) {
                 _depart(s, _oldIndex(s.old, s.q.removals[i].id), Departure.GovernanceRemoval);
             }
         }
-        _ordered(s, s.result.classes.silent & ~s.departed, Departure.PoorService);
+        if (!routine || bars & ~s.departed == 0) {
+            _ordered(s, s.result.classes.silent & ~s.departed & ~bars, Departure.PoorService);
+        }
         // An explicitly authorized key change counts once in each direction.
         // Never reinterpret a missing signature as a service failure.
-        if (s.result.mode == Mode.Routine) {
+        if (routine && bars & ~s.departed == 0) {
             for (uint256 i = 0; i < s.old.length && s.rebound != 0; ++i) {
                 uint256 bit = 1 << i;
                 if ((s.rebound & ~s.departed) & bit == 0) continue;
@@ -314,10 +313,7 @@ library QualitySelection {
             }
             _routine(s);
         }
-        if (
-            (s.unavailable & ~s.departed) != 0
-                || (s.result.mode != Mode.Routine && (s.changed & ~s.departed) != 0)
-        ) {
+        if (s.q.underbonded & ~s.departed != 0 || (!routine && (s.changed & ~s.departed) != 0)) {
             s.result.reason = Reason.Infeasible;
             s.result.departures = new uint8[](s.old.length);
             return;
@@ -338,10 +334,7 @@ library QualitySelection {
                 if (s.result.departures[i] == uint8(Departure.PoorService)) swap = true;
             }
         }
-        if (
-            bars & ~s.departed != 0
-                || !_test(s, s.members, s.departed, s.departures, s.arrivals, swap)
-        ) {
+        if (!_test(s, s.members, s.departed, s.departures, s.arrivals, swap)) {
             s.result.departures = new uint8[](s.old.length);
             s.result.reason = Reason.Infeasible;
             return;
@@ -369,7 +362,8 @@ library QualitySelection {
         QualityEvidence memory e,
         bool boundary,
         uint16 changed,
-        uint16 rebound
+        uint16 rebound,
+        uint16 proven
     ) internal pure returns (Decision memory result, uint256 trials) {
         Service.validate(p);
         result.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), p));
@@ -391,6 +385,7 @@ library QualitySelection {
             return (result, 0);
         }
         s.base = Limits.base(old, p, result.classes, result.mode, true);
+        s.base.doubleSignPoor = proven & q.excluded & result.classes.poor;
         _run(s, boundary);
         return (s.result, s.trials);
     }
@@ -409,17 +404,22 @@ contract QualitySelectionEngine {
         QualityEvidence calldata e,
         bool boundary,
         uint16 changed,
-        uint16 rebound
+        uint16 rebound,
+        uint16 proven
     ) external pure returns (Decision memory result, uint256 trials) {
         if (
-            rebound & ~changed != 0 || uint256(changed) >> old.length != 0
-                || msg.data.length > 4 + 754 * 32 || old.length > 16 || q.offers.length > 20
-                || q.removals.length > 4 || e.rows.length > 16
+            proven & ~q.excluded != 0 || rebound & ~changed != 0
+                || uint256(changed) >> old.length != 0 || msg.data.length > 4 + 755 * 32
+                || old.length > 16 || q.offers.length > 20 || q.removals.length > 4
+                || e.rows.length > 16
         ) revert InvalidSnapshot();
         if (
             keccak256(msg.data[4:])
-                != keccak256(abi.encode(p, old, q, gate, origin, e, boundary, changed, rebound))
+                != keccak256(
+                    abi.encode(p, old, q, gate, origin, e, boundary, changed, rebound, proven)
+                )
         ) revert InvalidSnapshot();
-        return QualitySelection.select(p, old, q, gate, origin, e, boundary, changed, rebound);
+        return
+            QualitySelection.select(p, old, q, gate, origin, e, boundary, changed, rebound, proven);
     }
 }

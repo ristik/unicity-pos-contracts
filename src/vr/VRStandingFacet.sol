@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
 
+import {IEvidence} from "../p85/IP85.sol";
 import {KeyLib} from "../p85/KeyLib.sol";
 import {StandingConsent} from "./StandingConsent.sol";
 import {IQuality, Quality} from "./Quality.sol";
@@ -58,6 +59,8 @@ contract VRStandingFacet is VRShared {
         VRLayout.Identity storage identity = $.identities[id];
         VRLayout.ConsentState storage state = $.consent[id];
         if (identity.owner != msg.sender) revert NotOwner();
+        address evidence = Quality.state().evidence;
+        if (evidence != address(0) && IEvidence(evidence).excluded(id)) revert WrongOfferVersion();
         if ((custodyGeneration == 0) != ($.standing.custody == address(0))) {
             revert WrongCustodyGeneration();
         }

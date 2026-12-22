@@ -453,6 +453,9 @@ contract ValidatorRegistryPos is VRSharedPos {
                 );
                 if (shortNative) revert BudgetShort(STEP_ELECT);
                 outcome = repaired ? uint8(_tload(RESULT_SLOT)) : VRC.ELECT_NO_CANDIDATE;
+                if (Quality.enabled() && outcome == VRC.ELECT_NO_CANDIDATE) {
+                    Quality.state().retryService = true;
+                }
             } else {
                 outcome = abi.decode(
                     _delegate(

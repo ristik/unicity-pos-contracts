@@ -428,7 +428,9 @@ contract ElectionPolicy is ElectionStorage {
             uint64 roleNonce,,,
         ) = custody.positions(r.id);
         // forge-lint: disable-end(unused-return)
-        if (owner == address(0)) revert UnknownIdentity();
+        if (owner == address(0) || (registry != address(0) && evidence.excluded(r.id))) {
+            revert UnknownIdentity();
+        }
         if (generation != r.generation) revert StaleGeneration();
         if (roleNonce != r.roleNonce) revert RoleNonceMismatch();
         Staged storage s = _staged[r.id][r.generation];
@@ -628,10 +630,41 @@ contract ElectionPolicy is ElectionStorage {
         uint256 k = 0;
         for (uint256 i = 0; i < offers.length; ++i) {
             Offer memory a = offers[i];
-            if (!a.eligible) continue;
+            bool picked = k < chosen.length && picks[k].offerIndex == i;
+            if (!a.eligible && !picked) continue;
             Staged storage st = _staged[a.id][a.generation];
             (uint256[] memory lots, uint256 principal) = reader.openLots(a.id, a.generation);
-            if (principal != a.principal || a.bindingRef != _standingRef(st)) {
+            if (principal != a.principal) revert InvalidParams();
+            if (!a.eligible) {
+                Pick memory carry = picks[k];
+                (bytes32 binding, bytes32 root, bytes32 evm, address payee) = reader.carriedBinding(
+                    IQuality(registry), a.id, a.generation, carry.weight, a.bindingRef
+                );
+                chosen[k++] = Cand(
+                    a.id,
+                    a.generation,
+                    carry.weight,
+                    carry.rawWeight,
+                    binding,
+                    root,
+                    evm,
+                    payee,
+                    lots,
+                    a.consentDigest
+                );
+                digest = keccak256(
+                    abi.encode(
+                        digest,
+                        a.id,
+                        a.generation,
+                        binding,
+                        principal / custody.bondUnit(),
+                        keccak256(abi.encodePacked(lots))
+                    )
+                );
+                continue;
+            }
+            if (a.bindingRef != _standingRef(st)) {
                 revert InvalidParams();
             }
             digest = keccak256(
@@ -644,7 +677,7 @@ contract ElectionPolicy is ElectionStorage {
                     keccak256(abi.encodePacked(lots))
                 )
             );
-            if (k < chosen.length && picks[k].offerIndex == i) {
+            if (picked) {
                 Pick memory pick = picks[k];
                 chosen[k++] = Cand(
                     a.id,
@@ -1052,7 +1085,8 @@ contract ElectionPublication is ElectionStorage {
                     f[i].id,
                     f[i].generation,
                     f[i].raw,
-                    custody.assignmentSeat(r.assignmentID, i).lotID,
+                    r.assignmentID,
+                    i,
                     !standing && registry == address(0)
                 )
                 : standing || registry != address(0)
@@ -1124,9 +1158,7 @@ contract ElectionPublication is ElectionStorage {
         // Reconciliation checks each frozen member's historical lot in the bounded committee.
         // forge-lint: disable-start(calls-loop)
         bool covered = custody.assignmentSeatCount(assignmentID) != 0
-            ? reader.coveredSeat(
-                m.id, m.generation, m.raw, custody.assignmentSeat(assignmentID, index).lotID, false
-            )
+            ? reader.coveredSeat(m.id, m.generation, m.raw, assignmentID, index, false)
             : reader.stillCovered(
                 m.id, m.generation, m.raw, custody.assignmentExposures(assignmentID)[index]
             );

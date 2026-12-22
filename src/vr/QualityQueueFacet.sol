@@ -78,6 +78,7 @@ contract QualityQueueFacet is VRShared {
         Limits.Trial trial;
         ChangeRef[] work;
         bool overdue;
+        bool blocked;
     }
 
     function _trial(NativePlan memory plan, uint256 mask) private pure returns (bool) {
@@ -112,8 +113,32 @@ contract QualityQueueFacet is VRShared {
             plan.units[i] = stake / p.bondUnit;
             if (IEvidence(s.evidence).excluded(a.id)) plan.reasons[i] = 1;
             else if (stake < p.minBond || plan.units[i] == 0) plan.reasons[i] = 2;
-            if (plan.reasons[i] != 0) plan.mask |= 1 << i;
+            VRLayout.ConsentState storage consent = VRLayout.load().consent[a.id];
+            if (plan.reasons[i] != 0 || consent.firstEligible > consent.current) {
+                plan.base.carryMask |= 1 << i;
+            }
         }
+        uint256 todo = 0;
+        for (uint256 i = 0; i < old.length; ++i) {
+            if (plan.reasons[i] != 0) todo |= 1 << i;
+        }
+        plan.blocked = todo != 0;
+        while (todo != 0) {
+            uint256 best = 0;
+            uint256 votes = 0;
+            for (uint256 i = 0; i < old.length; ++i) {
+                if (todo & (1 << i) != 0 && old[i].weight > votes) {
+                    votes = old[i].weight;
+                    best = i;
+                }
+            }
+            todo &= ~(1 << best);
+            uint256 next = plan.mask | (1 << best);
+            if (_trial(plan, next)) plan.mask = next;
+            else plan.reasons[best] = 0;
+        }
+        if (plan.mask != 0) plan.blocked = false;
+        if (plan.blocked) return plan;
         plan.work = _removals();
         // A later change ID can have an earlier UC deadline at the same progress.
         // Lock the first overdue feasible removal before the normal ordered pass.
@@ -168,7 +193,14 @@ contract QualityQueueFacet is VRShared {
         if (mask == 0 && plan.samePrincipal && _hasBoundaryWork()) {
             plan.base.minSeats = plan.base.maxSeats = old.length;
         }
-        if (!_trial(plan, mask) || (mask == 0 && !_hasBoundaryWork())) {
+        // An exclusion alone cannot bind a native output. Prove a matching
+        // removal or other scheduled work before reserving anything.
+        bool binds = _hasBoundaryWork();
+        for (uint256 i = 0; i < work.length && !binds; ++i) {
+            (bool present, uint256 pos) = _seatIndex(work[i].id);
+            binds = present && reasons[pos] != 0;
+        }
+        if (plan.blocked || !binds || !_trial(plan, mask)) {
             return (new Member[](0), new uint64[](0), reasons);
         }
         members = new Member[](t.n);
@@ -219,8 +251,25 @@ contract QualityQueueFacet is VRShared {
             // predicate admits O, after binding real scheduled work.
             p.minSeats = p.maxSeats = uint8(old.length);
         }
-        return Limits.check(
-            p, old, r.primary, r.recovery, r.classes, Mode(r.mode), r.departures, r.authority == 1
+        uint16 proven = 0;
+        if (r.authority == 1 && r.departures.length == old.length) {
+            for (uint256 i = 0; i < old.length; ++i) {
+                if (
+                    r.departures[i] == uint8(Departure.EvidenceExclusion)
+                        && IEvidence(Quality.state().evidence).doubleSigned(old[i].id)
+                ) proven |= uint16(1 << i);
+            }
+        }
+        return Limits.checkProven(
+            p,
+            old,
+            r.primary,
+            r.recovery,
+            r.classes,
+            Mode(r.mode),
+            r.departures,
+            r.authority == 1,
+            proven
         );
     }
 
@@ -348,6 +397,12 @@ contract QualityQueueFacet is VRShared {
                 (Offer memory a, bool excluded) = _offer(id);
                 (bool seated, uint256 index) = _seatIndex(id);
                 if (seated) {
+                    if (!a.eligible || a.exitPending) {
+                        // An installed obligation survives a paused or superseded bid.
+                        a.bindingRef = VRLayout.load().committee[index].bindingRef;
+                        uint64 version = VRLayout.load().consent[id].current;
+                        a.consentDigest = VRLayout.load().offers[id][version].digest;
+                    }
                     if (excluded) queue.excluded |= uint16(1 << index);
                     if (a.principal < s.spec.minBond || a.principal < s.spec.bondUnit) {
                         queue.underbonded |= uint16(1 << index);
