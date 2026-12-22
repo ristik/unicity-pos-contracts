@@ -283,6 +283,7 @@ contract VRRecordsFacetPos is VRSharedPos {
                 emit ChangeReleased(id, rid, $.changes[id].state, $.changes[id].rejectReason);
             }
         }
+        if (Quality.enabled()) IQuality(address(this)).releaseOffers(rid);
         if ($.openOutput == rid) $.openOutput = 0;
         if (!o.native && !$.detached[o.sourceModule]) {
             _voidStep(

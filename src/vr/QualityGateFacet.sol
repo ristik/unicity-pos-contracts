@@ -58,8 +58,10 @@ contract QualityGateFacet is VRShared {
         s.spec.profile = profile;
         _module();
         if (s.policy != address(0)) {
+            require(v.committee.length <= v.hookLimits.vMax && v.hookLimits.vMax <= 20);
             IStakeCustody c = IStakeCustody(s.custody);
             s.assignmentId = c.lastAckedAssignment();
+            // forge-lint: disable-next-line(unused-return)
             (,, uint64 root, uint64 shard,,,,,,,,,,,,) = c.assignments(s.assignmentId);
             require(root == v.status.knownRootEpoch);
             s.shardEpoch = shard;
@@ -67,9 +69,10 @@ contract QualityGateFacet is VRShared {
                 VRLayout.Seat storage a = v.committee[i];
                 (uint256 principal, bytes32 lots,) = QualityRoster.lots(c, a.id, a.generation);
                 s.principal[a.id] = principal;
+                Quality.addPlace(a.id, principal);
                 Quality.Waiting storage w = s.waiting[a.id];
                 w.complete = Quality.next();
-                bytes32 consent;
+                bytes32 consent = 0;
                 if (v.standing.registry != address(0)) {
                     uint64 version = _liveStanding(a.id, a.generation, a.bindingRef, false);
                     consent = v.offers[a.id][version].digest;
@@ -171,6 +174,7 @@ contract QualityGateFacet is VRShared {
         Quality.State storage s = Quality.state();
         IVRRecordSource seal = IVRRecordSource(VRC.SEAL_REGISTRY);
         IQualitySeal input = IQualitySeal(VRC.SEAL_REGISTRY);
+        // forge-lint: disable-next-line(unused-return)
         (,,,, uint64 root, uint64 shard) = input.qualityContext();
         status.health = v.status.health;
         status.operational = status.health == 0 && s.policy != address(0);
@@ -235,6 +239,7 @@ contract QualityGateFacet is VRShared {
             IEconomicPolicy source = IEconomicPolicy(IQualityPolicy(s.policy).policySource());
             s.spec.policyId = source.currentPolicyID();
             s.spec.economicDigest = source.currentPolicyHash();
+            // forge-lint: disable-next-line(unused-return)
             (bytes32 id,,,, Seat[] memory old) = IQuality(address(this)).qualityAssignment();
             Queue memory q = IQuality(address(this)).qualityQueue();
             s.frozen = keccak256(abi.encode(id, old, q, IQualityPolicy(s.policy).attemptCursor()));

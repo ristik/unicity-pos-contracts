@@ -22,6 +22,7 @@ library QualityRoster {
         Lot[] memory live = new Lot[](ids.length);
         uint256 n = 0;
         for (uint256 i = 0; i < ids.length; ++i) {
+            // forge-lint: disable-next-line(unused-return)
             (,,, uint128 remaining,, uint8 category,,,,,,,) = c.lots(ids[i]);
             if (category == 4) continue;
             principal += remaining;

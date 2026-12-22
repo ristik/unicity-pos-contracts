@@ -212,14 +212,16 @@ contract QualityQueueFacet is VRShared {
         a.eligibleTime = w.eligibleTime;
         a.completeAt = w.complete;
         a.deferNext = w.deferUntil > s.evaluations;
-        if (s.custody == address(0)) return (a, false);
+        if (s.custody == address(0)) return (a, excluded);
         IStakeCustody c = IStakeCustody(s.custody);
+        // forge-lint: disable-next-line(unused-return)
         (,, bytes32 current, bytes32 staged, uint64 gen,,,, bool retiring) = c.positions(id);
         a.generation = gen;
         a.exitPending = retiring;
         if (retiring) a.exitAt = w.exit;
         (a.principal, a.lotsDigest,) = QualityRoster.lots(c, id, gen);
         excluded = IEvidence(s.evidence).excluded(id);
+        // forge-lint: disable-next-line(unused-return)
         (Delegation memory d, bytes32 hash,) = IDelegations(s.policy).delegation(id, gen);
         bytes32 rk = keccak256(d.rootKey);
         bytes32 ek = keccak256(d.evmKey);
@@ -248,7 +250,10 @@ contract QualityQueueFacet is VRShared {
     function qualityOffer(uint64 id) external view returns (bool known, Offer memory offer) {
         known = VRLayout.load().identities[id].owner != address(0)
             || Quality.state().waiting[id].removals != 0;
-        if (known) (offer,) = _offer(id);
+        if (known) {
+            (offer,) = _offer(id);
+            if (Quality.state().place[id] == 0) offer.eligible = false;
+        }
     }
 
     /// @dev The policy callback denotes an authenticated application, never a timer.
@@ -263,10 +268,10 @@ contract QualityQueueFacet is VRShared {
         }
         (Offer memory a,) = _offer(id);
         if (!a.eligible) {
-            delete w.complete;
-            delete w.fingerprint;
+            IQuality(address(this)).placeOffer(id, 0);
             return;
         }
+        IQuality(address(this)).placeOffer(id, a.principal);
         if (!a.exitPending) delete w.exit;
         bytes32 h = keccak256(
             abi.encode(a.generation, a.principal, a.bindingRef, a.consentDigest, a.lotsDigest)
@@ -284,20 +289,18 @@ contract QualityQueueFacet is VRShared {
         (bool seated,) = _seatIndex(id);
         if (!seated) {
             _cancelStanding(id);
-            delete s.waiting[id].fingerprint;
-            delete s.waiting[id].complete;
+            IQuality(address(this)).placeOffer(id, 0);
         }
     }
 
     function qualityQueue() external view returns (Queue memory queue) {
         Quality.State storage s = Quality.state();
         if (s.policy != address(0)) {
-            IQualityPolicy policy = IQualityPolicy(s.policy);
-            uint32 n = policy.liveCount();
+            uint32 n = uint32(s.places.length);
             require(n <= 20);
             queue.offers = new Offer[](n);
             for (uint32 i = 0; i < n; ++i) {
-                uint64 id = policy.liveIndexAt(i);
+                uint64 id = s.places[i];
                 (Offer memory a, bool excluded) = _offer(id);
                 (bool seated, uint256 index) = _seatIndex(id);
                 if (seated) {

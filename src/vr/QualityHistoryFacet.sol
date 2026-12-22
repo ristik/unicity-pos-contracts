@@ -46,6 +46,66 @@ interface IFrozenStake {
 }
 
 contract QualityHistoryFacet is VRShared {
+    error IndexFull();
+
+    function liveCount() external view returns (uint32) {
+        return uint32(Quality.state().places.length);
+    }
+
+    function liveIndexAt(uint32 i) external view returns (uint64) {
+        return Quality.state().places[i];
+    }
+
+    function isIndexed(uint64 id) external view returns (bool) {
+        return Quality.state().place[id] != 0;
+    }
+
+    /// @dev The caller checked the offer in full. Neither displacement nor
+    /// reclamation touches custody, consent, retirement or the frozen result.
+    function placeOffer(uint64 id, uint256 principal) external {
+        Quality.State storage s = Quality.state();
+        require(msg.sender == address(this) || (principal == 0 && msg.sender == s.policy));
+        VRLayout.VRStorage storage v = VRLayout.load();
+        if (principal == 0) {
+            delete s.waiting[id].complete;
+            delete s.waiting[id].fingerprint;
+            (bool seated,) = _seatIndex(id);
+            if (!seated && s.protectedBy[id] == 0) Quality.dropPlace(id);
+            return;
+        }
+        if (s.place[id] == 0 && s.places.length >= v.hookLimits.vMax) {
+            uint64 victim = 0;
+            for (uint256 i = 0; i < s.places.length; ++i) {
+                uint64 other = s.places[i];
+                if (s.protectedBy[other] != 0 || s.bid[other] >= principal) continue;
+                (bool seated,) = _seatIndex(other);
+                if (seated) continue;
+                if (
+                    victim == 0 || s.bid[other] < s.bid[victim]
+                        || (s.bid[other] == s.bid[victim]
+                            && s.waiting[other].complete.counter
+                                > s.waiting[victim].complete.counter)
+                ) victim = other;
+            }
+            if (victim == 0) revert IndexFull();
+            Quality.dropPlace(victim);
+        }
+        Quality.addPlace(id, principal);
+    }
+
+    /// @dev Keep an offered seat pinned through Ack and Boundary, including
+    /// a retirement while the reservation is unresolved.
+    function releaseOffers(bytes32 rid) external onlySelf {
+        Quality.State storage s = Quality.state();
+        for (uint256 i = s.places.length; i > 0; --i) {
+            uint64 id = s.places[i - 1];
+            if (s.protectedBy[id] == rid) delete s.protectedBy[id];
+            if (s.waiting[id].complete.counter != 0) continue;
+            (bool seated,) = _seatIndex(id);
+            if (!seated) Quality.dropPlace(id);
+        }
+    }
+
     function lastAssessment()
         external
         view
@@ -138,6 +198,9 @@ contract QualityHistoryFacet is VRShared {
         require(IQuality(address(this)).checkLimits(r));
         s.results[rid] = abi.encode(r);
         s.primaryDigest[rid] = VRCodec.membersDigest(primary);
+        for (uint256 i = 0; i < primary.length; ++i) {
+            s.protectedBy[primary[i].id] = rid;
+        }
     }
 
     function _other(bytes32 rid, VRLayout.Output storage o)
@@ -217,7 +280,12 @@ contract QualityHistoryFacet is VRShared {
             }
             for (uint256 i = 0; i < r.recovery.length; ++i) {
                 uint64 id = r.recovery[i].id;
+                if (r.departures[i] == 0 || r.departures[i] == uint8(Departure.AuthorizedRebinding))
+                {
+                    continue;
+                }
                 if (r.departures[i] == uint8(Departure.VoluntaryExit)) _cancelStanding(id);
+                if (r.departures[i] != uint8(Departure.HigherBid)) Quality.dropPlace(id);
                 if (r.departures[i] != uint8(Departure.PoorService)) continue;
                 Quality.Waiting storage w = s.waiting[id];
                 Offer memory a;

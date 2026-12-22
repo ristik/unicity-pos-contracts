@@ -201,6 +201,7 @@ contract VRStandingFacet is VRShared {
         address caller = $.standing.custody == address(0) ? $.activeModule : $.standing.custody;
         if (msg.sender != caller) revert NotSource();
         _cancelStanding(id);
+        if (Quality.state().policy != address(0)) IQuality(address(this)).refreshOffer(id);
     }
 
     function transferStandingOwner(uint64 id, address currentOwner, address newOwner)
@@ -212,6 +213,7 @@ contract VRStandingFacet is VRShared {
         if (msg.sender != $.standing.custody) revert NotSource();
         if ($.identities[id].owner != currentOwner || newOwner == address(0)) revert NotOwner();
         _cancelStanding(id);
+        if (Quality.state().policy != address(0)) IQuality(address(this)).refreshOffer(id);
         $.identities[id].owner = newOwner;
     }
 }

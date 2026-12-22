@@ -43,6 +43,7 @@ contract EligibilityReader {
         bytes32 origin,
         QualityEvidence calldata e
     ) external view returns (Decision memory d, Offer[] memory offers) {
+        // forge-lint: disable-next-line(unused-return)
         (,,,, Seat[] memory old) = vr.qualityAssignment();
         Queue memory q = vr.qualityQueue();
         // The registry supplies an incumbent's staged ref only after checking
@@ -67,11 +68,16 @@ contract EligibilityReader {
                             )
                         )
             ) {
+                // k is a seat index, bounded by the 16-seat profile.
+                // forge-lint: disable-start(unsafe-typecast)
                 changed |= uint16(1 << k);
                 if (!vr.sameAuthority(a.id, a.bindingRef)) rebound |= uint16(1 << k);
+                // forge-lint: disable-end(unsafe-typecast)
             }
             ++k;
         }
+        // The policy only consumes the decision.
+        // forge-lint: disable-start(unused-return)
         (d,) = engine.select(
             vr.qualityPolicy(),
             old,
@@ -83,6 +89,7 @@ contract EligibilityReader {
             changed,
             rebound
         );
+        // forge-lint: disable-end(unused-return)
         return (d, q.offers);
     }
 

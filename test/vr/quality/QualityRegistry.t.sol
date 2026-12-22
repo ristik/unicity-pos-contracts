@@ -143,6 +143,101 @@ contract QualityRepairPriorityTest is QualityRegistryBase {
 }
 
 contract QualityRegistryTest is QualityRegistryBase {
+    function _reapply(Joiner memory j) private {
+        DelegationRequest memory dr;
+        dr.id = j.id;
+        dr.generation = 1;
+        (dr.binding,, dr.delegationNonce) = election.delegation(j.id, 1);
+        dr.expiry = type(uint64).max;
+        bytes32 digest = election.delegationDigest(dr);
+        election.admitDelegation(dr, sign(j.ownerPk, digest), sign(j.evmPk, digest));
+    }
+
+    function test_unqualifiedLotsAndRetirementDoNotConsumeApplicantPlaces() public {
+        for (uint256 i = 0; i < 16; ++i) {
+            Joiner memory unqualified = i % 2 == 0 ? _joinPos(1) : _joinPosX(GENESIS_BOND, true);
+            assertFalse(election.isIndexed(unqualified.id));
+        }
+        assertEq(election.liveCount(), 4);
+        vm.prank(vm.addr(ownerPk(0)));
+        custody.requestRetirement(1);
+        assertTrue(election.isIndexed(1));
+        Joiner memory valid = _joinPos(GENESIS_BOND);
+        assertTrue(election.isIndexed(valid.id));
+        assertEq(quality.qualityQueue().offers.length, 5);
+        vm.prank(vm.addr(valid.ownerPk));
+        custody.requestRetirement(valid.id);
+        assertFalse(election.isIndexed(valid.id));
+        assertEq(election.liveCount(), 4);
+        assertEq(custody.generationLots(valid.id, 1).length, 1);
+    }
+
+    function joinEqual() external {
+        _joinPos(GENESIS_BOND);
+    }
+
+    function test_strictlyHigherBidDisplacesLatestMinimumWithoutMovingFunds() public {
+        Joiner memory last;
+        for (uint256 i = 0; i < 16; ++i) {
+            last = _joinPos(GENESIS_BOND);
+        }
+        (, Offer memory original) = quality.qualityOffer(last.id);
+        vm.expectRevert(ElectionStorage.IndexFull.selector);
+        this.joinEqual();
+        uint256 before = address(custody).balance;
+        uint256 lot = custody.generationLots(last.id, 1)[0];
+        Joiner memory higher = _joinPos(GENESIS_BOND + 1);
+        assertEq(address(custody).balance, before + GENESIS_BOND + 1);
+        assertEq(election.liveCount(), 20);
+        for (uint64 i = 1; i < last.id; ++i) {
+            assertTrue(election.isIndexed(i));
+        }
+        assertTrue(election.isIndexed(higher.id));
+        assertFalse(election.isIndexed(last.id));
+        (, Offer memory displaced) = quality.qualityOffer(last.id);
+        assertFalse(displaced.eligible);
+        assertEq(displaced.completeAt.counter, 0);
+        (,,, uint128 remaining,,,, uint32 refs,,,,,) = custody.lots(lot);
+        assertEq(remaining, GENESIS_BOND);
+        assertEq(refs, 0);
+        vm.prank(vm.addr(higher.ownerPk));
+        custody.requestRetirement(higher.id);
+        _reapply(last);
+        (, Offer memory renewed) = quality.qualityOffer(last.id);
+        assertTrue(renewed.eligible);
+        assertGt(renewed.completeAt.counter, original.completeAt.counter);
+        assertEq(custody.generationLots(last.id, 1)[0], lot);
+    }
+
+    function test_protectOpenAndPendingSeatsAgainstReplacement() public {
+        Joiner memory j = _joinPos(GENESIS_BOND);
+        evmPkOf[j.id] = j.evmPk;
+        _advance(600, 1200);
+        assertEq(consume(sample(gate())), VRC.ELECT_RESERVED);
+        bytes32 rid = vr.openOutput();
+        bytes32 assignment = election.result(rid).assignmentID;
+        for (uint256 i = 0; i < 15; ++i) {
+            _joinPos(GENESIS_BOND + 1);
+        }
+        _joinPos(GENESIS_BOND + 2);
+        assertTrue(election.isIndexed(j.id));
+        assertFalse(election.isIndexed(20));
+        assertEq(_publishResult2(rid), VRC.PUB_PUBLISHED);
+        _ackRecord(rid);
+        _vrApply(1);
+        _joinPos(GENESIS_BOND + 3);
+        assertTrue(election.isIndexed(j.id));
+        assertFalse(election.isIndexed(19));
+        assertEq(custody.assignmentPrincipal(assignment, j.id), GENESIS_BOND);
+        _boundaryRecord(rid, false);
+        _vrApplyAll();
+        assertEq(vr.committee().length, 5);
+        assertEq(election.liveCount(), 20);
+        for (uint64 i = 1; i <= 5; ++i) {
+            assertTrue(election.isIndexed(i));
+        }
+    }
+
     function test_failedLockConsumesOneAssessmentWithoutAnOutput() public {
         _joinPos(GENESIS_BOND);
         _advance(600, 1200);

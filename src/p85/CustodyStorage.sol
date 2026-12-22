@@ -227,6 +227,8 @@ abstract contract CustodyStorage is ReentrancyGuard {
 
     address public immutable FACTORY;
     bool internal genesisStarted;
+    // CustodyGenesis initializes the shared layout through delegatecall.
+    // forge-lint: disable-start(uninitialized-state)
     bool public initialized;
     bytes32 internal genesisAssignmentID;
     bytes32 public manifestHash;
@@ -243,6 +245,7 @@ abstract contract CustodyStorage is ReentrancyGuard {
     uint64 public nextStakingID;
     uint256 public nextLotID;
     bytes32 public lastAckedAssignment;
+    // forge-lint: disable-end(uninitialized-state)
     // forge-lint: disable-next-line(uninitialized-state)
     uint64 public recordCursor;
     // forge-lint: disable-next-line(uninitialized-state)
@@ -278,6 +281,8 @@ abstract contract CustodyStorage is ReentrancyGuard {
     bytes32 internal pendingAssignment;
     /// @dev The deployment-domain address of the exposure ids (design 3.8 change 3): the VR address on a validator-registry generation,
     /// zero (custody itself) otherwise. Appended last: no slot moves.
+    // Initialized by CustodyGenesis.
+    // forge-lint: disable-next-line(uninitialized-state)
     address internal deploymentDomain;
     /// @dev The member-level digest an exposure carries into an output and into the assignment digest, where it is not the lot list's
     /// (VT-04): a genesis exposure on a VR generation carries the VR genesis seat's digest, a recovery copy keeps its incumbent's. Zero: the

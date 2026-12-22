@@ -174,8 +174,8 @@ contract StakeCustody is CustodyStorage {
         if (p.lotCount >= limits.lMax) revert LotCapacity();
         bool first = p.openLots == 0;
         lotID = _newLot(id, msg.value);
-        if (first) IElectionPolicy(election).syncLiveIndex(id);
         if (deploymentDomain != address(this)) IQuality(deploymentDomain).refreshOffer(id);
+        else if (first) IElectionPolicy(election).syncLiveIndex(id);
         emit Bonded(id, p.generation, lotID, msg.value);
     }
 

@@ -92,6 +92,7 @@ contract CustodyIdentity is CustodyStorage {
         _requireRootKeyProof(key, digest, pop);
         bytes32 keyHash = _claimKey(key, id, ROLE_ROOT);
         p.stagedRootKeyHash = keyHash;
+        if (deploymentDomain != address(this)) IQuality(deploymentDomain).refreshOffer(id);
     }
 
     /// @notice The owner proposes a role tuple at the exact current role nonce. Every nominated
@@ -139,6 +140,8 @@ contract CustodyIdentity is CustodyStorage {
             p.owner != r.newOwner && deploymentDomain != address(this)
                 && VRStandingView.enabled(deploymentDomain)
         ) {
+            // The fixed registry verifies the old owner before custody switches roles.
+            // forge-lint: disable-next-line(reentrancy-no-eth)
             IVRStanding(deploymentDomain).transferStandingOwner(id, p.owner, r.newOwner);
         }
         p.owner = r.newOwner;

@@ -118,6 +118,11 @@ interface IQuality {
         returns (bool exists, QualityResult memory result);
     function prepared() external view returns (Gate memory gate);
     function refreshOffer(uint64 id) external;
+    function placeOffer(uint64 id, uint256 principal) external;
+    function releaseOffers(bytes32 rid) external;
+    function liveCount() external view returns (uint32);
+    function liveIndexAt(uint32 i) external view returns (uint64);
+    function isIndexed(uint64 id) external view returns (bool);
     function requestExit(uint64 id) external;
     function finishQuality(bytes32 rid) external;
     function updateQuality(bytes32 rid, bool recovered, uint64 epoch) external;
@@ -223,6 +228,11 @@ library Quality {
         mapping(bytes32 => bytes32) trHashes;
         mapping(bytes32 => bytes32) primaryDigest;
         mapping(bytes32 => Clock) acknowledged;
+        // Election capacity is independent of the number of funded positions.
+        uint64[] places;
+        mapping(uint64 => uint32) place;
+        mapping(uint64 => uint256) bid;
+        mapping(uint64 => bytes32) protectedBy;
     }
 
     function state() internal pure returns (State storage s) {
@@ -261,8 +271,37 @@ library Quality {
         return keccak256(abi.encode(keccak256("unicity.vr.queue.v1"), q));
     }
 
+    event LiveIndexChanged(uint64 indexed id, bool included);
+
+    function addPlace(uint64 id, uint256 principal) internal {
+        State storage s = state();
+        s.bid[id] = principal;
+        if (s.place[id] != 0) return;
+        s.places.push(id);
+        // forge-lint: disable-next-line(unsafe-typecast)
+        s.place[id] = uint32(s.places.length);
+        emit LiveIndexChanged(id, true);
+    }
+
+    function dropPlace(uint64 id) internal {
+        State storage s = state();
+        uint32 pos = s.place[id];
+        if (pos == 0) return;
+        uint64 last = s.places[s.places.length - 1];
+        s.places[pos - 1] = last;
+        s.place[last] = pos;
+        s.places.pop();
+        delete s.place[id];
+        delete s.bid[id];
+        delete s.waiting[id].complete;
+        delete s.waiting[id].fingerprint;
+        emit LiveIndexChanged(id, false);
+    }
+
     function next() internal returns (Position memory) {
         require(block.number <= type(uint64).max);
+        // The preceding check bounds the block number.
+        // forge-lint: disable-next-line(unsafe-typecast)
         return Position(uint64(block.number), ++state().counter);
     }
 }

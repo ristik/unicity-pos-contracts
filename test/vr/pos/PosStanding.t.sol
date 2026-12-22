@@ -197,6 +197,18 @@ contract PosStandingCompactTest is PosStandingFixture {
         assertEq(election.liveCount(), 20);
     }
 
+    function test_pausingUnseatedConsentReleasesOnlyThePlace() public {
+        _bondAndDelegate(0, GENESIS_BOND);
+        assertTrue(election.isIndexed(5));
+        uint256 before = address(custody).balance;
+        vm.prank(vm.addr(0x8000));
+        VRStandingFacet(VR_ADDR).pauseStandingBinding(5, 1, "");
+        assertFalse(election.isIndexed(5));
+        assertEq(election.liveCount(), 4);
+        assertEq(address(custody).balance, before);
+        assertEq(custody.generationLots(5, 1).length, 1);
+    }
+
     function test_coldStandingElectionWithSixteenSeatsAndFullIndex() public {
         _fillIndex();
         _advance(300, 500);

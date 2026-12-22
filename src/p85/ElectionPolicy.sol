@@ -254,9 +254,15 @@ abstract contract ElectionStorage {
     // forge-lint: disable-next-line(uninitialized-state)
     address internal registry;
     mapping(bytes32 => mapping(uint64 => bytes32)) public frozenStandingBinding;
+    // Set by initialize on the policy instance.
+    // forge-lint: disable-next-line(uninitialized-state)
     uint64 public emergencyRounds;
+    // Set by initialize on the policy instance.
+    // forge-lint: disable-next-line(uninitialized-state)
     uint64 public emergencySeconds;
 
+    // The publication delegate has no factory and uses address(0).
+    // forge-lint: disable-next-line(missing-zero-check)
     constructor(address factory_) {
         FACTORY = factory_;
     }
@@ -377,7 +383,7 @@ contract ElectionPolicy is ElectionStorage {
             s.bindingHash = _bindingHash(id, 1, s.binding);
             s.rootKeyHash = keccak256(g.rootKey);
             s.evmKeyHash = keccak256(g.evmKey);
-            _addIndex(id);
+            if (registry == address(0)) _addIndex(id);
         }
         emit Initialized(manifestHash_);
     }
@@ -463,12 +469,14 @@ contract ElectionPolicy is ElectionStorage {
         emit DelegationAdmitted(r.id, s.bindingHash, r.binding.operatorPayee, r.delegationNonce);
     }
 
-    /// @notice Custody-only: reconcile the bounded live index with custody's open-lot state.
+    /// @notice Standalone P85 indexes open lots. The governed registry
+    /// separately indexes incumbents and complete offers.
     function syncLiveIndex(uint64 id) external whenInitialized {
         if (msg.sender != address(custody)) revert NotCustody();
         // forge-lint: disable-start(unused-return)
         (,,,,,, uint32 openLots,,) = custody.positions(id);
         // forge-lint: disable-end(unused-return)
+        if (registry != address(0)) return;
         bool included = openLots != 0;
         bool present = _indexPosition[id] != 0;
         if (included && !present) {
@@ -557,6 +565,8 @@ contract ElectionPolicy is ElectionStorage {
 
     function activateQuality(uint64 p, uint64 t) external {
         if (msg.sender != registry) revert NotSystem();
+        // The gate reads the active policy after activation.
+        // forge-lint: disable-next-line(unused-return)
         IGovernance(address(policySource)).activateDue(p, t);
     }
 
@@ -694,7 +704,7 @@ contract ElectionPolicy is ElectionStorage {
             in_.rootEpoch = rootEpoch + 1;
             in_.evmEpoch = evmEpoch + 1;
         }
-        bytes32 roster;
+        bytes32 roster = 0;
         for (uint256 i = 0; i < chosen.length; ++i) {
             Cand memory c = chosen[i];
             in_.members[i] = ReserveMember(
@@ -740,6 +750,8 @@ contract ElectionPolicy is ElectionStorage {
         attemptProgress = p;
         attemptTime = t;
         lastAttemptResult = resultID;
+        // ElectionOpened below identifies the reservation.
+        // forge-lint: disable-next-line(missing-events-access-control)
         openResult = resultID;
         emit ElectionOpened(resultID, attempt, in_.assignmentID, digest, origin);
         if (roster != 0) this.publishStandingCandidate(resultID, roster);
@@ -933,15 +945,18 @@ contract ElectionPolicy is ElectionStorage {
     }
 
     function liveCount() external view returns (uint32) {
+        if (registry != address(0)) return IQuality(registry).liveCount();
         // forge-lint: disable-next-line(unsafe-typecast)
         return uint32(_index.length); // bounded by vMax, a uint32
     }
 
     function isIndexed(uint64 id) external view returns (bool) {
+        if (registry != address(0)) return IQuality(registry).isIndexed(id);
         return _indexPosition[id] != 0;
     }
 
     function liveIndexAt(uint32 i) external view returns (uint64) {
+        if (registry != address(0)) return IQuality(registry).liveIndexAt(i);
         return _index[i];
     }
 }
@@ -1079,6 +1094,7 @@ contract ElectionPublication is ElectionStorage {
     /// covers its committed weight, the result is marked lost (published or not): a primary that passes Prepare must not predate a slash.
     function coverageChanged(uint64 id) external whenInitialized {
         if (msg.sender != address(evidence)) revert NotEvidence();
+        if (registry != address(0)) IQuality(registry).placeOffer(id, 0);
         bytes32 resultID = openResult;
         if (resultID == bytes32(0) || _results[resultID].state != ResultState.Reserved) return;
         Frozen[] memory f = frozenMembers(resultID);
