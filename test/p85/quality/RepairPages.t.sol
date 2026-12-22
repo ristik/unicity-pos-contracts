@@ -96,4 +96,36 @@ contract RepairPagesTest is QualityBase {
         (,, e) = QualitySelection.reopen(work, 0, 0, 8);
         assertEq(e, 0);
     }
+
+    function test_sixFailedDeparturesFinishSeventyTwoTrials() public view {
+        // W=19, F=6. Alternate installed-only consent and live offers so
+        // adjacent silent members cannot reuse a failed trial. Each has
+        // 2+2+1 awards and a shrink, both with and without the proven cut.
+        Input memory x = sample(14, 17, false);
+        x.p.maxVotingStake = 2;
+        x.gate.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), x.p));
+        for (uint256 i; i < 5; ++i) {
+            x.old[i].principal = x.q.offers[i].principal = 2;
+            x.old[i].weight = x.old[i].rawWeight = 2;
+        }
+        x.e.collectorWeight = 19;
+        x.q.offers[14].principal = 3;
+        x.q.offers[15].principal = 2;
+        x.q.offers[2].eligible = false;
+        x.q.excluded = 4;
+        for (uint256 i = 5; i < 11; ++i) {
+            x.q.offers[i].eligible = i % 2 == 0;
+            x.e.rows[i] = QualityRow(0, 0, 1, 0, 1, 8, 0, 19, 8, 0);
+        }
+        uint176 work = 1;
+        for (uint256 i; i < 3; ++i) {
+            (Decision memory d, uint176 next, uint256 trials) = _page(x, work);
+            assertEq(uint8(d.mode), uint8(Mode.EmergencyRepair));
+            assertEq(trials, i == 2 ? 24 : 32);
+            assertEq(d.primary.length, 0);
+            assertEq(d.resume >> 112, i == 0 ? 96 : i == 1 ? 480 : 0);
+            assertEq(d.resume & 1, 1);
+            work = next;
+        }
+    }
 }
