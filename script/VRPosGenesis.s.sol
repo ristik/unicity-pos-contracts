@@ -32,7 +32,7 @@ import {
 /// domain of its exposure digests; the multisig is `GovernanceParams.AUTHORITY`. There is no composer: the PoA module's account is the
 /// adapter's. `script/vr-pos-genesis.sh` runs it and folds the state into an alloc.
 ///
-/// `pos` object: `bondUnit` (decimal base units of one weight unit; each identity bonds rawWeight x bondUnit), `treasury`, `rootNetwork`,
+/// `pos` object: `bondUnit` (decimal base units of one weight unit; governed identities supply full decimal principal), `treasury`, `rootNetwork`,
 /// `rootGenesis` (the root consensus identity the Evidence module verifies votes under), `assignmentId` (the genesis assignment id of the
 /// FULL shard configuration, which the roots close), `rewardFunding`, `rewardRate` (decimal base units), `cadenceRounds`, `cadenceSeconds`,
 /// and `genesisUcTime` from the B1 profile (Unix seconds).
@@ -275,6 +275,16 @@ contract VRPosGenesis is VRGenesis {
         c.rewardFunding = vm.parseJsonUint(json, ".pos.rewardFunding");
         c.hookCaller = ADAPTER;
         c.deployment = VR_ADDR;
+        bool governed = vm.keyExistsJson(json, ".qualityProfile");
+        if (governed) {
+            require(g.vMax > 8 && g.lMax == 1, "governed custody");
+            require(
+                vm.parseJsonUint(json, ".pos.emergencyRounds") == c.electionParams.cadenceRounds
+                    && vm.parseJsonUint(json, ".pos.emergencySeconds")
+                        == c.electionParams.cadenceSeconds,
+                "governed clocks"
+            );
+        }
         c.identities = new GenesisIdentity[](g.identities.length);
         for (uint256 i; i < g.identities.length; ++i) {
             ValidatorRegistry.GenesisIdentity memory gi = g.identities[i];
@@ -286,7 +296,11 @@ contract VRPosGenesis is VRGenesis {
                 rootNodeID: keccak256(bytes(gi.binding.rootNodeID)),
                 evmNodeID: keccak256(bytes(gi.binding.evmNodeID)),
                 operatorPayee: gi.binding.payee,
-                bond: uint256(gi.rawWeight) * unit
+                bond: governed
+                    ? vm.parseJsonUint(
+                        json, string.concat(".identities[", vm.toString(i), "].principal")
+                    )
+                    : uint256(gi.rawWeight) * unit
             });
         }
     }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
 
+import {Limits as VoteLimits} from "../p85/quality/Limits.sol";
+
 // Loops are bounded by the frozen ceilings: 16 committee members, 32 pending changes, 16 bound changes, 64 activations, 8 holders and
 // the hook's maxBatch (at most 32 records). Calls into modules are contained steps (design section 3.3), never bubbling.
 // forge-lint: disable-start(calls-loop, reentrancy-no-eth, unsafe-typecast)
@@ -216,6 +218,22 @@ contract ValidatorRegistry is VRShared {
             if (g.identities[i].rawWeight != 0) raw[k++] = g.identities[i].rawWeight;
         }
         uint256[] memory q = Quantize.quantize(raw);
+        if (
+            g.qualityProfile != 0 && meta.liabilityHolder != address(0) && g.vMax > 8 && g.lMax == 1
+        ) {
+            // The plan already clipped x. Conversion is idempotent on x and
+            // also caps the quantized votes. initializeQuality checks both
+            // projections against custody's full principal independently.
+            VoteLimits.Trial memory t;
+            t.n = members;
+            for (uint256 i = 0; i < members; ++i) {
+                t.units[i] = raw[i];
+            }
+            if (VoteLimits.convert(t) == 0) revert BadGenesis(10);
+            for (uint256 i = 0; i < members; ++i) {
+                q[i] = t.votes[i];
+            }
+        }
         Member[] memory ms = new Member[](members);
         k = 0;
         for (uint256 i = 0; i < n; ++i) {

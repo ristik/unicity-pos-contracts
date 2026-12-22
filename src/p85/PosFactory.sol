@@ -143,7 +143,16 @@ contract PosFactory {
             );
         }
         if (total + c.rewardFunding != msg.value) revert GenesisValueMismatch();
-        if (weight > Quantize.WEIGHT_CAP_B) revert GenesisWeightAboveCap();
+        // Compact VR custody converts the whole roster before committing exposures.
+        if (
+            weight > Quantize.WEIGHT_CAP_B
+                && !(c.deployment != address(0)
+                    && c.deployment != c.custody
+                    && c.limits.lMax == 1
+                    && c.limits.vMax > 8)
+        ) {
+            revert GenesisWeightAboveCap();
+        }
         CUSTODY.sealGenesis();
         REWARDS = new RewardPool{value: c.rewardFunding}(
             c.roots, c.custody, c.election, address(POLICY), c.genesis.assignmentID

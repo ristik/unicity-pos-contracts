@@ -72,7 +72,7 @@ abstract contract QualityRegistryBase is PosBase {
         uint64[] memory votes = new uint64[](genesisSize);
         for (uint256 i; i < genesisSize; ++i) {
             keys[i] = _rootKey(i);
-            votes[i] = uint64(_initialBond(i) / (100 * UCT));
+            votes[i] = vr.committee()[i].weight;
             evmPkOf[uint64(i + 1)] = evmPk(i);
         }
         roots.installEpoch(epoch, 1, false, 0, 1, 0, keys, votes);
@@ -727,5 +727,23 @@ contract QualityRegistryTest is QualityRegistryBase {
         assertEq(a.reason, 1);
         assertTrue(q.offers[0].exitPending && q.offers[0].eligible);
         assertGt(q.offers[0].exitAt.counter, 0);
+    }
+}
+
+contract UnequalGovernedGenesisTest is QualityRegistryBase {
+    constructor() {
+        genesisSize = 5;
+    }
+
+    function _initialBond(uint256 i) internal pure override returns (uint256) {
+        return (i < 3 ? 20000 : i == 3 ? 10001 : 9999) * 100 * UCT;
+    }
+
+    function test_governedUnequalGenesis() public view {
+        assertEq(address(custody).balance, 80000 * 100 * UCT);
+        for (uint256 i = 0; i < 5; ++i) {
+            assertEq(vr.committee()[i].weight, i < 3 ? 9999 : i == 3 ? 5000 : 4999);
+            assertEq(vr.committee()[i].rawWeight, _initialBond(i) / (100 * UCT));
+        }
     }
 }

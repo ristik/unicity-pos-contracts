@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
 
+import {Limits as VoteLimits} from "../p85/quality/Limits.sol";
+
 // Loops are bounded by the immutable V/L/R/batch ceilings validated by custody at genesis.
 // Fixed deployment modules are trusted; guard failures must revert the entire bounded operation.
 // forge-lint: disable-start(require-revert-in-loop, calls-loop, reentrancy-no-eth)
@@ -106,7 +108,8 @@ contract CustodyGenesis is CustodyStorage {
         uint256 weight = msg.value / bondUnit;
         if (
             owner == address(0) || withdrawal == address(0) || operatorPayee == address(0)
-                || weight == 0 || weight > WEIGHT_CAP_B || nextStakingID >= limits.vMax
+                || weight == 0 || weight > (_compact() ? type(uint64).max : WEIGHT_CAP_B)
+                || nextStakingID >= limits.vMax
         ) revert InvalidGenesis();
         uint64 id = ++nextStakingID;
         bytes32 rootHash = _claimKey(rootKey, id, ROLE_ROOT);
@@ -161,6 +164,19 @@ contract CustodyGenesis is CustodyStorage {
         if (!genesisStarted || initialized || nextStakingID == 0) revert NotInitialized();
         Assignment storage a = assignments[genesisAssignmentID];
         if (_compact()) {
+            // The one-lot principals are the input. Store both projections before
+            // folding the genesis commitments, keeping every funded lot intact.
+            uint256[] storage seats = _seats[genesisAssignmentID];
+            VoteLimits.Trial memory t;
+            t.n = seats.length;
+            if (t.n > 16) revert InvalidGenesis();
+            for (uint256 i = 0; i < t.n; ++i) {
+                t.units[i] = seats[i] >> 192;
+            }
+            if (VoteLimits.convert(t) == 0) revert InvalidGenesis();
+            for (uint256 i = 0; i < t.n; ++i) {
+                seats[i] = (seats[i] & type(uint128).max) | (t.votes[i] << 128) | (t.raw[i] << 192);
+            }
             _foldCompact(genesisAssignmentID, false);
         } else {
             a.exposureDigest = _digestExposures(a.exposureIDs);
