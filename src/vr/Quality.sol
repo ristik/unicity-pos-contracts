@@ -80,6 +80,7 @@ interface IModuleContext {
 interface IQuality {
     function sameAuthority(uint64 id, bytes32 ref) external view returns (bool);
     function scheduledBoundary() external view returns (bool);
+    function overdueFeasible() external view returns (bool);
     function nativeTrial() external view returns (Member[] memory, uint64[] memory, uint8[] memory);
     function changedModule() external;
     function initializeQuality(uint8 profile) external;

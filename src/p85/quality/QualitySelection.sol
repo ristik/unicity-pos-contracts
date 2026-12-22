@@ -322,11 +322,12 @@ library QualitySelection {
             s.result.departures = new uint8[](s.old.length);
             return;
         }
-        // Scheduled non-membership work can authorize an otherwise unchanged
-        // routine committee. The final feasibility and conversion checks still apply.
+        // A failed optional request stays pending. Independent scheduled work
+        // can still bind in Routine, subject to all final eligibility and limits checks.
         if (
             s.departures + s.arrivals == 0
-                && !((boundary || s.changed != 0) && s.result.mode == Mode.Routine && !s.requested)
+                && !(s.result.mode == Mode.Routine
+                    && (boundary || (s.changed != 0 && !s.requested)))
         ) {
             s.result.reason = s.requested ? Reason.Infeasible : Reason.NoChange;
             return;

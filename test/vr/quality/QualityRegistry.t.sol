@@ -40,7 +40,7 @@ abstract contract QualityRegistryBase is PosBase {
         return Limits(20, 1, 4, 32);
     }
 
-    function _vrGenesis() internal override returns (ValidatorRegistry.Genesis memory g) {
+    function _vrGenesis() internal virtual override returns (ValidatorRegistry.Genesis memory g) {
         g = super._vrGenesis();
         qualityFacets = g.qualityFacets;
     }
