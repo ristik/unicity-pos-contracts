@@ -197,7 +197,9 @@ contract PosLifecycleTest is PosBase {
         bytes32 slot = bytes32(uint256(keccak256(abi.encode(lotOf(gid(1)), CUSTODY_LOTS))) + 1);
         vm.store(address(custody), slot, bytes32(uint256(vm.load(address(custody), slot)) - 1));
         uint256 succeeded;
-        for (uint256 g = 20_000; g <= 220_000; g += 6_000) {
+        // The governed path also updates the offer through the registry
+        // facets. Sweep the original low budgets and the funded path.
+        for (uint256 g = 20_000; g <= 340_000; g += 6_000) {
             uint256 snap = vm.snapshotState();
             vm.prank(address(evidence));
             (bool ok,) = address(election).call{gas: g}(
