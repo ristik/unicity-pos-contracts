@@ -175,8 +175,8 @@ contract PoaElection is IPoaElection {
         );
     }
 
-    function maxElectionInterval() external pure returns (uint64) {
-        return MAX_ELECTION_INTERVAL;
+    function maxElectionInterval() external pure returns (uint64, uint64) {
+        return (MAX_ELECTION_INTERVAL, 0);
     }
 
     function liabilityHolder() external pure returns (address, bytes32) {

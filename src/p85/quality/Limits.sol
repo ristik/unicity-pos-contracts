@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: Apache-2.0
+pragma solidity 0.8.37;
+
+import {Mode, Classes, Seat, PolicySpec, Departure, InvalidSnapshot} from "./QualityTypes.sol";
+import {Service} from "./Service.sol";
+
+/// @notice Exact integer conversion and the joint O -> S -> O authorization.
+/// @dev Reuse the scratch arrays across rejected trials. No accepted state aliases them.
+library Limits {
+    struct Trial {
+        uint256 n;
+        uint256[16] units;
+        uint256[16] raw;
+        uint256[16] votes;
+        uint256[16] prior;
+        uint256[16] bit;
+    }
+
+    struct Base {
+        uint256 n;
+        uint256 total;
+        uint256 fault;
+        uint256 uncertain;
+        uint256 silent;
+        uint256 riskMask;
+        uint256 silentMask;
+        uint256 minSeats;
+        uint256 maxSeats;
+        Mode mode;
+        bool service;
+    }
+
+    /// @dev At most three values can exceed a feasible 1/4 ceiling at its
+    /// maximum. Remove the largest in turn: each removed term contributes c
+    /// to both sides, so (4-k)c <= sum(remaining). No binary search or rounding up.
+    function ceiling(uint256[16] memory x, uint256 n)
+        private
+        pure
+        returns (uint256 cap, uint256 total)
+    {
+        // Caller bounds n to [4,16]. Each value is in [1,2^64), so
+        // even the unclipped sum fits 68 bits. Iterate one word at a time.
+        uint256 first = 0;
+        uint256 second = 0;
+        uint256 third = 0;
+        assembly ("memory-safe") {
+            let end := add(x, shl(5, n))
+            for { let cursor := x } lt(cursor, end) { cursor := add(cursor, 32) } {
+                let v := mload(cursor)
+                if or(iszero(v), shr(64, v)) {
+                    total := 0
+                    break
+                }
+                total := add(total, v)
+                if gt(v, first) {
+                    third := second
+                    second := first
+                    first := v
+                    continue
+                }
+                if gt(v, second) {
+                    third := second
+                    second := v
+                    continue
+                }
+                if gt(v, third) { third := v }
+            }
+        }
+        if (total == 0 || total > type(uint64).max) return (0, 0);
+        unchecked {
+            if (first <= total / 4) return (first, total);
+            total -= first;
+            if (second <= total / 3) {
+                cap = total / 3;
+                return (cap, total + cap);
+            }
+            total -= second;
+            if (third <= total / 2) {
+                cap = total / 2;
+                return (cap, total + cap + cap);
+            }
+            cap = total - third;
+            return (cap, cap * 4);
+        }
+    }
+
+    function convert(Trial memory t) internal pure returns (uint256 total) {
+        uint256 n = t.n;
+        if (n < 4 || n > 16) return 0;
+        uint256 cap = 0;
+        (cap, total) = ceiling(t.units, n);
+        if (total == 0) return 0;
+        uint256 divisor = total <= 65536 ? 1 : (total - 1) / (65536 - n) + 1;
+        uint256[16] memory units = t.units;
+        uint256[16] memory raw = t.raw;
+        uint256[16] memory votes = t.votes;
+        // The three arrays have exactly 16 words. Keep all principal outside
+        // these buffers. The divisor is positive, including at the vote limit.
+        assembly ("memory-safe") {
+            let end := shl(5, n)
+            for { let i := 0 } lt(i, end) { i := add(i, 32) } {
+                let y := mload(add(units, i))
+                if gt(y, cap) { y := cap }
+                mstore(add(raw, i), y)
+                let z := div(y, divisor)
+                mstore(add(votes, i), add(z, iszero(z)))
+            }
+        }
+        if (divisor == 1) return total;
+        (cap, total) = ceiling(votes, n);
+        for (uint256 i = 0; i < n; ++i) {
+            if (votes[i] > cap) votes[i] = cap;
+        }
+    }
+
+    function load(Seat[] memory roster, PolicySpec memory p, Trial memory t)
+        internal
+        pure
+        returns (uint256 w)
+    {
+        t.n = roster.length;
+        // O and its exact return predate any newly active governance bounds.
+        if (t.n < 4 || t.n > 16) revert InvalidSnapshot();
+        uint64 last = 0;
+        for (uint256 i = 0; i < t.n; ++i) {
+            Seat memory a = roster[i];
+            if (a.id <= last || a.principal < p.minBond) revert InvalidSnapshot();
+            t.units[i] = a.principal / p.bondUnit;
+            last = a.id;
+        }
+        w = convert(t);
+        if (w == 0) revert InvalidSnapshot();
+        for (uint256 i = 0; i < t.n; ++i) {
+            if (t.raw[i] != roster[i].rawWeight || t.votes[i] != roster[i].weight) {
+                revert InvalidSnapshot();
+            }
+        }
+    }
+
+    function base(Seat[] memory old, PolicySpec memory p, Classes memory c, Mode mode, bool service)
+        internal
+        pure
+        returns (Base memory b)
+    {
+        b.n = old.length;
+        b.minSeats = p.minSeats;
+        b.maxSeats = p.maxSeats;
+        b.mode = mode;
+        b.service = service;
+        b.riskMask = c.poor | c.unmeasured;
+        b.silentMask = c.silent;
+        for (uint256 i = 0; i < b.n; ++i) {
+            uint256 w = old[i].weight;
+            b.total += w;
+            if (b.riskMask & (1 << i) != 0) b.uncertain += w;
+            if (b.silentMask & (1 << i) != 0) b.silent += w;
+        }
+        b.fault = (b.total - 1) / 3;
+        if (b.silent > b.fault) revert InvalidSnapshot();
+    }
+
+    function _distance(Base memory b, uint256 n) private pure returns (uint256) {
+        if (n < b.minSeats) return b.minSeats - n;
+        if (n > b.maxSeats) return n - b.maxSeats;
+        return 0;
+    }
+
+    function counts(Base memory b, uint256 n, uint256 d, uint256 a) internal pure returns (bool) {
+        if (n < 4 || n > 16) return false;
+        // Match registry admission. Only S must enter or approach the active range.
+        uint256 distance = _distance(b, n);
+        if (distance != 0 && distance >= _distance(b, b.n)) return false;
+        if (b.mode == Mode.Hold) return d == 0 && a == 0;
+        if (b.mode == Mode.EmergencyRepair) return d > 0 && a <= d;
+        uint256 r = (n < b.n ? n : b.n) / 4;
+        return d <= r && a <= r;
+    }
+
+    struct Tally {
+        uint256 oldOverlap;
+        uint256 newOverlap;
+        uint256 distance;
+        uint256 risk;
+        uint256 silent;
+        uint256 min;
+    }
+
+    /// @dev Widen before products. The sums fit uint256 because W and W_S <= 65536.
+    /// 'removed' uses O's index, including rebindings. A nonzero bit in t is a
+    /// surviving authority. The caller checks exact K and flags only a genuine
+    /// single service swap, never a rebinding or a governance departure.
+    // forge-lint: disable-start(divide-before-multiply)
+    function feasible(
+        Base memory b,
+        Trial memory t,
+        uint256 removed,
+        uint256 d,
+        uint256 a,
+        bool swap
+    ) internal pure returns (bool) {
+        if (!counts(b, t.n, d, a)) return false;
+        if (b.mode == Mode.EmergencyRepair && removed & ~b.silentMask != 0) return false;
+        uint256 w = convert(t);
+        if (w == 0) return false;
+        // F is explicitly floored before the margin comparisons. All tallies
+        // are sums over disjoint authorities, and the largest product is 2^32.
+        unchecked {
+            uint256 f = (w - 1) / 3;
+            Tally memory v;
+            v.min = w;
+            for (uint256 i = 0; i < t.n; ++i) {
+                uint256 vote = t.votes[i];
+                uint256 bit = t.bit[i];
+                if (vote < v.min) v.min = vote;
+                if (bit == 0 || b.riskMask & bit != 0) v.risk += vote;
+                if (bit == 0) continue;
+                uint256 prior = t.prior[i];
+                if (b.mode == Mode.Hold && vote != prior) return false;
+                if (t.n < b.n && b.fault * vote / prior > f) return false;
+                if (b.silentMask & bit != 0) v.silent += vote;
+                v.oldOverlap += prior;
+                v.newOverlap += vote;
+                uint256 x = prior * w;
+                uint256 y = vote * b.total;
+                v.distance += x > y ? x - y : y - x;
+            }
+            // With exact K=O the two overlaps exchange places, T is symmetric,
+            // and a shrinking return has floor(F_O*b_i^O/b_i^O) = F_O.
+            if (3 * v.oldOverlap <= 2 * b.total || 3 * v.newOverlap <= 2 * w) return false;
+            v.distance += (b.total - v.oldOverlap) * w + (w - v.newOverlap) * b.total;
+            uint256 product = w * b.total;
+            if (b.mode == Mode.Hold) return v.distance == 0;
+            if (b.mode == Mode.EmergencyRepair) {
+                uint256 residual = w * (b.fault - b.silent);
+                return 3 * v.distance < 2 * product && b.total * f > b.total * v.silent + residual
+                    && b.total * f >= b.total * v.risk + residual;
+            }
+            if (2 * v.distance > product) return false;
+            if (!b.service || (d == 0 && a == 0 && v.distance == 0)) return true;
+            if (v.risk <= v.min || v.risk + v.min <= f) return true;
+            return swap && d == 1 && a == 1 && b.uncertain >= b.fault && v.risk <= f
+                && b.total * f + w * b.uncertain >= b.total * v.risk + w * b.fault;
+        }
+    }
+
+    // forge-lint: disable-end(divide-before-multiply)
+    function same(Seat memory x, Seat memory y) internal pure returns (bool) {
+        return x.id == y.id && x.rootNodeWord == y.rootNodeWord && x.rootKeyHash == y.rootKeyHash
+            && x.evmNodeWord == y.evmNodeWord && x.evmKeyHash == y.evmKeyHash;
+    }
+
+    /// @notice Recheck the proposed PoS seats including exact return and authority changes.
+    /// Scheduled removals and mandatory bars must already have been resolved
+    /// into their certified reasons. Service selection derives those from Queue.
+    function check(
+        PolicySpec memory p,
+        Seat[] memory old,
+        Seat[] memory next,
+        Seat[] memory recovery,
+        Classes memory c,
+        Mode mode,
+        uint8[] memory why,
+        bool service
+    ) internal pure returns (bool) {
+        Service.validate(p);
+        if (
+            keccak256(abi.encode(old)) != keccak256(abi.encode(recovery))
+                || why.length != old.length
+        ) return false;
+        // Native PoS repair has no service evidence, entrants or voluntary departures.
+        if (!service && (mode != Mode.Routine || (c.healthy | c.poor | c.unmeasured) != 0)) {
+            return false;
+        }
+        if (
+            (c.healthy | c.poor | c.unmeasured) >> old.length != 0
+                || c.poor != (c.poorVotes | c.poorRoot | c.poorEvm) || c.silent & ~c.poor != 0
+                || c.poor & c.unmeasured != 0 || c.healthy & (c.poor | c.unmeasured) != 0
+        ) return false;
+        Trial memory t;
+        load(old, p, t);
+        load(next, p, t);
+        Base memory b = base(old, p, c, mode, service);
+        uint256 mask = 0;
+        uint256 d = 0;
+        uint256 servicePoor = 0;
+        bool swap = false;
+        bool rebind = false;
+        uint256 j = 0;
+        for (uint256 i = 0; i < old.length; ++i) {
+            while (j < next.length && next[j].id < old[i].id) ++j;
+            bool present = j < next.length && next[j].id == old[i].id;
+            if (present && same(old[i], next[j])) {
+                if (why[i] != 0) return false;
+                t.bit[j] = 1 << i;
+                t.prior[j] = old[i].weight;
+                continue;
+            }
+            if (
+                why[i] == 0 || why[i] > 7
+                    || present != (why[i] == uint8(Departure.AuthorizedRebinding))
+            ) {
+                return false;
+            }
+            if (!service && why[i] > uint8(Departure.GovernanceRemoval)) return false;
+            if (present) rebind = true;
+            if (why[i] == uint8(Departure.PoorService)) {
+                if (!service || c.poor & (1 << i) == 0) return false;
+                if (c.silent & (1 << i) == 0 && ++servicePoor > p.otherPoorMax) return false;
+                swap = true;
+            }
+            if (why[i] == uint8(Departure.VoluntaryExit) && c.poor & (1 << i) != 0) return false;
+            if (why[i] == uint8(Departure.HigherBid) && c.healthy & (1 << i) == 0) return false;
+            if (mode == Mode.EmergencyRepair && why[i] > uint8(Departure.PoorService)) {
+                return false;
+            }
+            mask |= 1 << i;
+            ++d;
+        }
+        uint256 a = next.length + d - old.length;
+        if (!service && a != 0) return false;
+        return feasible(b, t, mask, d, a, swap && !rebind);
+    }
+}

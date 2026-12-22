@@ -11,7 +11,7 @@ import {VRChanges} from "./VRChanges.sol";
 import {VRLayout} from "./VRLayout.sol";
 import {NodeId} from "./NodeId.sol";
 import {StandingConsent} from "./StandingConsent.sol";
-import {Member, Registration, IElectionModule, IVRSteps} from "./VRTypes.sol";
+import {Member, Registration, IElectionModule, IVRSteps, IVRRecordSource} from "./VRTypes.sol";
 import {Quantize} from "../p85/Quantize.sol";
 import {Continuity} from "../p85/Continuity.sol";
 
@@ -238,12 +238,21 @@ abstract contract VRShared {
         return false;
     }
 
-    function _noteWork(uint64 p) internal {
+    function _noteWork(uint64 p, uint64 t) internal {
         VRLayout.Watch storage w = VRLayout.load().watch;
         if (!w.workPending) {
             w.workPending = true;
             w.workSince = p;
+            VRLayout.load().clock.workSinceTime = t;
         }
+    }
+
+    /// @dev Fold each attempt and ordinary Ack into the certified anchors. A recovery keeps the
+    /// attempt but does not count as a new rotation. A late import must not move either axis back.
+    function _noteElection(uint64 p, uint64 t) internal {
+        VRLayout.ElectionClock storage c = VRLayout.load().clock;
+        if (p > c.progress) c.progress = p;
+        if (t > c.ucTime) c.ucTime = t;
     }
 
     /// @dev FORCE_DEADLINE and the stall deadline: maxElectionInterval + 2 * LIFETIME.
@@ -258,6 +267,7 @@ abstract contract VRShared {
         if (w.workPending && !w.actionWork && !_hasBoundaryWork()) {
             w.workPending = false;
             w.workSince = 0;
+            VRLayout.load().clock.workSinceTime = 0;
         }
     }
 
@@ -265,9 +275,10 @@ abstract contract VRShared {
         VRLayout.Watch storage w = VRLayout.load().watch;
         w.actionWork = false;
         w.workPending = false;
+        w.workSince = 0;
+        VRLayout.load().clock.workSinceTime = 0;
         if (_hasBoundaryWork()) {
-            w.workPending = true;
-            w.workSince = w.cachedProgress;
+            _noteWork(w.cachedProgress, IVRRecordSource(VRC.SEAL_REGISTRY).ucTime());
         }
     }
 
@@ -508,9 +519,11 @@ abstract contract VRShared {
             m.gasBounds[i] = uint64(w[i]);
         }
         bits[0] = 64;
-        (ok, w) = _getter(module, IElectionModule.maxElectionInterval.selector, 1, bits);
-        if (!ok) return (VRChanges.BAD_METADATA, m);
+        bits[1] = 64;
+        (ok, w) = _getter(module, IElectionModule.maxElectionInterval.selector, 2, bits);
+        if (!ok || w[0] > type(uint64).max - 2 * VRC.LIFETIME) return (VRChanges.BAD_METADATA, m);
         m.maxElectionInterval = uint64(w[0]);
+        m.maxElectionSeconds = uint64(w[1]);
         if (m.capabilities & VRC.CAP_LIABILITY_HOLDER != 0) {
             bits[0] = 160;
             bits[1] = 256;

@@ -217,7 +217,13 @@ contract VRVectorsTest is Test {
                 } else if (_is(ops[i], "codec.void")) {
                     got = h.void_(r);
                 } else if (_is(ops[i], "codec.metadata")) {
-                    got = _starts(name, "gasBounds") ? h.metadata(r, 8, 64) : h.metadata(r, 1, 32);
+                    if (_starts(name, "election interval")) {
+                        got = h.metadata(r, 2, 64);
+                    } else {
+                        got = _starts(name, "gasBounds")
+                            ? h.metadata(r, 8, 64)
+                            : h.metadata(r, 1, 32);
+                    }
                 } else {
                     revert(string.concat("unconsumed op ", ops[i]));
                 }
@@ -225,7 +231,7 @@ contract VRVectorsTest is Test {
             }
             ++n;
         }
-        assertEq(n, 55, "codec.* vector count");
+        assertEq(n, 58, "codec.* vector count");
     }
 
     function _contextVector(string memory json, uint256 i, string memory name) internal view {
