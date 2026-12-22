@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {VRGovernanceFacetPos} from "../../../src/vr/pos/build/VRGovernanceFacetPos.sol";
+import {CustodyStorage} from "../../../src/p85/CustodyStorage.sol";
 import {ElectionStorage} from "../../../src/p85/ElectionPolicy.sol";
 import {PosBase} from "../pos/PosBase.sol";
 import {ValidatorRegistry} from "../../../src/vr/ValidatorRegistry.sol";
@@ -23,6 +24,7 @@ import {
     Limits,
     RecordKind,
     RecoveryAckData,
+    HolderRetirementData,
     BoundaryData,
     DelegationRequest
 } from "../../../src/p85/P85Types.sol";
@@ -40,7 +42,7 @@ abstract contract QualityRegistryBase is PosBase {
         return Limits(20, 1, 4, 32);
     }
 
-    function _vrGenesis() internal override returns (ValidatorRegistry.Genesis memory g) {
+    function _vrGenesis() internal virtual override returns (ValidatorRegistry.Genesis memory g) {
         g = super._vrGenesis();
         qualityFacets = g.qualityFacets;
     }
@@ -745,5 +747,94 @@ contract UnequalGovernedGenesisTest is QualityRegistryBase {
             assertEq(vr.committee()[i].weight, i < 3 ? 9999 : i == 3 ? 5000 : 4999);
             assertEq(vr.committee()[i].rawWeight, _initialBond(i) / (100 * UCT));
         }
+    }
+}
+
+contract ClippedGovernedGenesisTest is QualityRegistryBase {
+    constructor() {
+        genesisSize = 5;
+        genesisEvmEpoch = 0;
+    }
+
+    function _initialBond(uint256 i) internal pure override returns (uint256) {
+        if (i == 0) return 30000 * 100 * UCT + 17 * UCT;
+        return 15000 * 100 * UCT;
+    }
+
+    function _vrGenesis() internal override returns (ValidatorRegistry.Genesis memory g) {
+        g = super._vrGenesis();
+        // The plan clips the first seat to one quarter of 80,000 raw units.
+        // Custody independently derives both projections from the full lot.
+        g.identities[0].rawWeight = 20000;
+    }
+
+    function test_clippedGenesisLotSurvivesFirstBoundaryAndRetirement() public {
+        (bytes32 initial, uint64 root, uint64 shard,, Seat[] memory seats) =
+            quality.qualityAssignment();
+        assertEq(initial, GENESIS_ASSIGNMENT);
+        assertEq(root, 1);
+        assertEq(shard, 0);
+        assertEq(seats.length, 5);
+        for (uint256 i = 0; i < seats.length; ++i) {
+            Seat memory seat = seats[i];
+            assertEq(seat.id, i + 1);
+            assertEq(seat.principal, _initialBond(i));
+            assertEq(custody.assignmentPrincipal(initial, seat.id), _initialBond(i));
+            assertEq(seat.rawWeight, i == 0 ? 20000 : 15000);
+            assertEq(seat.weight, i == 0 ? 10000 : 7500);
+        }
+
+        // A minimum-weight replacement fits the routine risk budget.
+        Joiner memory j = _joinPos(15000 * 100 * UCT);
+        evmPkOf[j.id] = j.evmPk;
+        vm.prank(vm.addr(ownerPk(0)));
+        custody.requestRetirement(1);
+        _advance(600, 1200);
+        roots.prepareQuality(ORIGIN, 1, 0);
+        assertEq(consume(sample(gate())), VRC.ELECT_RESERVED);
+        bytes32 rid = vr.openOutput();
+        assertEq(_publishResult2(rid), VRC.PUB_PUBLISHED);
+        _ackRecord(rid);
+        pushRecord(RecordKind.Boundary, abi.encode(BoundaryData(rid, 2, 2, 1, 5000, false, 0)));
+        _vrApplyAll();
+        (bytes32 next, uint64 nextRoot, uint64 nextShard,,) = quality.qualityAssignment();
+        assertEq(next, election.result(rid).assignmentID);
+        assertEq(nextRoot, 2);
+        assertEq(nextShard, 1);
+        assertEq(asg(next).evmEpoch, 1);
+        assertEq(custody.assignmentPrincipal(next, j.id), 15000 * 100 * UCT);
+
+        pushRecord(RecordKind.Closure, closureData(initial, 150, "genesis"));
+        _vrApplyAll();
+        _anchorIfClosed(initial, "genesis");
+        assertEq(custody.liveExposures(1, 1), 0);
+        _advance(400, 400);
+        pushRecord(
+            RecordKind.HolderRetirement,
+            abi.encode(HolderRetirementData(0, 1, 1, custody.exposureChain(1, 1)))
+        );
+        _vrApplyAll();
+        _claimGenesisLot();
+    }
+
+    function _claimGenesisLot() private {
+        uint256 lot = lotOf(1);
+        LotV memory l = lotv(lot);
+        assertEq(l.remaining, _initialBond(0));
+        address wd = vm.addr(wdPk(0));
+        _advance(l.holdRetirement, l.timeFloor - 1);
+        vm.expectRevert(CustodyStorage.RoundGateNotMet.selector);
+        matureOne(lot);
+        _advance(1, 0);
+        vm.expectRevert(CustodyStorage.TimeGateNotMet.selector);
+        matureOne(lot);
+        _advance(0, 1);
+        matureOne(lot);
+        assertEq(custody.credit(wd), l.remaining);
+        uint256 beforeBalance = wd.balance;
+        vm.prank(wd);
+        custody.claim(l.remaining, wd);
+        assertEq(wd.balance - beforeBalance, l.remaining);
+        assertEq(custody.credit(wd), 0);
     }
 }
