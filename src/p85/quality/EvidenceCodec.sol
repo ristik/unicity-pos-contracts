@@ -94,9 +94,9 @@ library EvidenceCodec {
         }
         // The host authenticates the assignment preimages. Bound its installed
         // weights even for a previous context with a different committee size.
-        uint256 total;
+        uint256 total = 0;
         if (scope.seats.length != e.n) revert InvalidEvidence();
-        for (uint256 i; i < e.n; ++i) {
+        for (uint256 i = 0; i < e.n; ++i) {
             Seat memory seat = scope.seats[i];
             if (seat.weight == 0 || seat.id == 0 || (i > 0 && scope.seats[i - 1].id >= seat.id)) {
                 revert InvalidEvidence();
