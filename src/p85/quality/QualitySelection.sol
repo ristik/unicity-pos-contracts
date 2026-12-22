@@ -257,14 +257,28 @@ library QualitySelection {
         return true;
     }
 
+    /// Queue order decides who wins. Once an unused bid fails every
+    /// award, other bids with identical units and cap status give exactly
+    /// the same tallies for this departure. A successful trial resets this
+    /// cache before considering the next departure or vacancy.
+    function _withBid(State memory s, uint256 i, Departure why) private pure returns (bool) {
+        uint256 previous = 0;
+        for (uint256 k = 0; k < s.applicants; ++k) {
+            uint256 j = s.rank[k];
+            if (s.members & (1 << j) != 0) continue;
+            uint256 profile = (s.maximum[j] << 1) | ((s.capped >> j) & 1);
+            if (profile == previous) continue;
+            previous = profile;
+            s.requested = true;
+            if (_attempt(s, i, j, why)) return true;
+        }
+        return false;
+    }
+
     function _depart(State memory s, uint256 i, Departure why) private pure returns (bool) {
         if (i == s.old.length || s.departed & (1 << i) != 0) return false;
         s.requested = true;
-        for (uint256 k = 0; k < s.applicants; ++k) {
-            uint256 j = s.rank[k];
-            if (s.members & (1 << j) == 0 && _attempt(s, i, j, why)) return true;
-        }
-        return _attempt(s, i, s.q.offers.length, why);
+        return _withBid(s, i, why) || _attempt(s, i, s.q.offers.length, why);
     }
 
     function _ordered(State memory s, uint256 todo, Departure why) private pure {
@@ -332,17 +346,7 @@ library QualitySelection {
             s.result.departures[i] = uint8(Departure.AuthorizedRebinding);
         }
         while (s.old.length - s.departures + s.arrivals < s.base.maxSeats) {
-            bool filled = false;
-            for (uint256 k = 0; k < s.applicants; ++k) {
-                uint256 j = s.rank[k];
-                if (s.members & (1 << j) != 0) continue;
-                s.requested = true;
-                if (_attempt(s, s.old.length, j, Departure.Retained)) {
-                    filled = true;
-                    break;
-                }
-            }
-            if (!filled) return;
+            if (!_withBid(s, s.old.length, Departure.Retained)) return;
         }
         if ((c.poor | s.exits | s.paused) & ~s.departed != 0) return;
         for (uint256 k = 0; k < s.applicants; ++k) {
