@@ -5,6 +5,31 @@ import {VRBase} from "./VRBase.sol";
 import {MockModule} from "./VRMocks.sol";
 import {VRC} from "../../src/vr/VRConstants.sol";
 
+contract TiedRemovalClockTest is VRBase {
+    function test_firstOverdueFeasibleBeatsEarlierIdAtEqualProgress() public {
+        module = new MockModule(POA_TAG);
+        vm.mockCall(
+            address(module),
+            abi.encodeWithSelector(module.maxElectionInterval.selector),
+            abi.encode(uint64(600), uint64(1200))
+        );
+        _setUpVR(7, 1, 7, 16);
+        vm.clearMockedCalls();
+        uint64 later = _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(3)));
+        uint64 earlier = _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(5)));
+        _passDelays();
+        vr.execute(earlier);
+        _advance(0, 1);
+        vr.execute(later);
+        assertEq(vr.change(earlier).scheduledAt, vr.change(later).scheduledAt);
+        _advance(vr.activeModule().stallDeadline + 1, 1199);
+        assertEq(_elect(), VRC.ELECT_RESERVED);
+        assertEq(vr.health(), VRC.STALLED);
+        assertEq(_changeState(earlier), VRC.CH_BOUND, "overdue removal must be bound");
+        assertEq(_changeState(later), VRC.CH_SCHEDULED);
+    }
+}
+
 contract VRRepairClocksTest is VRBase {
     function setUp() public {
         module = new MockModule(POA_TAG);

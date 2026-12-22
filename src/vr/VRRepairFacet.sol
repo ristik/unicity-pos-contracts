@@ -226,32 +226,34 @@ contract VRRepairFacet is VRShared {
         uint64 p,
         uint64 t
     ) private view returns (bool found, uint256 best) {
-        uint256 oldestFeasible = type(uint256).max;
-        if (nc > 0 && c[0].feasible) oldestFeasible = 0;
-        bool mandatory = oldestFeasible == 0
-            && _overdue(p, t, c[0].scheduledAt, VRLayout.load().scheduledTime[c[0].changeId]);
+        // The feasible prefix is ordered by (progress, change ID). UC time
+        // can advance at tied progress, so the first overdue member may be
+        // later in this prefix. Preserve the normal ranking after filtering.
+        uint256 mandatory = 0;
+        for (uint256 i = 0; i < nc && c[i].feasible; ++i) {
+            if (_overdue(p, t, c[i].scheduledAt, VRLayout.load().scheduledTime[c[i].changeId])) {
+                mandatory = 1 << i;
+                break;
+            }
+        }
         uint256 o = snap.o.length;
         for (uint256 mask = 0; mask < (1 << nc); ++mask) {
-            if (mandatory && mask & 1 == 0) continue;
+            if (mask & mandatory != mandatory) continue;
             if (mask == 0 && dueWork == 0) continue;
             if (!_passesWithout(snap, _maskIds(c, nc, mask))) continue;
-            if (!found || _ranksBefore(c, nc, mask, best, oldestFeasible, mandatory, o)) {
+            if (!found || _ranksBefore(c, nc, mask, best, o)) {
                 best = mask;
                 found = true;
             }
         }
     }
 
-    function _ranksBefore(
-        FrCandidate[] memory c,
-        uint256 nc,
-        uint256 a,
-        uint256 b,
-        uint256 oldestFeasible,
-        bool mandatory,
-        uint256 o
-    ) private view returns (bool) {
-        if (!mandatory && oldestFeasible == 0) {
+    function _ranksBefore(FrCandidate[] memory c, uint256 nc, uint256 a, uint256 b, uint256 o)
+        private
+        view
+        returns (bool)
+    {
+        if (nc != 0 && c[0].feasible) {
             bool ia = a & 1 != 0;
             bool ib = b & 1 != 0;
             if (ia != ib) return ia;
