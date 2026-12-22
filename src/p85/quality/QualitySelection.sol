@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: Apache-2.0
+pragma solidity 0.8.37;
+
+import {
+    Clock,
+    PolicySpec,
+    Gate,
+    QualityEvidence,
+    Seat,
+    Offer,
+    Position,
+    Queue,
+    ChangeRef,
+    Classes,
+    Mode,
+    Departure,
+    Decision,
+    Reason,
+    Pick,
+    InvalidSnapshot
+} from "./QualityTypes.sol";
+import {Service} from "./Service.sol";
+import {Limits} from "./Limits.sol";
+
+/// @notice One service evaluation. The authenticated gate and queue are inputs,
+/// never reread during selection. Every candidate is measured against O.
+library QualitySelection {
+    struct State {
+        Queue q;
+        Seat[] old;
+        Limits.Base base;
+        Limits.Trial trial;
+        Decision result;
+        uint256[20] units;
+        uint256[20] oldBit;
+        uint256[20] oldVote;
+        uint256[16] index;
+        uint256[20] rank;
+        uint256 applicants;
+        uint256 members; // offer bits
+        uint256 departed; // O bits
+        uint256 governance;
+        uint256 exits;
+        uint256 departures;
+        uint256 arrivals;
+        uint256 trials;
+        bool requested;
+    }
+
+    function _pos(Position memory a) private pure returns (uint256) {
+        return (uint256(a.blockNumber) << 32) | a.transactionIndex;
+    }
+
+    function _better(Offer memory a, Offer memory b) private pure returns (bool) {
+        if (a.principal != b.principal) return a.principal > b.principal;
+        if (_pos(a.completeAt) != _pos(b.completeAt)) {
+            return _pos(a.completeAt) < _pos(b.completeAt);
+        }
+        return a.id < b.id;
+    }
+
+    function _oldIndex(Seat[] memory old, uint64 id) private pure returns (uint256) {
+        for (uint256 i = 0; i < old.length; ++i) {
+            if (old[i].id == id) return i;
+        }
+        return old.length;
+    }
+
+    function _prepare(State memory s, PolicySpec memory p, Clock memory nowClock) private pure {
+        Queue memory q = s.q;
+        if (
+            q.offers.length > p.maxOffers || q.removals.length > 4
+                || (q.excluded | q.underbonded) >> s.old.length != 0
+        ) revert InvalidSnapshot();
+        uint256 k = 0;
+        for (uint256 j = 0; j < q.offers.length; ++j) {
+            Offer memory o = q.offers[j];
+            if (o.id == 0 || (j != 0 && o.id <= q.offers[j - 1].id)) revert InvalidSnapshot();
+            s.units[j] = o.principal / p.bondUnit;
+            if (k < s.old.length && o.id == s.old[k].id) {
+                Seat memory prior = s.old[k];
+                if (
+                    o.generation != prior.generation
+                        || o.bindingRef
+                            != keccak256(
+                                abi.encode(
+                                    prior.rootNodeWord,
+                                    prior.rootKeyHash,
+                                    prior.evmNodeWord,
+                                    prior.evmKeyHash,
+                                    prior.payee
+                                )
+                            )
+                ) revert InvalidSnapshot();
+                uint256 bit = 1 << k;
+                s.index[k] = j;
+                s.oldBit[j] = bit;
+                s.oldVote[j] = s.old[k].weight;
+                s.members |= 1 << j;
+                if (o.exitPending) s.exits |= bit;
+                // A pending exit by itself preserves incumbent eligibility and consent.
+                if (
+                    (q.excluded | q.underbonded) & bit == 0
+                        && (!o.eligible || o.principal < p.minBond || s.units[j] == 0)
+                ) revert InvalidSnapshot();
+                ++k;
+            } else if (Service.eligible(o, nowClock, p)) {
+                uint256 i = s.applicants++;
+                while (i > 0 && _better(o, q.offers[s.rank[i - 1]])) {
+                    s.rank[i] = s.rank[i - 1];
+                    --i;
+                }
+                s.rank[i] = j;
+            }
+        }
+        if (k != s.old.length) revert InvalidSnapshot();
+        for (uint256 i = 0; i < q.removals.length; ++i) {
+            ChangeRef memory r = q.removals[i];
+            if (
+                r.changeId == 0 || r.id == 0 || r.scheduledAt > nowClock.progress
+                    || r.scheduledTime > nowClock.ucTime
+            ) revert InvalidSnapshot();
+            if (i != 0) {
+                ChangeRef memory prev = q.removals[i - 1];
+                if (
+                    r.scheduledAt < prev.scheduledAt
+                        || (r.scheduledAt == prev.scheduledAt && r.changeId <= prev.changeId)
+                ) revert InvalidSnapshot();
+            }
+            for (uint256 j = 0; j < i; ++j) {
+                if (q.removals[j].changeId == r.changeId) revert InvalidSnapshot();
+            }
+            uint256 idx = _oldIndex(s.old, r.id);
+            if (idx < k) s.governance |= 1 << idx;
+        }
+    }
+
+    function _reason(State memory s, uint256 bit, Departure why) private pure returns (Departure) {
+        if (s.q.excluded & bit != 0) return Departure.EvidenceExclusion;
+        if (s.q.underbonded & bit != 0) return Departure.BondIneligible;
+        if (s.governance & bit != 0) return Departure.GovernanceRemoval;
+        return why;
+    }
+
+    function _test(
+        State memory s,
+        uint256 members,
+        uint256 departed,
+        uint256 d,
+        uint256 a,
+        bool swap
+    ) private pure returns (bool) {
+        ++s.trials;
+        if (!Limits.counts(s.base, s.old.length - d + a, d, a)) return false;
+        Limits.Trial memory t = s.trial;
+        uint256 n = 0;
+        for (uint256 j = 0; members != 0; ++j) {
+            if (members & 1 != 0) {
+                t.units[n] = s.units[j];
+                t.bit[n] = s.oldBit[j];
+                t.prior[n] = s.oldVote[j];
+                ++n;
+            }
+            members >>= 1;
+        }
+        t.n = n;
+        return Limits.feasible(s.base, t, departed, d, a, swap);
+    }
+
+    /// @dev The sentinel old.length means growth, offers.length means removal alone.
+    function _attempt(State memory s, uint256 i, uint256 j, Departure why)
+        private
+        pure
+        returns (bool)
+    {
+        bool remove = i < s.old.length;
+        bool add = j < s.q.offers.length;
+        uint256 members = s.members;
+        uint256 departed = s.departed;
+        uint256 d = s.departures;
+        uint256 a = s.arrivals;
+        if (remove) {
+            members &= ~(1 << s.index[i]);
+            departed |= 1 << i;
+            ++d;
+            why = _reason(s, 1 << i, why);
+        }
+        if (add) {
+            members |= 1 << j;
+            ++a;
+        }
+        if (!_test(s, members, departed, d, a, why == Departure.PoorService)) return false;
+        s.members = members;
+        s.departed = departed;
+        s.departures = d;
+        s.arrivals = a;
+        if (remove) s.result.departures[i] = uint8(why);
+        return true;
+    }
+
+    function _depart(State memory s, uint256 i, Departure why) private pure returns (bool) {
+        if (i == s.old.length || s.departed & (1 << i) != 0) return false;
+        s.requested = true;
+        for (uint256 k = 0; k < s.applicants; ++k) {
+            uint256 j = s.rank[k];
+            if (s.members & (1 << j) == 0 && _attempt(s, i, j, why)) return true;
+        }
+        return _attempt(s, i, s.q.offers.length, why);
+    }
+
+    function _ordered(State memory s, uint256 todo, Departure why) private pure {
+        while (todo != 0) {
+            uint256 best = s.old.length;
+            uint256 priority = 0;
+            for (uint256 i = 0; i < s.old.length; ++i) {
+                if (todo & (1 << i) == 0) continue;
+                uint256 score = why == Departure.VoluntaryExit
+                    ? type(uint256).max - _pos(s.q.offers[s.index[i]].exitAt)
+                    : s.old[i].weight;
+                if (score > priority) {
+                    best = i;
+                    priority = score;
+                }
+            }
+            _depart(s, best, why);
+            todo &= ~(1 << best);
+        }
+    }
+
+    function _routine(State memory s) private pure {
+        Classes memory c = s.result.classes;
+        uint256 poor = c.poor & ~c.silent & ~s.departed;
+        uint256 two =
+            (c.poorRoot & c.poorVotes) | (c.poorRoot & c.poorEvm) | (c.poorVotes & c.poorEvm);
+        uint256 three = c.poorRoot & c.poorEvm & c.poorVotes;
+        for (uint256 level = 3; level > 0 && poor != 0; --level) {
+            uint256 group = poor & (level == 3 ? three : level == 2 ? two : poor);
+            poor &= ~group;
+            for (uint256 i = 0; group != 0; ++i) {
+                if (group & 1 != 0 && _depart(s, i, Departure.PoorService)) {
+                    poor = 0;
+                    break;
+                }
+                group >>= 1;
+            }
+        }
+        _ordered(s, s.exits & ~c.poor & ~s.departed, Departure.VoluntaryExit);
+        while (s.old.length - s.departures + s.arrivals < s.base.maxSeats) {
+            bool filled = false;
+            for (uint256 k = 0; k < s.applicants; ++k) {
+                uint256 j = s.rank[k];
+                if (s.members & (1 << j) != 0) continue;
+                s.requested = true;
+                if (_attempt(s, s.old.length, j, Departure.Retained)) {
+                    filled = true;
+                    break;
+                }
+            }
+            if (!filled) return;
+        }
+        if ((c.poor | s.exits) & ~s.departed != 0) return;
+        for (uint256 k = 0; k < s.applicants; ++k) {
+            uint256 j = s.rank[k];
+            if (s.members & (1 << j) != 0) continue;
+            uint256 lowest = s.old.length;
+            uint256 least = type(uint256).max;
+            for (uint256 i = 0; i < s.old.length; ++i) {
+                if ((c.healthy & ~s.departed) & (1 << i) == 0) continue;
+                uint256 principal = s.q.offers[s.index[i]].principal;
+                if (principal <= least) {
+                    lowest = i;
+                    least = principal;
+                }
+            }
+            if (lowest == s.old.length || s.q.offers[j].principal <= least) break;
+            s.requested = true;
+            _attempt(s, lowest, j, Departure.HigherBid);
+        }
+    }
+
+    function _run(State memory s) private pure {
+        uint256 bars = s.q.excluded | s.q.underbonded;
+        if (s.result.mode == Mode.Routine) {
+            for (uint256 i = 0; i < s.old.length; ++i) {
+                uint256 bit = 1 << i;
+                if (bars & bit == 0) continue;
+                s.departed |= bit;
+                s.members &= ~(1 << s.index[i]);
+                s.result.departures[i] = uint8(_reason(s, bit, Departure.Retained));
+                ++s.departures;
+            }
+            for (uint256 i = 0; i < s.q.removals.length; ++i) {
+                _depart(s, _oldIndex(s.old, s.q.removals[i].id), Departure.GovernanceRemoval);
+            }
+        }
+        _ordered(s, s.result.classes.silent & ~s.departed, Departure.PoorService);
+        if (s.result.mode == Mode.Routine) _routine(s);
+        if (s.departures + s.arrivals == 0) {
+            s.result.reason = s.requested ? Reason.Infeasible : Reason.NoChange;
+            return;
+        }
+        bool swap = false;
+        if (s.departures == 1) {
+            for (uint256 i = 0; i < s.old.length; ++i) {
+                if (s.result.departures[i] == uint8(Departure.PoorService)) swap = true;
+            }
+        }
+        if (
+            bars & ~s.departed != 0
+                || !_test(s, s.members, s.departed, s.departures, s.arrivals, swap)
+        ) {
+            s.result.departures = new uint8[](s.old.length);
+            s.result.reason = Reason.Infeasible;
+            return;
+        }
+        s.result.primary = new Pick[](s.trial.n);
+        uint256 index = 0;
+        for (uint256 j = 0; j < s.q.offers.length; ++j) {
+            if (s.members & (1 << j) == 0) continue;
+            // At most 20 offers and convert enforces a uint64 sum.
+            // forge-lint: disable-start(unsafe-typecast)
+            s.result.primary[index] =
+                Pick(uint8(j), uint64(s.trial.raw[index]), uint64(s.trial.votes[index]));
+            // forge-lint: disable-end(unsafe-typecast)
+            ++index;
+        }
+        s.result.reason = Reason.Reserved;
+    }
+
+    function select(
+        PolicySpec memory p,
+        Seat[] memory old,
+        Queue memory q,
+        Gate memory gate,
+        bytes32 origin,
+        QualityEvidence memory e
+    ) internal pure returns (Decision memory result, uint256 trials) {
+        Service.validate(p);
+        result.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), p));
+        Service.checkGate(gate, origin, e, result.policyDigest);
+        State memory s;
+        s.old = old;
+        s.q = q;
+        Limits.load(old, p, s.trial);
+        (result.classes, result.mode) = Service.classify(old, e, p);
+        result.queueDigest = keccak256(abi.encode(keccak256("unicity.vr.queue.v1"), q));
+        result.evidenceDigest = keccak256(abi.encode(keccak256("unicity.vr.evidence.v1"), e));
+        result.departures = new uint8[](old.length);
+        s.result = result;
+        _prepare(s, p, gate.nowClock);
+        if (result.mode == Mode.Hold) {
+            result.reason = Reason.Hold;
+            return (result, 0);
+        }
+        s.base = Limits.base(old, p, result.classes, result.mode, true);
+        _run(s);
+        return (s.result, s.trials);
+    }
+}
+
+/// @notice Stateless host. Integration must derive gate, origin, queue and O from
+/// authenticated state before invoking this code. No calls to the prior selector.
+contract QualitySelectionEngine {
+    function select(
+        PolicySpec calldata p,
+        Seat[] calldata old,
+        Queue calldata q,
+        Gate calldata gate,
+        bytes32 origin,
+        QualityEvidence calldata e
+    ) external pure returns (Decision memory result, uint256 trials) {
+        // At most 54 head words, 177 for O, 346 for the queue and 174 for evidence.
+        if (msg.data.length > 4 + 751 * 32) revert InvalidSnapshot();
+        if (old.length > 16 || q.offers.length > 20 || q.removals.length > 4 || e.rows.length > 16) revert InvalidSnapshot();
+        if (keccak256(msg.data[4:]) != keccak256(abi.encode(p, old, q, gate, origin, e))) {
+            revert InvalidSnapshot();
+        }
+        return QualitySelection.select(p, old, q, gate, origin, e);
+    }
+}
