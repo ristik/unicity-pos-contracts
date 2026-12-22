@@ -762,8 +762,8 @@ contract UnequalGovernedGenesisTest is QualityRegistryBase {
     function test_governedUnequalGenesis() public view {
         assertEq(address(custody).balance, 80000 * 100 * UCT);
         for (uint256 i = 0; i < 5; ++i) {
-            assertEq(vr.committee()[i].weight, i < 3 ? 9999 : i == 3 ? 5000 : 4999);
-            assertEq(vr.committee()[i].rawWeight, _initialBond(i) / (100 * UCT));
+            assertEq(vr.committee()[i].weight, 1);
+            assertEq(vr.committee()[i].rawWeight, 1);
         }
     }
 }
@@ -779,13 +779,6 @@ contract ClippedGovernedGenesisTest is QualityRegistryBase {
         return 15000 * 100 * UCT;
     }
 
-    function _vrGenesis() internal override returns (ValidatorRegistry.Genesis memory g) {
-        g = super._vrGenesis();
-        // The plan clips the first seat to one quarter of 80,000 raw units.
-        // Custody independently derives both projections from the full lot.
-        g.identities[0].rawWeight = 20000;
-    }
-
     function test_clippedGenesisLotSurvivesFirstBoundaryAndRetirement() public {
         (bytes32 initial, uint64 root, uint64 shard,, Seat[] memory seats) =
             quality.qualityAssignment();
@@ -798,8 +791,8 @@ contract ClippedGovernedGenesisTest is QualityRegistryBase {
             assertEq(seat.id, i + 1);
             assertEq(seat.principal, _initialBond(i));
             assertEq(custody.assignmentPrincipal(initial, seat.id), _initialBond(i));
-            assertEq(seat.rawWeight, i == 0 ? 20000 : 15000);
-            assertEq(seat.weight, i == 0 ? 10000 : 7500);
+            assertEq(seat.rawWeight, 1);
+            assertEq(seat.weight, 1);
         }
 
         // A minimum-weight replacement fits the routine risk budget.

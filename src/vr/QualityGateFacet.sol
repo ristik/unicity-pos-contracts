@@ -116,6 +116,8 @@ contract QualityGateFacet is VRShared {
             p.maxLots = 1;
             p.bondUnit = IStakeCustody(s.custody).bondUnit();
             p.minBond = IStakeCustody(s.custody).minBond();
+            // Only compact governed custody uses the regen13 stake ceiling.
+            p.maxVotingStake = v.hookLimits.vMax > 8 ? p.minBond : type(uint128).max;
             p.maxVotes = 65536;
             p.shareCap = Rate(1, 4);
             p.poorRate = Rate(1, 2);

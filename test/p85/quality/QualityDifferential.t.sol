@@ -101,7 +101,16 @@ contract QualityDifferentialTest is QualityBase {
         if (next.length != 0) {
             assertTrue(
                 Limits.checkProven(
-                    x.p, x.old, next, x.old, c, d.mode, d.departures, true, x.q.excluded
+                    x.p,
+                    x.old,
+                    next,
+                    x.old,
+                    c,
+                    d.mode,
+                    d.departures,
+                    true,
+                    x.q.excluded,
+                    x.q.excluded
                 ),
                 "exact return"
             );

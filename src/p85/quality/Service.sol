@@ -37,6 +37,7 @@ library Service {
                 || p.horizonFactor != 2 || p.gapFactor != 4 || p.gapOffset != 4 || p.turnMin == 0
                 || p.turnMin > l || p.minSeats < 4 || p.maxSeats > 16 || p.minSeats > p.maxSeats
                 || p.maxOffers != 20 || p.maxLots != 1 || p.bondUnit == 0 || p.minBond == 0
+                || p.maxVotingStake < p.minBond || p.maxVotingStake < p.bondUnit
                 || p.maxVotes != 65536 || !_rate(p.shareCap, 1, 4) || !_rate(p.turnover, 1, 4)
                 || !_rate(p.routineDistance, 1, 2) || !_rate(p.repairDistance, 2, 3)
         ) revert InvalidPolicy();

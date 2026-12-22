@@ -37,6 +37,7 @@ library QualitySelection {
         uint256[16] index;
         uint256[20] rank;
         uint256 applicants;
+        uint256 capped;
         uint256 members; // offer bits
         uint256 departed; // O bits
         uint256 governance;
@@ -79,7 +80,8 @@ library QualitySelection {
         for (uint256 j = 0; j < q.offers.length; ++j) {
             Offer memory o = q.offers[j];
             if (o.id == 0 || (j != 0 && o.id <= q.offers[j - 1].id)) revert InvalidSnapshot();
-            s.units[j] = o.principal / p.bondUnit;
+            s.units[j] = Limits.votingUnits(p, o.principal);
+            if (o.principal > p.maxVotingStake) s.capped |= 1 << j;
             if (k < s.old.length && o.id == s.old[k].id) {
                 Seat memory prior = s.old[k];
                 if (
@@ -154,10 +156,12 @@ library QualitySelection {
         ++s.trials;
         if (!Limits.counts(s.base, s.old.length - d + a, d, a)) return false;
         Limits.Trial memory t = s.trial;
+        t.capped = 0;
         uint256 n = 0;
         for (uint256 j = 0; members != 0; ++j) {
             if (members & 1 != 0) {
                 t.units[n] = s.units[j];
+                if (s.capped & (1 << j) != 0) t.capped |= 1 << n;
                 t.bit[n] = s.oldBit[j];
                 t.prior[n] = s.oldVote[j];
                 ++n;
@@ -386,6 +390,8 @@ library QualitySelection {
             return (result, 0);
         }
         s.base = Limits.base(old, p, result.classes, result.mode, true);
+        s.base.excluded = q.excluded;
+        s.base.proven = proven;
         s.base.doubleSignPoor = proven & q.excluded & result.classes.poor;
         _run(s, boundary);
         return (s.result, s.trials);
@@ -410,7 +416,7 @@ contract QualitySelectionEngine {
     ) external pure returns (Decision memory result, uint256 trials) {
         if (
             proven & ~q.excluded != 0 || rebound & ~changed != 0
-                || uint256(changed) >> old.length != 0 || msg.data.length > 4 + 755 * 32
+                || uint256(changed) >> old.length != 0 || msg.data.length > 4 + 756 * 32
                 || old.length > 16 || q.offers.length > 20 || q.removals.length > 4
                 || e.rows.length > 16
         ) revert InvalidSnapshot();

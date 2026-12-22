@@ -44,6 +44,7 @@ abstract contract QualityBase is Test {
         p.maxLots = 1;
         p.bondUnit = 1;
         p.minBond = 1;
+        p.maxVotingStake = type(uint128).max;
         p.maxVotes = 65536;
         p.shareCap = Rate(1, 4);
         p.poorRate = Rate(1, 2);

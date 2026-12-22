@@ -7,7 +7,12 @@ import {Service} from "./Service.sol";
 /// @notice Exact integer conversion and the joint O -> S -> O authorization.
 /// @dev Reuse the scratch arrays across rejected trials. No accepted state aliases them.
 library Limits {
+    function votingUnits(PolicySpec memory p, uint256 principal) internal pure returns (uint256) {
+        return (principal > p.maxVotingStake ? p.maxVotingStake : principal) / p.bondUnit;
+    }
+
     struct Trial {
+        uint256 capped;
         uint256 n;
         uint256[16] units;
         uint256[16] raw;
@@ -26,6 +31,8 @@ library Limits {
         uint256 silentMask;
         uint256 carryMask;
         uint256 doubleSignPoor;
+        uint256 excluded;
+        uint256 proven;
         uint256 minSeats;
         uint256 maxSeats;
         Mode mode;
@@ -127,7 +134,7 @@ library Limits {
         for (uint256 i = 0; i < t.n; ++i) {
             Seat memory a = roster[i];
             if (a.id <= last || a.principal < p.minBond) revert InvalidSnapshot();
-            t.units[i] = a.principal / p.bondUnit;
+            t.units[i] = votingUnits(p, a.principal);
             last = a.id;
         }
         w = convert(t);
@@ -185,6 +192,9 @@ library Limits {
         uint256 risk;
         uint256 silent;
         uint256 min;
+        uint256 barred;
+        bool gains;
+        bool shrink;
     }
 
     /// @dev Widen before products. The sums fit uint256 because W and W_S <= 65536.
@@ -213,13 +223,18 @@ library Limits {
             for (uint256 i = 0; i < t.n; ++i) {
                 uint256 vote = t.votes[i];
                 uint256 bit = t.bit[i];
-                if (vote < v.min) v.min = vote;
+                if (vote < v.min && (bit != 0 || t.capped & (1 << i) == 0)) v.min = vote;
+                if (b.excluded & bit != 0) {
+                    if (vote > t.prior[i]) return false;
+                    if (b.riskMask & bit == 0) v.barred += vote;
+                }
                 if (bit == 0 || b.riskMask & bit != 0) v.risk += vote;
                 if (bit == 0) continue;
                 uint256 prior = t.prior[i];
                 if (b.carryMask & bit != 0 && vote > prior) return false;
                 if (b.mode == Mode.Hold && vote != prior) return false;
-                if (t.n < b.n && b.fault * vote / prior > f) return false;
+                if (vote > prior) v.gains = true;
+                if ((w < b.total || t.n < b.n) && b.fault * vote / prior > f) v.shrink = true;
                 if (b.silentMask & bit != 0) v.silent += vote;
                 v.oldOverlap += prior;
                 v.newOverlap += vote;
@@ -227,6 +242,9 @@ library Limits {
                 uint256 y = vote * b.total;
                 v.distance += x > y ? x - y : y - x;
             }
+            // Do not extend the exemption to an unrelated departure in a batch.
+            if (v.shrink && (v.gains || removed == 0 || removed & ~b.proven != 0)) return false;
+            if (a != 0 && v.risk + v.barred > f) return false;
             // With exact K=O the two overlaps exchange places, T is symmetric,
             // and a shrinking return has floor(F_O*b_i^O/b_i^O) = F_O.
             if (3 * v.oldOverlap <= 2 * b.total || 3 * v.newOverlap <= 2 * w) return false;
@@ -268,7 +286,7 @@ library Limits {
         uint8[] memory why,
         bool service
     ) internal pure returns (bool) {
-        return checkProven(p, old, next, recovery, c, mode, why, service, 0);
+        return checkProven(p, old, next, recovery, c, mode, why, service, 0, 0);
     }
 
     function checkProven(
@@ -280,7 +298,8 @@ library Limits {
         Mode mode,
         uint8[] memory why,
         bool service,
-        uint16 proven
+        uint16 proven,
+        uint16 excluded
     ) internal pure returns (bool) {
         Service.validate(p);
         if (
@@ -300,6 +319,11 @@ library Limits {
         load(old, p, t);
         load(next, p, t);
         Base memory b = base(old, p, c, mode, service);
+        b.proven = proven;
+        b.excluded = excluded;
+        for (uint256 k = 0; k < next.length; ++k) {
+            if (next[k].principal > p.maxVotingStake) t.capped |= 1 << k;
+        }
         uint256 mask = 0;
         uint256 d = 0;
         uint256 servicePoor = 0;
@@ -325,6 +349,9 @@ library Limits {
             if (present) rebind = true;
             // The higher-priority evidence reason cannot erase certified poor
             // service. The same sole-swap margin and uncertainty tests apply.
+            if (excluded & (1 << i) != 0 && why[i] != uint8(Departure.EvidenceExclusion)) {
+                return false;
+            }
             if (why[i] == uint8(Departure.EvidenceExclusion)) {
                 b.doubleSignPoor |= proven & c.poor & (1 << i);
             }

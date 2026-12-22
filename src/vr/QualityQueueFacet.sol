@@ -109,9 +109,14 @@ contract QualityQueueFacet is VRShared {
             Seat memory a = old[i];
             uint256 stake = QualityRoster.stake(IStakeCustody(s.custody), a.id, a.generation);
             if (stake != a.principal) plan.samePrincipal = false;
-            plan.units[i] = stake / p.bondUnit;
-            if (IEvidence(s.evidence).excluded(a.id)) plan.reasons[i] = 1;
-            else if (stake < p.minBond || plan.units[i] == 0) plan.reasons[i] = 2;
+            plan.units[i] = Limits.votingUnits(p, stake);
+            if (IEvidence(s.evidence).excluded(a.id)) {
+                plan.reasons[i] = 1;
+                plan.base.excluded |= 1 << i;
+                if (IEvidence(s.evidence).doubleSigned(a.id)) plan.base.proven |= 1 << i;
+            } else if (stake < p.minBond || plan.units[i] == 0) {
+                plan.reasons[i] = 2;
+            }
             VRLayout.ConsentState storage consent = VRLayout.load().consent[a.id];
             if (plan.reasons[i] != 0 || consent.firstEligible > consent.current) {
                 plan.base.carryMask |= 1 << i;
@@ -247,15 +252,6 @@ contract QualityQueueFacet is VRShared {
             // predicate admits O, after binding real scheduled work.
             p.minSeats = p.maxSeats = uint8(old.length);
         }
-        uint16 proven = 0;
-        if (r.authority == 1 && r.departures.length == old.length) {
-            for (uint256 i = 0; i < old.length; ++i) {
-                if (
-                    r.departures[i] == uint8(Departure.EvidenceExclusion)
-                        && IEvidence(Quality.state().evidence).doubleSigned(old[i].id)
-                ) proven |= uint16(1 << i);
-            }
-        }
         return Limits.checkProven(
             p,
             old,
@@ -265,7 +261,8 @@ contract QualityQueueFacet is VRShared {
             Mode(r.mode),
             r.departures,
             r.authority == 1,
-            proven
+            r.doubleSigned,
+            r.excluded
         );
     }
 

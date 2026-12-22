@@ -37,6 +37,7 @@ struct PolicySpec {
     uint8 maxLots;
     uint128 bondUnit;
     uint128 minBond;
+    uint128 maxVotingStake;
     uint64 maxVotes;
     Rate shareCap;
     Rate poorRate;

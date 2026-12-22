@@ -105,7 +105,8 @@ contract CustodyGenesis is CustodyStorage {
     ) external payable {
         if (msg.sender != FACTORY) revert NotFactory();
         if (!genesisStarted || initialized) revert NotInitialized();
-        uint256 weight = msg.value / bondUnit;
+        // Only voting units are capped. Preserve the full funded lot.
+        uint256 weight = (_compact() && msg.value > minBond ? minBond : msg.value) / bondUnit;
         if (
             owner == address(0) || withdrawal == address(0) || operatorPayee == address(0)
                 || weight == 0 || weight > (_compact() ? type(uint64).max : WEIGHT_CAP_B)

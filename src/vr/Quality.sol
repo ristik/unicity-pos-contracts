@@ -46,6 +46,8 @@ struct QualityResult {
     bytes32 queueDigest;
     PolicySpec policy;
     bytes32 policyDigest;
+    uint16 excluded;
+    uint16 doubleSigned;
     Classes classes;
     uint8[] departures;
     Seat[] primary;

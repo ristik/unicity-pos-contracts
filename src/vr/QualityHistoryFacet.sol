@@ -157,6 +157,15 @@ contract QualityHistoryFacet is VRShared {
         r.policy = s.spec;
         r.policyDigest = Quality.digest(r.policy);
         r.recovery = QualityRoster.seats();
+        if (s.custody != address(0)) {
+            IEvidence evidence = IEvidence(s.evidence);
+            for (uint256 i = 0; i < r.recovery.length; ++i) {
+                uint64 id = r.recovery[i].id;
+                if (!evidence.excluded(id)) continue;
+                r.excluded |= uint16(1 << i);
+                if (evidence.doubleSigned(id)) r.doubleSigned |= uint16(1 << i);
+            }
+        }
         bytes32 assignment = keccak256(abi.encode(keccak256("unicity.p85.primary-assignment"), rid));
         r.primary = new Seat[](ms.length);
         for (uint256 i = 0; i < ms.length; ++i) {
