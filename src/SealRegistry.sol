@@ -135,6 +135,9 @@ contract SealRegistry is IRootRecords, ISealHistory {
         keccak256("unicity.seal-registry/records.targetCount");
     bytes32 internal constant SLOT_RECORDS_TARGET_TIP =
         keccak256("unicity.seal-registry/records.targetTip");
+    address internal constant A_VR = 0xFF00000000000000000000000000000000000003;
+    bytes32 internal constant SLOT_QUALITY_RECEIPT =
+        keccak256("unicity.seal-registry/quality.receipt");
     bytes32 internal constant SLOT_RECORDS_IMPORTED_ROUND =
         keccak256("unicity.seal-registry/records.importedRound");
     bytes32 internal constant RECORDS_ENTRY = keccak256("unicity.seal-registry/records.entry");
@@ -175,6 +178,8 @@ contract SealRegistry is IRootRecords, ISealHistory {
     error DuplicateAcknowledgement();
     /// finalize found no importRootRecords call for this round.
     error RecordImportMissing();
+    error QualityEntryMissing();
+    error QualityEntryDuplicate();
     /// importRootRecords was already applied for this round.
     error RecordImportDuplicate();
     /// The batch is not exactly the next required prefix of the authenticated source log.
@@ -689,6 +694,25 @@ contract SealRegistry is IRootRecords, ISealHistory {
             && assignment.projectionHash == 0;
     }
 
+    /// @dev The pinned registry writes this receipt in the consuming frame. A revert
+    /// rolls both back. SealRegistry never makes an external call at finalization.
+    function recordQualityEntry(bytes32 origin) external {
+        if (msg.sender != A_VR) revert NotSystemCaller();
+        if (_load(SLOT_PHASE) != PHASE_OPEN) revert NotOpen();
+        uint256 n = _load(SLOT_OUTCOMES_ROUND);
+        if (_load(SLOT_RECORDS_IMPORTED_ROUND) != n) revert RecordImportMissing();
+        if (uint256(origin) != _load(SLOT_ORIGIN_IDENTITY)) revert QualityEntryMissing();
+        uint256 receipt = _receipt(n);
+        if (_load(SLOT_QUALITY_RECEIPT) == receipt) revert QualityEntryDuplicate();
+        _store(SLOT_QUALITY_RECEIPT, receipt);
+    }
+
+    function _receipt(uint256 n) private view returns (uint256) {
+        // The height binds a deterministic receipt to a block. It supplies no entropy.
+        // forge-lint: disable-next-line(weak-prng)
+        return uint256(keccak256(abi.encode(n, block.number, _load(SLOT_ORIGIN_IDENTITY))));
+    }
+
     /// @notice The privileged finalize step (§6.1, §6.3).
     function finalize(uint64 n, bytes32 sealRegistryCommitment) external {
         if (msg.sender != A_SYS) revert NotSystemCaller(); // F1
@@ -696,6 +720,9 @@ contract SealRegistry is IRootRecords, ISealHistory {
         if (n != _load(SLOT_OUTCOMES_ROUND)) revert WrongOutcomeRound(); // F3
         if (_load(SLOT_RECORDS_IMPORTED_ROUND) != n) revert RecordImportMissing();
 
+        if (A_VR.code.length != 0 && _load(SLOT_QUALITY_RECEIPT) != _receipt(n)) {
+            revert QualityEntryMissing();
+        }
         _checkB1Invariants();
         _store(SLOT_OUTCOMES_COMMITMENT, uint256(sealRegistryCommitment));
         _store(SLOT_PHASE, PHASE_FINALIZED);
@@ -835,6 +862,30 @@ contract SealRegistry is IRootRecords, ISealHistory {
                 || tip < _load(B1Layout.F_GENESIS_EPOCH) || tip != _load(SLOT_ORIGIN_ROOT_EPOCH)
                 || _load(B1Layout.entrySlot(tip, 0)) != 1 || _load(B1Layout.entrySlot(tip, 6)) != 0
         ) revert B1StateInvalid();
+    }
+
+    /// @notice The authenticated context of the opened operation, independent of evidence.
+    function qualityContext()
+        external
+        view
+        returns (
+            bool opened,
+            bytes32 origin,
+            bytes32 trHash,
+            uint64 authorizedRound,
+            uint64 rootEpoch,
+            uint64 shardEpoch
+        )
+    {
+        opened = _load(SLOT_PHASE) == PHASE_OPEN;
+        origin = bytes32(_load(SLOT_ORIGIN_IDENTITY));
+        trHash = bytes32(_load(SLOT_ORIGIN_TR_HASH));
+        // open writes the authorized round and both epoch slots from uint64 values.
+        // forge-lint: disable-start(unsafe-typecast)
+        authorizedRound = uint64(_load(SLOT_ROUND_AUTHORIZED));
+        rootEpoch = uint64(_load(SLOT_ORIGIN_ROOT_EPOCH));
+        shardEpoch = uint64(_load(SLOT_ASSIGNMENT_EPOCH));
+        // forge-lint: disable-end(unsafe-typecast)
     }
 
     /// @dev Reads one whole word at a constant key. No memory is used.

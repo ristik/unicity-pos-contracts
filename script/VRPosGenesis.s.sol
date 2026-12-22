@@ -14,7 +14,7 @@ import {StakeCustody} from "../src/p85/StakeCustody.sol";
 import {CustodyGenesis} from "../src/p85/CustodyGenesis.sol";
 import {ElectionPolicy} from "../src/p85/ElectionPolicy.sol";
 import {Evidence} from "../src/p85/Evidence.sol";
-import {SelectionEngine} from "../src/p85/SelectionEngine.sol";
+import {QualitySelectionEngine} from "../src/p85/quality/QualitySelection.sol";
 import {EligibilityReader} from "../src/p85/EligibilityReader.sol";
 import {
     Policy,
@@ -59,7 +59,7 @@ contract VRPosGenesis is VRGenesis {
         ValidatorRegistry.Genesis memory g = _genesis(json);
         require(g.rMax <= 4, "VR PoS genesis: custody's reference ceiling");
         // The measured deployment limit of the prototype (test/vr/pos/PosLimit.t.sol; astra's ruling and the coordinator's
-        // decision): the PoS-capable VR build's caps (CAP_ELECT 7.0 M, CAP_OUTPUT 1.5 M, CAP_RECORD 2.5 M) carry the P85 election, outputOf and
+        // decision): the PoS-capable VR build's caps (CAP_ELECT 10 M, CAP_OUTPUT 1.5 M, CAP_RECORD 2.5 M) carry the P85 election, outputOf and
         // The bounded compact profile is selected with a live index above the legacy ceiling.
         require(
             g.nMax <= 5 || g.vMax > 8, "VR PoS genesis: large committee requires compact custody"
@@ -104,6 +104,7 @@ contract VRPosGenesis is VRGenesis {
         );
         g.module = ADAPTER;
         g.moduleCodeHash = ADAPTER.codehash;
+        _qualityGenesis(g, json);
         g.governanceFacet = GOV_FACET;
         g.repairFacet = REPAIR_FACET;
         g.recordsFacet = RECORDS_FACET;
@@ -167,6 +168,9 @@ contract VRPosGenesis is VRGenesis {
         vm.serializeBytes32(
             d, "rewardPoolCodeHash", address(PosFactoryRef(factory).REWARDS()).codehash
         );
+        address identityImpl = StakeCustody(custody).IDENTITY_IMPL();
+        vm.serializeAddress(d, "identityImpl", identityImpl);
+        vm.serializeBytes32(d, "identityImplCodeHash", identityImpl.codehash);
         vm.serializeAddress(d, "genesisImpl", genesisImpl);
         vm.serializeBytes32(d, "genesisImplCodeHash", genesisImpl.codehash);
         vm.serializeAddress(d, "factory", factory);
@@ -207,7 +211,7 @@ contract VRPosGenesis is VRGenesis {
         c.custody = address(new StakeCustody(f, genesisImpl));
         c.election = address(new ElectionPolicy(f));
         c.evidence = address(new Evidence(f));
-        c.selection = address(new SelectionEngine());
+        c.selection = address(new QualitySelectionEngine());
         c.reader = address(new EligibilityReader(c.custody, c.evidence));
         PosFactory pf = new PosFactory{value: total + c.rewardFunding}(c);
         vm.stopPrank();

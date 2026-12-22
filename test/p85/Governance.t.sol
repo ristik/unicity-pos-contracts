@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
+import {ReservationFlow} from "./ReservationFixture.sol";
 
 import {P85Flow} from "./P85Flow.sol";
 import {ElectionPolicy, ElectionStorage} from "../../src/p85/ElectionPolicy.sol";
@@ -10,7 +11,7 @@ import {Policy, ElectionParams, RecordKind} from "../../src/p85/P85Types.sol";
 
 /// @notice T8 step 1 (briefs/t8-p7-design.md section 2): GovernanceParams, the one-proposal state machine and its activation through the
 /// real election entry point.
-contract GovernanceTest is P85Flow {
+contract GovernanceTest is ReservationFlow {
     address internal constant SYS = address(0xff00000000000000000000000000000000000001);
     bytes32 internal constant ORIGIN = keccak256("origin/1");
     uint64 internal constant CAD_P = 100_000;
@@ -38,7 +39,7 @@ contract GovernanceTest is P85Flow {
 
     function _elect() internal returns (ElectionStorage.Outcome) {
         vm.prank(SYS);
-        return election.elect(ORIGIN);
+        return _reserveFixture(ORIGIN);
     }
 
     function _proposal() internal pure returns (Policy memory p) {
@@ -421,14 +422,14 @@ contract GovernanceTest is P85Flow {
         clock(CAD_P, CAD_T);
         vm.prank(SYS);
         uint256 g0 = gasleft();
-        election.elect(ORIGIN);
+        _reserveFixture(ORIGIN);
         uint256 plain = g0 - gasleft();
         vm.revertToState(snap);
         _schedule(_proposal(), 1 ether);
         clock(CAD_P, CAD_T);
         vm.prank(SYS);
         g0 = gasleft();
-        election.elect(ORIGIN);
+        _reserveFixture(ORIGIN);
         uint256 activating = g0 - gasleft();
         emit log_named_uint("elect, nothing scheduled", plain);
         emit log_named_uint("elect, activating a snapshot", activating);

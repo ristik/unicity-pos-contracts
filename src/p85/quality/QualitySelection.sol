@@ -45,6 +45,9 @@ library QualitySelection {
         uint256 arrivals;
         uint256 trials;
         bool requested;
+        uint256 changed;
+        uint256 rebound;
+        uint256 unavailable;
     }
 
     function _pos(Position memory a) private pure returns (uint256) {
@@ -81,16 +84,17 @@ library QualitySelection {
                 Seat memory prior = s.old[k];
                 if (
                     o.generation != prior.generation
-                        || o.bindingRef
-                            != keccak256(
-                                abi.encode(
-                                    prior.rootNodeWord,
-                                    prior.rootKeyHash,
-                                    prior.evmNodeWord,
-                                    prior.evmKeyHash,
-                                    prior.payee
-                                )
-                            )
+                        || (s.changed & (1 << k) == 0
+                            && o.bindingRef
+                                != keccak256(
+                                    abi.encode(
+                                        prior.rootNodeWord,
+                                        prior.rootKeyHash,
+                                        prior.evmNodeWord,
+                                        prior.evmKeyHash,
+                                        prior.payee
+                                    )
+                                ))
                 ) revert InvalidSnapshot();
                 uint256 bit = 1 << k;
                 s.index[k] = j;
@@ -102,7 +106,9 @@ library QualitySelection {
                 if (
                     (q.excluded | q.underbonded) & bit == 0
                         && (!o.eligible || o.principal < p.minBond || s.units[j] == 0)
-                ) revert InvalidSnapshot();
+                ) {
+                    s.unavailable |= bit;
+                }
                 ++k;
             } else if (Service.eligible(o, nowClock, p)) {
                 uint256 i = s.applicants++;
@@ -278,7 +284,7 @@ library QualitySelection {
         }
     }
 
-    function _run(State memory s) private pure {
+    function _run(State memory s, bool boundary) private pure {
         uint256 bars = s.q.excluded | s.q.underbonded;
         if (s.result.mode == Mode.Routine) {
             for (uint256 i = 0; i < s.old.length; ++i) {
@@ -294,8 +300,34 @@ library QualitySelection {
             }
         }
         _ordered(s, s.result.classes.silent & ~s.departed, Departure.PoorService);
-        if (s.result.mode == Mode.Routine) _routine(s);
-        if (s.departures + s.arrivals == 0) {
+        // An explicitly authorized key change counts once in each direction.
+        // Never reinterpret a missing signature as a service failure.
+        if (s.result.mode == Mode.Routine) {
+            for (uint256 i = 0; i < s.old.length && s.rebound != 0; ++i) {
+                uint256 bit = 1 << i;
+                if ((s.rebound & ~s.departed) & bit == 0) continue;
+                s.oldBit[s.index[i]] = 0;
+                s.departed |= bit;
+                ++s.departures;
+                ++s.arrivals;
+                s.result.departures[i] = uint8(Departure.AuthorizedRebinding);
+            }
+            _routine(s);
+        }
+        if (
+            (s.unavailable & ~s.departed) != 0
+                || (s.result.mode != Mode.Routine && (s.changed & ~s.departed) != 0)
+        ) {
+            s.result.reason = Reason.Infeasible;
+            s.result.departures = new uint8[](s.old.length);
+            return;
+        }
+        // Scheduled non-membership work can authorize an otherwise unchanged
+        // routine committee. The final feasibility and conversion checks still apply.
+        if (
+            s.departures + s.arrivals == 0
+                && !((boundary || s.changed != 0) && s.result.mode == Mode.Routine && !s.requested)
+        ) {
             s.result.reason = s.requested ? Reason.Infeasible : Reason.NoChange;
             return;
         }
@@ -333,12 +365,17 @@ library QualitySelection {
         Queue memory q,
         Gate memory gate,
         bytes32 origin,
-        QualityEvidence memory e
+        QualityEvidence memory e,
+        bool boundary,
+        uint16 changed,
+        uint16 rebound
     ) internal pure returns (Decision memory result, uint256 trials) {
         Service.validate(p);
         result.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), p));
         Service.checkGate(gate, origin, e, result.policyDigest);
         State memory s;
+        s.changed = changed;
+        s.rebound = rebound;
         s.old = old;
         s.q = q;
         Limits.load(old, p, s.trial);
@@ -353,7 +390,7 @@ library QualitySelection {
             return (result, 0);
         }
         s.base = Limits.base(old, p, result.classes, result.mode, true);
-        _run(s);
+        _run(s, boundary);
         return (s.result, s.trials);
     }
 }
@@ -361,20 +398,27 @@ library QualitySelection {
 /// @notice Stateless host. Integration must derive gate, origin, queue and O from
 /// authenticated state before invoking this code. No calls to the prior selector.
 contract QualitySelectionEngine {
+    /// @dev The registry independently authenticates the scheduled boundary.
     function select(
         PolicySpec calldata p,
         Seat[] calldata old,
         Queue calldata q,
         Gate calldata gate,
         bytes32 origin,
-        QualityEvidence calldata e
+        QualityEvidence calldata e,
+        bool boundary,
+        uint16 changed,
+        uint16 rebound
     ) external pure returns (Decision memory result, uint256 trials) {
-        // At most 54 head words, 177 for O, 346 for the queue and 174 for evidence.
-        if (msg.data.length > 4 + 751 * 32) revert InvalidSnapshot();
-        if (old.length > 16 || q.offers.length > 20 || q.removals.length > 4 || e.rows.length > 16) revert InvalidSnapshot();
-        if (keccak256(msg.data[4:]) != keccak256(abi.encode(p, old, q, gate, origin, e))) {
-            revert InvalidSnapshot();
-        }
-        return QualitySelection.select(p, old, q, gate, origin, e);
+        if (
+            rebound & ~changed != 0 || uint256(changed) >> old.length != 0
+                || msg.data.length > 4 + 754 * 32 || old.length > 16 || q.offers.length > 20
+                || q.removals.length > 4 || e.rows.length > 16
+        ) revert InvalidSnapshot();
+        if (
+            keccak256(msg.data[4:])
+                != keccak256(abi.encode(p, old, q, gate, origin, e, boundary, changed, rebound))
+        ) revert InvalidSnapshot();
+        return QualitySelection.select(p, old, q, gate, origin, e, boundary, changed, rebound);
     }
 }

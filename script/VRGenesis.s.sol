@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
 
+import {VRGovernanceFacet} from "../src/vr/VRGovernanceFacet.sol";
+import {QualityGateFacet} from "../src/vr/QualityGateFacet.sol";
+import {QualityQueueFacet} from "../src/vr/QualityQueueFacet.sol";
+import {QualityActionFacet} from "../src/vr/QualityActionFacet.sol";
+import {QualityHistoryFacet} from "../src/vr/QualityHistoryFacet.sol";
 import {Script} from "forge-std/Script.sol";
 import {ValidatorRegistry} from "../src/vr/ValidatorRegistry.sol";
 import {FoundationMultisig} from "../src/vr/FoundationMultisig.sol";
@@ -82,6 +87,7 @@ contract VRGenesis is Script {
         g.governor = MULTISIG;
 
         // 5. VR, constructed at its address so every digest it writes uses the VR domain
+        _qualityGenesis(g, json);
         g.governanceFacet = GOV_FACET;
         g.repairFacet = REPAIR_FACET;
         g.recordsFacet = RECORDS_FACET;
@@ -143,7 +149,32 @@ contract VRGenesis is Script {
         }
     }
 
+    function _qualityGenesis(ValidatorRegistry.Genesis memory g, string memory json) internal {
+        uint256 profile = vm.keyExistsJson(json, ".qualityProfile")
+            ? vm.parseJsonUint(json, ".qualityProfile")
+            : 1;
+        require(profile == 1 || profile == 2, "quality profile");
+        g.qualityProfile = uint8(profile);
+        string[4] memory names =
+            ["QualityGateFacet", "QualityQueueFacet", "QualityActionFacet", "QualityHistoryFacet"];
+        for (uint256 i = 0; i < 4; ++i) {
+            address target = address(uint160((uint256(0xff) << 152) | (11 + i)));
+            require(target.code.length == 0, "quality address");
+            _deployTo(string.concat(names[i], ".sol:", names[i]), target);
+            g.qualityFacets[i] = target;
+        }
+    }
+
     function _serializeStanding(string memory d, ValidatorRegistry.Genesis memory g) internal {
+        address views = VRGovernanceFacet(g.governanceFacet).VIEWS();
+        vm.serializeAddress(d, "views", views);
+        vm.serializeBytes32(d, "viewsCodeHash", views.codehash);
+        vm.serializeUint(d, "qualityProfile", g.qualityProfile);
+        for (uint256 i = 0; i < 4; ++i) {
+            string memory key = string.concat("qualityFacet", vm.toString(i));
+            vm.serializeAddress(d, key, g.qualityFacets[i]);
+            vm.serializeBytes32(d, string.concat(key, "CodeHash"), g.qualityFacets[i].codehash);
+        }
         if (g.standingFacet != address(0)) {
             vm.serializeAddress(d, "standingFacet", g.standingFacet);
             vm.serializeBytes32(d, "standingFacetCodeHash", g.standingFacet.codehash);

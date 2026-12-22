@@ -28,7 +28,7 @@ contract PosLifecycleTest is PosBase {
             distNum: 1,
             distDen: 1,
             cadenceRounds: 200,
-            cadenceSeconds: 100
+            cadenceSeconds: 400
         });
     }
 
@@ -89,7 +89,7 @@ contract PosLifecycleTest is PosBase {
     }
 
     function test_onlyTheAdapterElectsAndNoSystemCallerBypassesVR() public {
-        _advance(300, 200);
+        _advance(300, 500);
         vm.prank(SYS);
         vm.expectRevert(ElectionStorage.NotSystem.selector);
         election.elect(ORIGIN);
@@ -233,7 +233,7 @@ contract PosLifecycleTest is PosBase {
     }
 
     function test_aPoSExitRequestRetirementExcludedHolderRetirementMatureClaim() public {
-        Joiner memory j = _joinPos(1_000 * UCT);
+        Joiner memory j = _joinPos(100 * UCT);
         evmPkOf[j.id] = j.evmPk;
         bytes32 r1 = _elect2();
         _ackNext(r1); // J = genesis + joiner
@@ -280,10 +280,10 @@ contract PosLifecycleTest is PosBase {
         custody.mature(lots);
         address wd = vm.addr(j.ownerPk);
         uint256 credit = custody.credit(wd);
-        assertEq(credit, 1_000 * UCT);
+        assertEq(credit, 100 * UCT);
         vm.prank(wd);
         custody.claim(credit, wd);
-        assertEq(wd.balance, 1_000 * UCT, "claimed");
+        assertEq(wd.balance, 100 * UCT, "claimed");
         _assertAllFacts();
     }
 
@@ -292,6 +292,7 @@ contract PosLifecycleTest is PosBase {
         evmPkOf[j.id] = j.evmPk;
         vm.prank(vm.addr(j.ownerPk));
         custody.requestRetirement(j.id);
+        _scheduleRule();
         bytes32 rid = _electFromStake();
         assertEq(
             election.frozenMembers(rid).length,
@@ -300,37 +301,26 @@ contract PosLifecycleTest is PosBase {
         );
     }
 
-    function test_legacyReservationCanExhaustTheOriginalElectionStipend() public {
-        for (uint256 k; k < 8; ++k) {
-            Joiner memory a = _joinPos(1_000 * UCT);
-            evmPkOf[a.id] = a.evmPk;
-            bytes32 r = _elect2();
-            bytes32 previous = custody.lastAckedAssignment();
-            _ackNext(r);
-            pushRecord(RecordKind.Closure, closureData(previous, lastH, "prev"));
-            _vrApplyAll();
-        }
-        _advance(300, 200);
-        bytes memory ctx = abi.encode(
-            ORIGIN,
-            uint256(progress),
-            uint256(ucTime),
-            uint256(1),
-            vr.lastAcked(),
-            VRCodec.limitsWord(4, 10, 16),
-            uint256(0),
-            uint256(0)
-        );
-        _coolAll();
+    function test_legacyAdapterCallCannotReserveEvenWithTheFullAllowance() public {
+        _advance(300, 500);
+        bytes32 predecessor = vr.lastAcked();
         vm.prank(VR_ADDR);
-        (bool ok, bytes memory result) =
-            address(adapter).call{gas: 4_000_000}(abi.encodeCall(adapter.elect, (ctx)));
-        if (ok) {
-            (, uint8 outcome,,) = VRCodec.decodeElect(result);
-            assertTrue(
-                outcome != VRC.ELECT_RESERVED, "old stipend cannot reserve this legacy slate"
-            );
-        }
+        (bool ok,) = address(adapter).call{gas: 10_000_000}(
+            abi.encodeCall(
+                adapter.elect,
+                (abi.encode(
+                        ORIGIN,
+                        uint256(progress),
+                        uint256(ucTime),
+                        uint256(1),
+                        predecessor,
+                        VRCodec.limitsWord(4, 16, 16),
+                        uint256(0),
+                        uint256(0)
+                    ))
+            )
+        );
+        assertFalse(ok);
         assertEq(election.openResult(), bytes32(0));
     }
 
@@ -593,16 +583,15 @@ contract PosLifecycleTest is PosBase {
         uint256 newEvm = 0x9102;
         Registration memory r = _rotatedEvm(0, newEvm);
         _admitWords(1, ownerPk(0), newEvm, r);
-        bytes32 rid = _elect2();
-        (bool found,) = _frozenOf(rid, 1);
-        assertFalse(found, "delegated but not staged in VR: not eligible");
-        assertEq(election.frozenMembers(rid).length, N_GENESIS);
-        _ackNext(rid);
+        _advance(300, 500);
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_NO_CANDIDATE);
+        assertEq(vr.health(), VRC.HEALTHY);
+        assertEq(vr.openOutput(), bytes32(0), "no authority to use either key");
 
         _stageWords(1, ownerPk(0), rootPk(0), newEvm, r);
         evmPkOf[1] = newEvm;
         bytes32 r2 = _elect2();
-        (found,) = _frozenOf(r2, 1);
+        (bool found,) = _frozenOf(r2, 1);
         assertTrue(found, "staged: elected with the new key");
         _ackNext(r2);
         assertEq(vr.identity(1).currentRef, _refOf(r));
@@ -632,7 +621,7 @@ contract PosLifecycleTest is PosBase {
     /// @dev A full exit and a re-bond with the same keys: custody opens generation 2, the same words are delegated at 2 (VR's current
     /// binding is unchanged, so nothing is staged), the identity is elected at 2 and VR installs 2.
     function test_aSameKeyRejoinAtTheNextGeneration() public {
-        Joiner memory j = _joinPos(1_000 * UCT);
+        Joiner memory j = _joinPos(100 * UCT);
         evmPkOf[j.id] = j.evmPk;
         bytes32 r1 = _elect2();
         _ackNext(r1);
@@ -658,7 +647,7 @@ contract PosLifecycleTest is PosBase {
         custody.mature(lots);
         assertEq(vr.identity(j.id).generation, 1);
 
-        bondFor(j.id, 1_000 * UCT);
+        bondFor(j.id, 100 * UCT);
         assertEq(_custodyGeneration(j.id), 2, "the re-bond opens custody generation 2");
         Registration memory same = Registration({
             rootNodeID: NodeIdText.peerId(string.concat("root-j", vm.toString(uint256(1)))),

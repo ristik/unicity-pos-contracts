@@ -9,6 +9,8 @@ import {VRC} from "./VRConstants.sol";
 import {VRCodec} from "./VRCodec.sol";
 import {VRChanges} from "./VRChanges.sol";
 import {IVRNativeCustody} from "./VRNativeCustody.sol";
+import {IModuleContext} from "./Quality.sol";
+import {Quality, IQuality, IQualityAdapter} from "./Quality.sol";
 import {VRLayout} from "./VRLayout.sol";
 import {VRShared} from "./VRShared.sol";
 import {VRRepairFacet} from "./VRRepairFacet.sol";
@@ -91,6 +93,8 @@ contract ValidatorRegistry is VRShared {
         bytes32 rootGenesis;
         address custody;
         address election;
+        address[4] qualityFacets;
+        uint8 qualityProfile;
     }
 
     constructor(Genesis memory g) {
@@ -153,6 +157,7 @@ contract ValidatorRegistry is VRShared {
         $.activeModule = g.module;
         $.activeModuleCodeHash = g.moduleCodeHash;
         $.module = meta;
+        $.emergency = VRLayout.ElectionClock(meta.maxElectionInterval, meta.maxElectionSeconds, 0);
         $.governor = g.governor;
         $.counters.nextChangeId = 1;
         $.feesPrevious =
@@ -238,6 +243,20 @@ contract ValidatorRegistry is VRShared {
             $.holderIndexPlusOne[meta.liabilityHolder] = 1;
             $.status.holderCount = 1;
         }
+        if (g.qualityProfile != 0) {
+            Quality.State storage s = Quality.state();
+            for (uint256 i = 0; i < 4; ++i) {
+                address target = g.qualityFacets[i];
+                if (target.code.length == 0) revert BadGenesis(13);
+                s.facets[i] = target;
+                s.hashes[i] = target.codehash;
+            }
+            _delegate(
+                s.facets[0],
+                s.hashes[0],
+                abi.encodeCall(IQuality.initializeQuality, (g.qualityProfile))
+            );
+        }
     }
 
     /// @notice A void step (attach, detach, onRecords, onResolved, onGovernance): only VR itself, under its lock.
@@ -304,31 +323,6 @@ contract ValidatorRegistry is VRShared {
             abi.encodeCall(VRRepairFacet.electNative, (origin, progress))
         );
         _tstore(RESULT_SLOT, abi.decode(ret, (uint8)));
-    }
-
-    /// @dev The inner layer: one call or staticcall into the module with an explicit cap below 63/64 of what is available, its revert
-    /// data never copied, and a successful return above `maxRet` refused before any copy.
-    function _callModule(
-        address module,
-        uint256 cap,
-        bytes memory data,
-        uint256 maxRet,
-        bool isStatic
-    ) private returns (bytes memory ret) {
-        if (gasleft() < _inner(cap)) revert StepFailed();
-        bool ok;
-        uint256 rs;
-        assembly ("memory-safe") {
-            switch isStatic
-            case 0 { ok := call(cap, module, 0, add(data, 0x20), mload(data), 0, 0) }
-            default { ok := staticcall(cap, module, add(data, 0x20), mload(data), 0, 0) }
-            rs := returndatasize()
-        }
-        if (!ok || rs > maxRet) revert StepFailed();
-        ret = new bytes(rs);
-        assembly ("memory-safe") {
-            returndatacopy(add(ret, 0x20), 0, rs)
-        }
     }
 
     /// @dev outputOf(R), decoded; Pending and NotMine pass through (unless `mustBeReady`); Ready is validated, its performed
@@ -404,25 +398,39 @@ contract ValidatorRegistry is VRShared {
     /// @notice The election hook (design sections 2.3, 3.6.2 and 3.7.2). Returns 0 Disabled unless VR's cursor is caught up with the
     /// SealRegistry and no output or pair is open; then either the module path (a contained `elect`) or, when the module is Faulted
     /// or Stalled, the registry-native repair path. A failed contained `elect` returns 3 and faults the module.
+    function stepWatch(uint64 p) external onlySelf {
+        _delegate(REPAIR_FACET, REPAIR_FACET_HASH, abi.encodeCall(VRRepairFacet.watch, (p)));
+    }
+
+    function stepReady(bytes32 rid) external onlySelf {
+        _readyOutput(rid, VRLayout.load().activeModule, true);
+    }
+
     function elect(bytes32 origin) external onlySystem locked returns (uint8 outcome) {
         VRLayout.VRStorage storage $ = VRLayout.load();
         IVRRecordSource seal = IVRRecordSource(VRC.SEAL_REGISTRY);
         uint64 p = seal.progress();
-        $.watch.cachedProgress = p;
-        if ($.status.health == VRC.INCONSISTENT) return VRC.ELECT_DISABLED;
-        if ($.status.recordCursor != seal.recordCount()) return VRC.ELECT_DISABLED;
-        _delegate(REPAIR_FACET, REPAIR_FACET_HASH, abi.encodeCall(VRRepairFacet.watch, (p)));
-        if ($.openOutput != 0 || $.pendingPair != 0) return VRC.ELECT_DISABLED;
+        if (Quality.enabled()) {
+            if (msg.data.length != 36) revert StepFailed();
+            uint8 path = IQuality(address(this)).consumeOrdinary(origin);
+            if (path < 2) return path;
+        } else {
+            $.watch.cachedProgress = p;
+            if ($.status.health == VRC.INCONSISTENT) return VRC.ELECT_DISABLED;
+            if ($.status.recordCursor != seal.recordCount()) return VRC.ELECT_DISABLED;
+            _delegate(REPAIR_FACET, REPAIR_FACET_HASH, abi.encodeCall(VRRepairFacet.watch, (p)));
+            if ($.openOutput != 0 || $.pendingPair != 0) return VRC.ELECT_DISABLED;
+        }
         uint8 h = $.status.health;
         uint64 t = seal.ucTime();
         if (h == VRC.FAULTED || h == VRC.STALLED) {
-            if ($.standing.custody != address(0)) {
+            if (_standingCustody() != address(0)) {
                 (bool repaired, bool shortNative) = _contained(
                     STEP_ELECT,
-                    _inner(CAP_ELECT) + NATIVE_VR_GAS,
+                    _inner(CAP_ELECT) + NATIVE_VR_GAS + _qualityWrites(),
                     abi.encodeCall(this.stepNative, (origin, p))
                 );
-                if (shortNative) return VRC.ELECT_DISABLED;
+                if (shortNative) revert BudgetShort(STEP_ELECT);
                 outcome = repaired ? uint8(_tload(RESULT_SLOT)) : VRC.ELECT_NO_CANDIDATE;
             } else {
                 outcome = abi.decode(
@@ -443,54 +451,35 @@ contract ValidatorRegistry is VRShared {
         // native failure outside its reverted frame so it cannot replay every block.
         if (outcome == VRC.ELECT_RESERVED || outcome == VRC.ELECT_NO_CANDIDATE) {
             _noteElection(p, t);
+            if (Quality.enabled()) {
+                Quality.state().attempt.progress = p;
+                Quality.state().attempt.ucTime = t;
+            }
         }
+    }
+
+    // Native and other-module results write two cold seat arrays and a policy
+    // snapshot at publication. Service already wrote these at reservation.
+    function _qualityWrites() private view returns (uint256) {
+        return Quality.enabled() ? 11_000_000 : 0;
     }
 
     function _electModule(bytes32 origin, uint64 p, uint64 t) private returns (uint8) {
         VRLayout.VRStorage storage $ = VRLayout.load();
         uint256 budget = _inner(_cap($.module, G_ELECT, CAP_ELECT))
-            + _inner(_cap($.module, G_OUTPUT, CAP_OUTPUT)) + ELECT_VR_GAS;
-        bytes memory ctx = VRCodec.encodeContext(_context(origin, p, t));
+            + _inner(_cap($.module, G_OUTPUT, CAP_OUTPUT)) + ELECT_VR_GAS + _qualityWrites();
+        bytes memory ctx = IModuleContext(address(this)).moduleContext(origin, p, t);
         (bool ok, bool short) =
             _contained(STEP_ELECT, budget, abi.encodeCall(IVRSteps.stepElect, (ctx)));
-        if (short) return VRC.ELECT_DISABLED;
+        if (short) {
+            if (Quality.enabled()) revert BudgetShort(STEP_ELECT);
+            return VRC.ELECT_DISABLED;
+        }
         if (!ok) {
             _fault(STEP_ELECT);
             return VRC.ELECT_NO_CANDIDATE;
         }
         return uint8(_tload(RESULT_SLOT));
-    }
-
-    function _context(bytes32 origin, uint64 p, uint64 t)
-        private
-        view
-        returns (VRCodec.Context memory c)
-    {
-        VRLayout.VRStorage storage $ = VRLayout.load();
-        c.origin = origin;
-        c.progress = p;
-        c.ucTime = t;
-        c.knownRootEpoch = $.status.knownRootEpoch;
-        c.lastAcked = $.lastAcked;
-        c.nMin = $.committeeLimits.nMin;
-        c.nTarget = $.committeeLimits.nTarget;
-        c.nMax = $.committeeLimits.nMax;
-        uint256 n = $.pendingIds.length;
-        uint256 due = 0;
-        uint16 fr = 0;
-        for (uint256 i = 0; i < n; ++i) {
-            uint64 id = $.pendingIds[i];
-            VRLayout.Change storage ch = $.changes[id];
-            if (ch.state != VRC.CH_SCHEDULED || ch.kind == VRC.K_MODULE_ACTION) continue;
-            if (ch.kind == VRC.K_FORCE_REMOVE) {
-                (bool found, uint256 pos) = _seatIndex(_frId(id));
-                if (found) fr |= uint16(1 << pos);
-            } else {
-                ++due;
-            }
-        }
-        c.dueWork = uint32(due);
-        c.forceRemoved = fr;
     }
 
     /// @dev VR's validation of an output's member set (design sections 3.1 and 3.5.4): known identities whose words are exactly their
@@ -513,6 +502,9 @@ contract ValidatorRegistry is VRShared {
             if (!current && !staged) return false;
             raw[i] = m.rawWeight;
         }
+        // The reserved quality projection is checked with the mode-specific
+        // conversion and both directions, then compared byte-for-byte in _publish.
+        if (Quality.state().custody != address(0)) return true;
         uint256 total = 0;
         for (uint256 i = 0; i < n; ++i) {
             total += raw[i];
@@ -561,7 +553,8 @@ contract ValidatorRegistry is VRShared {
             $.status.health == VRC.INCONSISTENT || o.state != VRC.OUT_RESERVED || o.native
                 || o.sourceModule != $.activeModule
         ) return VRC.PUB_PRECONDITION_FAILED;
-        uint256 budget = _inner(_cap($.module, G_OUTPUT, CAP_OUTPUT)) + PUBLISH_VR_GAS;
+        uint256 budget = _inner(_cap($.module, G_OUTPUT, CAP_OUTPUT)) + PUBLISH_VR_GAS
+            + (Quality.state().policy == address(0) ? _qualityWrites() : 0);
         (bool ok, bool short) =
             _contained(STEP_OUTPUT, budget, abi.encodeCall(IVRSteps.stepPublish, (resultId)));
         if (short) revert BudgetShort(STEP_OUTPUT);
@@ -618,60 +611,6 @@ contract ValidatorRegistry is VRShared {
             v.members[i] = _seatMember(seats[i]);
         }
         v.changes = $.outputChanges[resultId];
-    }
-
-    function committee() external view returns (Member[] memory) {
-        return _committeeMembers();
-    }
-
-    /// @notice The ids of the committee in force, ascending: `committee()` without the binding reads.
-    function committeeIds() external view returns (uint64[] memory) {
-        return _committeeIds();
-    }
-
-    /// @notice The Scheduled ForceRemove changes, ascending change id, with their target ids and `scheduledAt` (at most four). An
-    /// election module orders its removal pool by them (design 3.7.3) without copying every pending payload through `change`.
-    function scheduledForceRemoves()
-        external
-        view
-        returns (uint64[] memory changeIds, uint64[] memory targets, uint64[] memory scheduledAt)
-    {
-        VRLayout.VRStorage storage $ = VRLayout.load();
-        uint256 n = $.pendingIds.length;
-        uint64[] memory ids = new uint64[](n);
-        uint256 k = 0;
-        for (uint256 i = 0; i < n; ++i) {
-            VRLayout.Change storage ch = $.changes[$.pendingIds[i]];
-            if (ch.kind == VRC.K_FORCE_REMOVE && ch.state == VRC.CH_SCHEDULED) {
-                ids[k++] = $.pendingIds[i];
-            }
-        }
-        changeIds = new uint64[](k);
-        targets = new uint64[](k);
-        scheduledAt = new uint64[](k);
-        for (uint256 i = 0; i < k; ++i) {
-            changeIds[i] = ids[i];
-            targets[i] = _frId(ids[i]);
-            scheduledAt[i] = $.changes[ids[i]].scheduledAt;
-        }
-    }
-
-    /// @notice An identity's current binding as member words (generation g), or with `staged` its staged binding (generation g + 1):
-    /// the id, generation, node and key words and payee an output may carry for it (design 3.1 binding snapshots). Weights and the
-    /// exposure digest are zero; everything is zero when there is no such binding.
-    function bindingOf(uint64 id, bool staged) external view returns (Member memory m) {
-        VRLayout.VRStorage storage $ = VRLayout.load();
-        VRLayout.Identity storage idn = $.identities[id];
-        bytes32 ref = staged ? idn.stagedRef : idn.currentRef;
-        if (idn.generation == 0 || ref == 0) return m;
-        VRLayout.BindingRecord storage b = $.bindings[ref];
-        m.id = id;
-        m.generation = staged ? idn.generation + 1 : idn.generation;
-        m.rootNodeWord = b.rootNodeWord;
-        m.rootKeyHash = b.rootKeyHash;
-        m.evmNodeWord = b.evmNodeWord;
-        m.evmKeyHash = b.evmKeyHash;
-        m.payee = b.payee;
     }
 
     // =============================================================================================

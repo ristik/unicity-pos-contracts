@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
+import {ReservationFlow} from "./ReservationFixture.sol";
 
 import {P85Flow} from "./P85Flow.sol";
 import {RegistryDriver} from "./RegistryDriver.sol";
@@ -28,7 +29,7 @@ import {
 /// generation retires and is then charged for the Go-signed equivocation through its historical exposure in J, so its lot is held;
 /// identity 2's lot is clean. Past the gates the clean lot matures and its credit is claimed while the held lot cannot mature; once
 /// the case is settled the held lot matures with the penalty deducted and is claimed too.
-contract XRepoRetirementTest is P85Flow {
+contract XRepoRetirementTest is ReservationFlow {
     string internal constant GO_RETIREMENT = "/test/p85/fixtures/xrepo-go-retirement.json";
     string internal constant PUBLICATION = "/test/p85/fixtures/publication.json";
     bytes32 internal constant ORIGIN = keccak256("origin/1");
@@ -114,7 +115,7 @@ contract XRepoRetirementTest is P85Flow {
     function _publish() internal returns (bytes32 resultID) {
         _block(100_000, 604_800, _none());
         vm.prank(sys);
-        election.elect(ORIGIN);
+        _reserveFixture(ORIGIN);
         resultID = election.openResult();
         ElectionStorage.PoPInput[] memory inputs =
             new ElectionStorage.PoPInput[](election.frozenMembers(resultID).length);

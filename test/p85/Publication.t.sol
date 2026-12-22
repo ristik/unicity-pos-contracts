@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
+import {ReservationFlow} from "./ReservationFixture.sol";
 
 import {P85Flow} from "./P85Flow.sol";
 import {ElectionPolicy, ElectionStorage} from "../../src/p85/ElectionPolicy.sol";
@@ -15,7 +16,7 @@ import {
 } from "../../src/p85/P85Types.sol";
 
 /// @notice PR3 slice 4: possession proofs, publication and the mandatory K commitment of a reserved result.
-contract PublicationTest is P85Flow {
+contract PublicationTest is ReservationFlow {
     address internal constant SYS = address(0xff00000000000000000000000000000000000001);
     bytes32 internal constant ORIGIN = keccak256("origin/1");
     bytes32 internal resultID;
@@ -37,7 +38,7 @@ contract PublicationTest is P85Flow {
         super.setUp();
         clock(100_000, 604_800);
         vm.prank(SYS);
-        election.elect(ORIGIN);
+        _reserveFixture(ORIGIN);
         resultID = election.openResult();
     }
 
@@ -372,7 +373,7 @@ contract PublicationTest is P85Flow {
 }
 
 /// @notice K carries the policy terms captured by the incumbent assignment, not the snapshot in force when the result is reserved.
-contract PublicationPolicyTest is P85Flow {
+contract PublicationPolicyTest is ReservationFlow {
     address internal constant SYS = address(0xff00000000000000000000000000000000000001);
 
     function _electionParams() internal pure override returns (ElectionParams memory) {
@@ -396,7 +397,7 @@ contract PublicationPolicyTest is P85Flow {
         source.addSnapshot(later);
         clock(100_000, 604_800);
         vm.prank(SYS);
-        election.elect(keccak256("origin"));
+        _reserveFixture(keccak256("origin"));
         ElectionStorage.RecoveryAuthorization memory a =
             election.recoveryAuthorization(election.openResult());
         assertEq(a.policyDigest, keccak256(abi.encode(_defaultPolicy())), "the genesis terms");

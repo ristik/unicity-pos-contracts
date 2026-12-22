@@ -112,6 +112,35 @@ contract SealRegistryTest is SealRegistryBase {
 
     // ---------------------------------------------------------------- successful transitions
 
+    function test_finalizeRequiresMatchingQualityConsumptionWhenRegistryInstalled() public {
+        OpenArgs memory a = firstPayload();
+        openAsSystem(a);
+        importEmptyAsSystem(a.n);
+        address vr = 0xFF00000000000000000000000000000000000003;
+        vm.etch(vr, hex"00");
+        bytes32 commitment = keccak256("R1");
+        assertRefused(
+            A_SYS, finalizeCalldata(a.n, commitment), SealRegistry.QualityEntryMissing.selector
+        );
+        SealRegistry seal = SealRegistry(A_SR);
+        vm.expectRevert(SealRegistry.NotSystemCaller.selector);
+        seal.recordQualityEntry(a.originIdentity);
+        vm.startPrank(vr);
+        vm.expectRevert(SealRegistry.QualityEntryMissing.selector);
+        seal.recordQualityEntry(bytes32(0));
+        seal.recordQualityEntry(a.originIdentity);
+        vm.expectRevert(SealRegistry.QualityEntryDuplicate.selector);
+        seal.recordQualityEntry(a.originIdentity);
+        vm.stopPrank();
+        uint256 height = vm.getBlockNumber();
+        vm.roll(height + 1);
+        assertRefused(
+            A_SYS, finalizeCalldata(a.n, commitment), SealRegistry.QualityEntryMissing.selector
+        );
+        vm.roll(height);
+        finalizeAsSystem(a.n, commitment);
+    }
+
     /// §9.2: first post-genesis payload, system-only.
     function test_firstPayloadOpenThenFinalizeWritesExactlyTheSpecifiedWords() public {
         OpenArgs memory a = firstPayload();

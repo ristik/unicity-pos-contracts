@@ -130,17 +130,14 @@ contract PosStandingTest is PosStandingFixture {
         );
         assertEq(vr.output(rid).state, VRC.OUT_PUBLISHED);
         VRLayout.ConsentState memory state = VRStandingFacet(VR_ADDR).standingState(gid(3));
-        assertEq(state.firstEligible, 2);
+        assertLe(state.firstEligible, state.current, "exit keeps incumbent consent");
     }
 
-    function test_unequalWeightsArePublishedWithoutParticipantMessages() public {
-        bondFor(gid(0), 100 * UCT);
-        bytes32 rid = _electFromStake();
-        OutputView memory out = vr.output(rid);
-        assertEq(out.state, VRC.OUT_PUBLISHED);
-        assertEq(out.members.length, 4);
-        assertGt(out.members[0].rawWeight, out.members[1].rawWeight);
-        assertEq(election.publication(rid).popCount, 0);
+    function test_seatedStakeCannotIncrease() public {
+        vm.deal(vm.addr(ownerPk(0)), 100 * UCT);
+        vm.prank(vm.addr(ownerPk(0)));
+        vm.expectRevert(abi.encodeWithSignature("LotCapacity()"));
+        custody.bond{value: 100 * UCT}(gid(0));
     }
 
     function test_custodyRegistrationUsesTheIdsAllocatedInVR() public {
@@ -173,12 +170,19 @@ contract PosStandingCompactTest is PosStandingFixture {
     }
 
     function _electionParams() internal pure override returns (ElectionParams memory) {
-        return ElectionParams(4, 16, 16, 4, 1, 1, 200, 100);
+        return ElectionParams(4, 16, 16, 4, 1, 1, 200, 400);
     }
 
     function _fillIndex() private {
+        _fillIndex(false);
+    }
+
+    function _fillIndex(bool allowShrink) private {
         for (uint256 i; i < 12; ++i) {
-            _bondAndDelegate(i, 1_000 * UCT);
+            // For a feasible native shrink, keep F at 49 both before
+            // and after removing seat 16 (150 votes to 149).
+            uint256 units = allowShrink && i >= 10 ? (i == 10 ? 9 : 1) : 10;
+            _bondAndDelegate(i, units * 100 * UCT);
             bytes32 old = custody.lastAckedAssignment();
             bytes32 rid = _electFromStake();
             assertEq(vr.output(rid).state, VRC.OUT_PUBLISHED);
@@ -195,7 +199,7 @@ contract PosStandingCompactTest is PosStandingFixture {
 
     function test_coldStandingElectionWithSixteenSeatsAndFullIndex() public {
         _fillIndex();
-        _advance(300, 200);
+        _advance(300, 500);
         _coolAll();
         vm.cool(standingFacet);
         uint256 before = gasleft();
@@ -211,9 +215,9 @@ contract PosStandingCompactTest is PosStandingFixture {
     }
 
     function test_faultedAdapterNativeRemovalReservesAndResolves() public {
-        _fillIndex();
-        uint64 removed = gid(0);
-        // Retirement invalidates offers, but the already-installed seat can be carried.
+        _fillIndex(true);
+        uint64 removed = 16;
+        // A pending exit keeps the already-installed seat's consent valid.
         vm.prank(vm.addr(ownerPk(1)));
         custody.requestRetirement(gid(1));
 
@@ -273,6 +277,7 @@ contract PosStandingCompactTest is PosStandingFixture {
         _vrElect(ORIGIN);
         assertEq(vr.health(), VRC.FAULTED);
         assertEq(vr.openOutput(), bytes32(0));
+        _advance(1, 2);
         _dumpNativeHook("full-roster");
         assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
         _checkNativeReservation(custody.lastAckedAssignment(), 16);
@@ -293,7 +298,7 @@ contract PosStandingCompactTest is PosStandingFixture {
         }
         ids[k++] =
             _queueOnly(VRC.K_FEE_PARAMS, abi.encode(uint64(2_000_000), uint64(8), address(0xFEE)));
-        ids[k++] = _queueOnly(VRC.K_COMMITTEE_LIMITS, abi.encode(uint32(1), uint32(16), uint32(16)));
+        ids[k++] = _queueOnly(VRC.K_COMMITTEE_LIMITS, abi.encode(uint32(4), uint32(16), uint32(16)));
         uint64 e = vr.config().knownRootEpoch;
         for (uint256 i; i < 6; ++i) {
             ids[k++] = _queueOnly(
@@ -327,6 +332,7 @@ contract PosStandingCompactTest is PosStandingFixture {
         vm.etch(ADAPTER, hex"60006000fd");
         _vrElect(ORIGIN);
         assertEq(vr.health(), VRC.FAULTED);
+        _advance(1, 2);
         _coolAll();
         vm.cool(standingFacet);
         uint256 g0 = gasleft();

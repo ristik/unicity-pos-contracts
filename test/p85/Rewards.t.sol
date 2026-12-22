@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
+import {ReservationFlow} from "./ReservationFixture.sol";
 
 import {P85Flow} from "./P85Flow.sol";
 import {RewardPool} from "../../src/p85/RewardPool.sol";
@@ -33,7 +34,7 @@ contract RejectingPayee {
 
 /// @notice T8 step 2 (briefs/t8-p7-design.md sections 4, 5): the funded reward pool over the authenticated timeline. The genesis committee
 /// is four identities of weight 10 each, paid to four distinct payees; the genesis assignment owns progress [0, ...).
-abstract contract RewardsBase is P85Flow {
+abstract contract RewardsBase is ReservationFlow {
     address internal constant SYS = address(0xff00000000000000000000000000000000000001);
     uint64 internal constant CAD_P = 5_000;
     uint64 internal constant CAD_T = 1_000;
@@ -158,7 +159,7 @@ contract RewardsTest is RewardsBase {
     function _reserveAtCadence() internal returns (bytes32 resultID) {
         clock(CAD_P, CAD_T);
         vm.prank(SYS);
-        election.elect(keccak256("origin"));
+        _reserveFixture(keccak256("origin"));
         resultID = election.openResult();
         assertTrue(resultID != bytes32(0));
     }
@@ -462,7 +463,7 @@ contract RewardsTest is RewardsBase {
         // the election at progress 5,037 activates it
         clock(5_037, 3_600);
         vm.prank(SYS);
-        election.elect(keccak256("origin"));
+        _reserveFixture(keccak256("origin"));
         assertEq(gov.currentPolicyID(), 2);
         assertEq(gov.snapshotAt(2).effectiveProgress, 5_037);
         bytes32 resultID = election.openResult();

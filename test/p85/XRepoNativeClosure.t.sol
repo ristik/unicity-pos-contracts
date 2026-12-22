@@ -8,7 +8,7 @@ import {CustodyStorage} from "../../src/p85/CustodyStorage.sol";
 import {CustodyGenesis} from "../../src/p85/CustodyGenesis.sol";
 import {ElectionPolicy} from "../../src/p85/ElectionPolicy.sol";
 import {Evidence} from "../../src/p85/Evidence.sol";
-import {SelectionEngine} from "../../src/p85/SelectionEngine.sol";
+import {QualitySelectionEngine} from "../../src/p85/quality/QualitySelection.sol";
 import {EligibilityReader} from "../../src/p85/EligibilityReader.sol";
 import {FixedPolicy} from "../../src/p85/FixedPolicy.sol";
 import {Member} from "../../src/vr/VRTypes.sol";
@@ -114,7 +114,7 @@ contract XRepoNativeClosureTest is P85Base {
             custody: address(custody),
             election: address(election),
             evidence: address(evidence),
-            selection: address(new SelectionEngine()),
+            selection: address(new QualitySelectionEngine()),
             reader: address(new EligibilityReader(address(custody), address(evidence))),
             policySource: policySource,
             roots: _recordSource(),

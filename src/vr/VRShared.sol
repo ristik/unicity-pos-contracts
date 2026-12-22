@@ -8,6 +8,7 @@ pragma solidity 0.8.37;
 import {VRC} from "./VRConstants.sol";
 import {VRCodec} from "./VRCodec.sol";
 import {VRChanges} from "./VRChanges.sol";
+import {Quality, IQuality, IQualityAdapter} from "./Quality.sol";
 import {VRLayout} from "./VRLayout.sol";
 import {NodeId} from "./NodeId.sol";
 import {StandingConsent} from "./StandingConsent.sol";
@@ -137,7 +138,7 @@ abstract contract VRShared {
     /// (test/vr/VRHookState.t.sol standing-native-full, with and without VR_BUILD=pos), and this keeps more than 30% over it (asserted
     /// there).
     uint256 internal constant NATIVE_VR_GAS = 7_500_000;
-    uint256 internal constant PUBLISH_VR_GAS = 2_600_000;
+    uint256 internal constant PUBLISH_VR_GAS = 4_000_000;
     uint256 internal constant VOID_VR_GAS = 40_000;
     /// @dev What `_callModule` requires on top of the cap before it calls (the inner call's EIP-150 headroom check).
     uint256 internal constant INNER_SLACK = 5_000;
@@ -200,6 +201,63 @@ abstract contract VRShared {
         assembly ("memory-safe") {
             ok := call(budget, address(), 0, add(data, 0x20), mload(data), 0, 0)
         }
+    }
+
+    /// @dev The inner layer: one call or staticcall into the module with an explicit cap below 63/64 of what is available, its revert
+    /// data never copied, and a successful return above `maxRet` refused before any copy.
+    function _callModule(
+        address module,
+        uint256 cap,
+        bytes memory data,
+        uint256 maxRet,
+        bool isStatic
+    ) internal returns (bytes memory ret) {
+        if (gasleft() < _inner(cap)) revert StepFailed();
+        bool ok;
+        uint256 rs;
+        assembly ("memory-safe") {
+            switch isStatic
+            case 0 { ok := call(cap, module, 0, add(data, 0x20), mload(data), 0, 0) }
+            default { ok := staticcall(cap, module, add(data, 0x20), mload(data), 0, 0) }
+            rs := returndatasize()
+        }
+        if (!ok || rs > maxRet) revert StepFailed();
+        ret = new bytes(rs);
+        assembly ("memory-safe") {
+            returndatacopy(add(ret, 0x20), 0, rs)
+        }
+    }
+
+    function _context(bytes32 origin, uint64 p, uint64 t)
+        internal
+        view
+        returns (VRCodec.Context memory c)
+    {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        c.origin = origin;
+        c.progress = p;
+        c.ucTime = t;
+        c.knownRootEpoch = $.status.knownRootEpoch;
+        c.lastAcked = $.lastAcked;
+        c.nMin = $.committeeLimits.nMin;
+        c.nTarget = $.committeeLimits.nTarget;
+        c.nMax = $.committeeLimits.nMax;
+        uint256 n = $.pendingIds.length;
+        uint256 due = 0;
+        uint16 fr = 0;
+        for (uint256 i = 0; i < n; ++i) {
+            uint64 id = $.pendingIds[i];
+            VRLayout.Change storage ch = $.changes[id];
+            if (ch.state != VRC.CH_SCHEDULED || ch.kind == VRC.K_MODULE_ACTION) continue;
+            if (ch.kind == VRC.K_FORCE_REMOVE) {
+                (bool found, uint256 pos) = _seatIndex(_frId(id));
+                if (found) fr |= uint16(1 << pos);
+            } else {
+                ++due;
+            }
+        }
+        c.dueWork = uint32(due);
+        c.forceRemoved = fr;
     }
 
     function _cap(VRLayout.ModuleCache storage m, uint256 g, uint64 vrCap)
@@ -286,6 +344,11 @@ abstract contract VRShared {
         VRLayout.VRStorage storage $ = VRLayout.load();
         uint64 p = $.watch.cachedProgress;
         VRLayout.Output storage o = $.outputs[rid];
+        if (Quality.enabled()) {
+            Quality.State storage s = Quality.state();
+            s.origins[rid] = s.origin;
+            s.trHashes[rid] = s.gate.trHash;
+        }
         o.state = VRC.OUT_RESERVED;
         o.attempt = attempt;
         o.reservedProgress = p;
@@ -320,6 +383,7 @@ abstract contract VRShared {
         if (standing) $.standingRoster[rid] = roster;
         o.membersDigest = VRCodec.membersDigest(ms);
         o.changesDigest = _changesDigest(rid);
+        if (Quality.enabled()) IQuality(address(this)).finishQuality(rid);
         o.outputCommit = VRCodec.outputCommit(
             VRCodec.CommitInput({
                 network: $.network,
@@ -524,6 +588,14 @@ abstract contract VRShared {
         if (!ok || w[0] > type(uint64).max - 2 * VRC.LIFETIME) return (VRChanges.BAD_METADATA, m);
         m.maxElectionInterval = uint64(w[0]);
         m.maxElectionSeconds = uint64(w[1]);
+        if (m.maxElectionSeconds != 0) {
+            (ok, w) = _getter(module, IQualityAdapter.minEmergencyInterval.selector, 2, bits);
+            if (
+                !ok || m.maxElectionInterval == 0
+                    || uint256(m.maxElectionInterval) * 2 > m.maxElectionSeconds
+                    || w[0] != m.maxElectionInterval || w[1] != m.maxElectionSeconds
+            ) return (VRChanges.BAD_METADATA, m);
+        }
         if (m.capabilities & VRC.CAP_LIABILITY_HOLDER != 0) {
             bits[0] = 160;
             bits[1] = 256;
@@ -662,7 +734,7 @@ abstract contract VRShared {
 
     function _standingCustody() internal view returns (address custody) {
         VRLayout.VRStorage storage $ = VRLayout.load();
-        custody = $.standing.custody;
+        custody = Quality.enabled() ? Quality.state().custody : $.standing.custody;
         if (
             custody != address(0)
                 && (custody != $.holders[0].holder

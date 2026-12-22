@@ -8,6 +8,7 @@ pragma solidity 0.8.37;
 import {VRC} from "./VRConstants.sol";
 import {VRCodec} from "./VRCodec.sol";
 import {VRChanges} from "./VRChanges.sol";
+import {Quality, IQuality, IQualityAdapter} from "./Quality.sol";
 import {VRLayout} from "./VRLayout.sol";
 import {VRShared} from "./VRShared.sol";
 import {IVRNativeCustody} from "./VRNativeCustody.sol";
@@ -121,6 +122,9 @@ contract VRRecordsFacet is VRShared {
         if (kind == VRC.REC_OUTPUT_REJECTED) {
             if (s == VRC.OUT_RESERVED || s == VRC.OUT_PUBLISHED || s == VRC.OUT_INVALIDATED) {
                 uint8 reason = uint8(_w(d, 1));
+                if (reason == VRC.REJ_EXPIRED && Quality.enabled()) {
+                    IQuality(address(this)).deferNewcomers(rid);
+                }
                 o.state = VRC.OUT_REJECTED;
                 emit OutputRejected(rid, reason);
                 // a root rejection of the active module's output for an output-level reason faults it (design 3.6.3)
@@ -149,7 +153,23 @@ contract VRRecordsFacet is VRShared {
                     return 0;
                 }
                 bool rec = kind == VRC.REC_RECOVERY_ACK;
-                if (!rec) _noteElection(r.progress, r.ucTime);
+                if (!rec) {
+                    _noteElection(r.progress, r.ucTime);
+                    if (Quality.enabled()) {
+                        Quality.state().ack.progress = r.progress;
+                        Quality.state().ack.ucTime = r.ucTime;
+                    }
+                }
+                if (Quality.enabled()) {
+                    Quality.State storage q = Quality.state();
+                    q.assignmentId = q.custody == address(0)
+                        ? rid
+                        : rec
+                            ? bytes32(_w(d, 1))
+                            : keccak256(
+                                abi.encode(keccak256("unicity.p85.primary-assignment"), rid)
+                            );
+                }
                 $.pendingPair = rid;
                 $.pending.pairRecovered = rec;
                 emit PairStaged(rid, rec);
@@ -179,6 +199,10 @@ contract VRRecordsFacet is VRShared {
         // staging stay as they are (design 4.1, 8.2).
         if (!recovered) _install(rid, o.membersDigest);
         $.status.knownRootEpoch = epoch;
+        if (Quality.enabled()) {
+            Quality.state().shardEpoch = uint64(_w(d, 3));
+            IQuality(address(this)).updateQuality(rid, recovered, epoch);
+        }
         $.watch.epochStartProgress = $.watch.cachedProgress;
         emit OutputAcknowledged(rid, recovered, epoch);
         sw = _release(rid, o, recovered ? VRC.RES_RECOVERED : VRC.RES_ACKNOWLEDGED, bitmap, epoch);
@@ -272,7 +296,7 @@ contract VRRecordsFacet is VRShared {
         VRLayout.VRStorage storage $ = VRLayout.load();
         if (
             $.detached[module]
-                || ($.standing.custody != address(0) && $.holders[0].module == module)
+                || (_standingCustody() != address(0) && $.holders[0].module == module)
         ) return;
         uint256 cap = _cap($.module, G_RECORD, CAP_RECORD) * count;
         _voidStep(
@@ -303,6 +327,10 @@ contract VRRecordsFacet is VRShared {
                 uint32(VRChanges.field(p, 1)),
                 uint32(VRChanges.field(p, 2))
             );
+            if (Quality.enabled()) {
+                Quality.state().spec.minSeats = uint8($.committeeLimits.nMin);
+                Quality.state().spec.maxSeats = uint8($.committeeLimits.nMax);
+            }
         } else if (kind == VRC.K_FEE_PARAMS) {
             $.feesPrevious = $.feesCurrent;
             $.feesCurrent = VRLayout.Fees(
@@ -438,6 +466,8 @@ contract VRRecordsFacet is VRShared {
         $.activeModule = next;
         $.activeModuleCodeHash = codeHash;
         $.module = meta;
+        $.emergency = $.changeEmergency[changeId];
+        if (Quality.enabled()) IQuality(address(this)).changedModule();
         $.changes[changeId].activeRootEpoch = $.status.knownRootEpoch;
         _terminate(changeId, VRC.CH_ACTIVE, 0);
         emit ChangeReleased(changeId, $.changes[changeId].boundTo, VRC.CH_ACTIVE, 0);

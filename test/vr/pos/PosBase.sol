@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
 
+import {Vm} from "forge-std/Vm.sol";
+import {IQuality} from "../../../src/vr/Quality.sol";
+import {Gate, QualityEvidence, QualityRow} from "../../../src/p85/quality/QualityTypes.sol";
+import {Limits} from "../../../src/p85/P85Types.sol";
 import {NodeIdText} from "../NodeIdText.sol";
 import {P85Flow} from "../../p85/P85Flow.sol";
 import {MockRootRecords} from "../../p85/MockRootRecords.sol";
@@ -52,8 +56,12 @@ abstract contract PosBase is P85Flow {
             distNum: 1,
             distDen: 4,
             cadenceRounds: 200,
-            cadenceSeconds: 100
+            cadenceSeconds: 400
         });
+    }
+
+    function _manifestLimits() internal pure virtual override returns (Limits memory) {
+        return Limits(8, 1, 4, 32);
     }
 
     function _recordSource() internal pure override returns (address) {
@@ -92,6 +100,13 @@ abstract contract PosBase is P85Flow {
     }
 
     function _vrGenesis() internal virtual returns (ValidatorRegistry.Genesis memory g) {
+        g.qualityProfile = 1;
+        g.qualityFacets = [
+            deployCode("QualityGateFacet.sol:QualityGateFacet"),
+            deployCode("QualityQueueFacet.sol:QualityQueueFacet"),
+            deployCode("QualityActionFacet.sol:QualityActionFacet"),
+            deployCode("QualityHistoryFacet.sol:QualityHistoryFacet")
+        ];
         g.network = NETWORK;
         g.governor = MULTISIG;
         g.module = ADAPTER;
@@ -112,8 +127,8 @@ abstract contract PosBase is P85Flow {
         g.maxM = p.maxM;
         g.distNum = p.distNum;
         g.distDen = p.distDen;
-        g.identities = new ValidatorRegistry.GenesisIdentity[](N_GENESIS);
-        for (uint256 i; i < N_GENESIS; ++i) {
+        g.identities = new ValidatorRegistry.GenesisIdentity[](_initialCount());
+        for (uint256 i; i < _initialCount(); ++i) {
             g.identities[i].owner = vm.addr(ownerPk(i));
             g.identities[i].binding = Registration({
                 rootNodeID: NodeIdText.peerId(
@@ -127,7 +142,7 @@ abstract contract PosBase is P85Flow {
                 payee: vm.addr(payeePk(i)),
                 nonce: 0
             });
-            g.identities[i].rawWeight = uint64(GENESIS_BOND / (100 * UCT));
+            g.identities[i].rawWeight = uint64(_initialBond(i) / (100 * UCT));
         }
     }
 
@@ -188,10 +203,14 @@ abstract contract PosBase is P85Flow {
         progress += dp;
         ucTime += dt;
         roots.setClock(progress, ucTime);
-        vm.roll(block.number + 1);
+        vm.roll(vm.getBlockNumber() + 1);
     }
 
-    function _vrElect(bytes32 origin) internal returns (uint8 outcome) {
+    function _vrElect(bytes32 origin) internal virtual returns (uint8 outcome) {
+        return QualityHook.run(vr, roots, origin, vm);
+    }
+
+    function _ordinary(bytes32 origin) internal returns (uint8 outcome) {
         vm.prank(SYS);
         outcome = vr.elect(origin);
     }
@@ -236,8 +255,21 @@ abstract contract PosBase is P85Flow {
     }
 
     /// @dev The cadence passes, the hook elects: the P85 election reserves a result and VR holds it Reserved (not yet Ready).
+    // A routine assessment without membership changes needs scheduled rule work
+    // to produce the reservation exercised by the publication and liability tests.
+    function _scheduleRule() internal {
+        vm.prank(MULTISIG);
+        uint64 changeId =
+            vr.queue(VRC.K_FEE_PARAMS, abi.encode(uint64(2_000_000), uint64(8), address(0xFEE)));
+        _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
+        vr.execute(changeId);
+    }
+
     function _electFromStake() internal returns (bytes32 rid) {
-        _advance(300, 200);
+        if (vr.pendingChanges().length == 0 && vr.committee().length == election.liveCount()) {
+            _scheduleRule();
+        }
+        _advance(300, 500);
         uint256 g0 = gasleft();
         uint8 o = _vrElect(ORIGIN);
         emit log_named_uint(
@@ -453,5 +485,47 @@ abstract contract PosBase is P85Flow {
         election.submitAssignmentPoPs(rid, pops);
         election.finalizeCandidate(rid);
         return vr.publish(rid);
+    }
+}
+
+/// @dev Fixture for tests that exercise the lifecycle with a fully healthy sample.
+library QualityHook {
+    function run(IVR vr, MockRootRecords roots, bytes32 origin, Vm vm) internal returns (uint8) {
+        IQuality quality = IQuality(address(vr));
+        (, uint64 root, uint64 shard,,) = quality.qualityAssignment();
+        Member[] memory roster = vr.committee();
+        bytes[] memory keys = new bytes[](roster.length);
+        uint64[] memory votes = new uint64[](roster.length);
+        uint64 total;
+        for (uint256 i; i < roster.length; ++i) {
+            keys[i] = vr.identity(roster[i].id).current.rootKey;
+            votes[i] = roster[i].weight;
+            total += votes[i];
+        }
+        roots.installEpoch(root, 1, false, 0, 1, 0, keys, votes);
+        roots.prepareQuality(origin, root, shard);
+        vm.prank(VRC.SYSTEM_CALLER);
+        Gate memory g = quality.qualityGate(origin);
+        vm.prank(VRC.SYSTEM_CALLER);
+        if (!g.required) return vr.elect(origin);
+        QualityEvidence memory e = QualityEvidence(
+            origin,
+            g.trHash,
+            bytes32("stats"),
+            g.authorizedRound,
+            g.profile,
+            root,
+            shard,
+            g.authorizedRound - 1,
+            g.acknowledgedDigest,
+            g.n,
+            uint16(g.n) * 8,
+            total,
+            new QualityRow[](g.n)
+        );
+        for (uint256 i; i < roster.length; ++i) {
+            e.rows[i] = QualityRow(e.samples, 1, 1, 1, 1, 8, 8, 0, 8, 8);
+        }
+        return quality.electWithQuality(origin, e);
     }
 }

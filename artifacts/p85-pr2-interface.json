@@ -46,7 +46,6 @@
       "Initialized(bytes32)": "0xdc73717d728bcfa015e8117438a65319aa06e979ca324afa6e1ea645c28ea15d",
       "LiveIndexChanged(uint64,bool)": "0xd29e08e8c314b5b10192fe139818d4104746e677dc1b942dbecc4b7f6702c318",
       "NoCandidate(bytes32,uint64,ElectionStorage.Reason,bytes32)": "0xbac438525d27366f10d1385a235002ed617f96bf3c362f8a27e135fe694e6f24",
-      "Parked(bytes32,uint64,uint64)": "0x8b03a43e4507a657f930be2b3a3f2bffb49e9d3aff228a67195e6fe79dfa38bb",
       "PoPAccepted(bytes32,uint64,bytes32)": "0x7c943eaffa0d6585118fc2b54776c982f688f490a002c248faba0535355cdce9",
       "ResultResolved(bytes32,uint8)": "0x6c84c70d32c46bb8d0566ad3e6dfb68e8c982ac6661d722a9ce1cec8f56ba9a1"
     },
@@ -54,6 +53,7 @@
       "FACTORY()": "2dd31000",
       "PUBLICATION_CODE_HASH()": "600698b5",
       "PUBLICATION_IMPL()": "366818d7",
+      "activateQuality(uint64,uint64)": "e5f20c68",
       "admitDelegation((uint64,uint64,(bytes32,bytes,bytes32,bytes,address),uint64,uint64,uint64),bytes,bytes)": "d99a0d2f",
       "anchorProgress()": "8d0dc522",
       "anchorTime()": "c536b728",
@@ -65,7 +65,10 @@
       "delegation(uint64,uint64)": "28fef7fd",
       "delegationDigest((uint64,uint64,(bytes32,bytes,bytes32,bytes,address),uint64,uint64,uint64))": "2640c08f",
       "elect(bytes32)": "45b7ffa0",
-      "electNow(bytes32,uint64,uint64,bytes32)": "b6a2210d",
+      "electWithQuality(bytes32,(bytes32,bytes32,bytes32,uint64,uint8,uint64,uint64,uint64,bytes32,uint8,uint16,uint64,(uint16,uint16,uint16,uint16,uint16,uint8,uint8,uint32,uint8,uint8)[]))": "9ca42727",
+      "emergencyRounds()": "5997052c",
+      "emergencySeconds()": "4f3aafe0",
+      "emergencyThresholds()": "85404d7b",
       "evidence()": "a77e0987",
       "finalizeCandidate(bytes32)": "ce48313e",
       "frozenMembers(bytes32)": "046b9998",
@@ -82,9 +85,6 @@
       "network()": "6739afca",
       "openResult()": "5552dcb8",
       "params()": "cff0ab96",
-      "parkExpired(bytes32,uint16,uint64)": "0b029278",
-      "parkMissed(bytes32,uint16,uint64)": "c3b781c2",
-      "parkedUntil(uint64)": "cb22f153",
       "policySource()": "b5e5f633",
       "popDigest(bytes32,uint64,bytes32)": "d9d6b15a",
       "popHash(bytes32,uint64)": "79da3463",
@@ -111,17 +111,16 @@
     "methodIdentifiers": {
       "CUSTODY()": "5bc357c6",
       "EVIDENCE()": "2398a77d",
-      "committed(bytes32)": "b5ee95d3",
+      "choose(address,address,bytes32,(bytes32,bytes32,bytes32,uint64,uint8,uint64,uint64,uint64,bytes32,uint8,uint16,uint64,(uint16,uint16,uint16,uint16,uint16,uint8,uint8,uint32,uint8,uint8)[]))": "0ca406e9",
       "covered(uint64,uint64,uint64,bytes32)": "8a39d3bd",
       "coveredSeat(uint64,uint64,uint64,uint256,bool)": "520966d2",
       "digests(bytes32)": "01ac4293",
       "evmKeyHashOf(bytes32)": "019e7a4d",
       "head(bytes32)": "f339e3b2",
       "kInputs(bytes32,address,address,address,address)": "509881c7",
-      "positions(uint64[])": "01ad4442",
+      "openLots(uint64,uint64)": "bb9f5b8a",
       "sessionState(bytes32)": "35150fe7",
-      "stillCovered(uint64,uint64,uint64,bytes32)": "e7aeb071",
-      "weights((uint64,uint64,bytes32,bytes32,bytes32)[],bytes32)": "db922710"
+      "stillCovered(uint64,uint64,uint64,bytes32)": "e7aeb071"
     }
   },
   "Evidence": {
@@ -288,6 +287,17 @@
       "REWARDS()": "c0034e0c"
     }
   },
+  "QualitySelectionEngine": {
+    "errors": {
+      "InvalidEvidence()": "c9779e3c",
+      "InvalidPolicy()": "d06b96b1",
+      "InvalidSnapshot()": "40f08cfe"
+    },
+    "events": {},
+    "methodIdentifiers": {
+      "select((uint32,bytes32,bytes32,uint8,uint8,uint8,uint8,uint8,uint8,uint8,(uint64,uint64),(uint64,uint64),uint8,uint8,uint8,uint8,uint128,uint128,uint64,(uint16,uint16),(uint16,uint16),(uint16,uint16),(uint16,uint16),uint8,(uint16,uint16),(uint16,uint16),uint8,uint8,uint8),(uint64,uint64,uint64,uint64,bytes32,bytes32,bytes32,bytes32,address,bytes32,uint256)[],((uint64,uint64,uint256,bytes32,bytes32,bytes32,(uint64,uint64),bool,bool,(uint64,uint64),uint64,uint256,uint256,bool)[],(uint64,uint64,uint64,uint64,bytes32)[],uint16,uint16),(bool,uint8,uint8,bytes32,bytes32,uint64,uint64,uint64,uint8,uint8,(uint64,uint64),bytes32),bytes32,(bytes32,bytes32,bytes32,uint64,uint8,uint64,uint64,uint64,bytes32,uint8,uint16,uint64,(uint16,uint16,uint16,uint16,uint16,uint8,uint8,uint32,uint8,uint8)[]),bool,uint16,uint16)": "8d3cb875"
+    }
+  },
   "RewardPool": {
     "errors": {
       "CommitteeTooLarge()": "f87187a8",
@@ -336,21 +346,6 @@
       "segmentCursor()": "6c593dbd",
       "surplus()": "13888565",
       "totalCredits()": "b5bd3eb9"
-    }
-  },
-  "SelectionEngine": {
-    "errors": {
-      "CommitteeAboveCap()": "a3457dd8",
-      "EmptyCommittee()": "3028b91f",
-      "InvalidCommittee(bool)": "fb8d4a3d",
-      "InvalidEligible()": "463a67ff",
-      "InvalidParams()": "a86b6512",
-      "WeightOverflow()": "d90fcde4",
-      "ZeroWeight()": "19a2a9bd"
-    },
-    "events": {},
-    "methodIdentifiers": {
-      "select((uint64,bytes32,uint64)[],(uint64,bytes32,uint64)[],(uint32,uint32,uint32,(uint64,uint64,uint64)))": "cff5a82f"
     }
   },
   "StakeCustody": {
@@ -458,11 +453,13 @@
       "FACTORY()": "2dd31000",
       "GENESIS_IMPL()": "8934de5d",
       "HOLDER_INDEX()": "5314b3cf",
+      "IDENTITY_IMPL()": "22b240df",
       "acceptRoles(uint64,uint64,address,address)": "2eac4b90",
       "anchorTerm(bytes32,bytes32,bytes32)": "baed1b42",
       "applyPenalty(bytes32,uint256)": "b06d3f5a",
       "applyRootRecords(uint32)": "1d2a0037",
       "assignmentExposures(bytes32)": "b40fe7d4",
+      "assignmentPrincipal(bytes32,uint64)": "9e2de9f8",
       "assignmentSeat(bytes32,uint256)": "d6b00661",
       "assignmentSeatCount(bytes32)": "1543ae1d",
       "assignments(bytes32)": "82c2901c",

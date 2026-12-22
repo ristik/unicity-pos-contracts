@@ -3,7 +3,7 @@ pragma solidity 0.8.37;
 
 import {P85Base} from "./P85Base.sol";
 import {StakeCustody} from "../../src/p85/StakeCustody.sol";
-import {CustodyGenesis} from "../../src/p85/CustodyGenesis.sol";
+import {CustodyIdentity} from "../../src/p85/CustodyIdentity.sol";
 import {CustodyStorage} from "../../src/p85/CustodyStorage.sol";
 import {ElectionPolicy, ElectionStorage} from "../../src/p85/ElectionPolicy.sol";
 import {KeyLib} from "../../src/p85/KeyLib.sol";
@@ -24,7 +24,7 @@ contract ForeignCustodyStorage is CustodyStorage {
         address withdrawal
     ) external returns (uint64) {
         (bool ok, bytes memory result) = implementation.delegatecall(
-            abi.encodeCall(CustodyGenesis.register, (key, pop, withdrawal))
+            abi.encodeCall(CustodyIdentity.register, (key, pop, withdrawal))
         );
         if (!ok) {
             assembly ("memory-safe") {
@@ -46,7 +46,7 @@ contract IdentityTest is P85Base {
         address withdrawal = vm.addr(0x9201);
         bytes memory key = compressed(0x9101);
         bytes memory pop = sign(0x9101, registerDigest(owner, withdrawal, key, 0));
-        vm.etch(custody.GENESIS_IMPL(), hex"60006000f3");
+        vm.etch(custody.IDENTITY_IMPL(), hex"60006000f3");
 
         vm.prank(owner);
         vm.expectRevert(CustodyStorage.InvalidGenesis.selector);
@@ -54,7 +54,7 @@ contract IdentityTest is P85Base {
     }
 
     function test_directIdentityCallsRequireAnInitializedImplementation() public {
-        CustodyGenesis implementation = CustodyGenesis(custody.GENESIS_IMPL());
+        CustodyIdentity implementation = CustodyIdentity(custody.IDENTITY_IMPL());
         assertFalse(implementation.initialized());
 
         vm.expectRevert(CustodyStorage.NotInitialized.selector);
@@ -71,7 +71,7 @@ contract IdentityTest is P85Base {
         bytes32 keyHash = keccak256(key);
         uint64 lastID = custody.nextStakingID();
         uint64 nonce = custody.registerNonce(owner);
-        address implementation = custody.GENESIS_IMPL();
+        address implementation = custody.IDENTITY_IMPL();
         ForeignCustodyStorage foreign = new ForeignCustodyStorage(NETWORK, lastID);
         assertEq(foreign.registerNonce(owner), nonce);
 
@@ -316,7 +316,7 @@ contract IdentityTest is P85Base {
         uint64 id = gid(0);
         bytes memory key = compressed(0x9301);
         bytes memory pop = sign(0x9301, _rootKeyDigest(id, key));
-        vm.etch(custody.GENESIS_IMPL(), hex"60006000f3");
+        vm.etch(custody.IDENTITY_IMPL(), hex"60006000f3");
 
         vm.prank(vm.addr(ownerPk(0)));
         vm.expectRevert(CustodyStorage.InvalidGenesis.selector);

@@ -310,6 +310,16 @@ abstract contract CustodyStorage is ReentrancyGuard {
 
     mapping(bytes32 => TermAnchor) public termAnchors;
 
+    // Frozen stake is independent of both voting weights. A recovery keeps the
+    // old assignment's snapshot, even after a later debit to a referenced lot.
+    mapping(bytes32 => mapping(uint64 => uint256)) internal _principal;
+    mapping(bytes32 => bytes32) internal _principalSource;
+
+    function assignmentPrincipal(bytes32 assignment, uint64 id) public view returns (uint256) {
+        bytes32 source = _principalSource[assignment];
+        return _principal[source == 0 ? assignment : source][id];
+    }
+
     function _compact() internal view returns (bool) {
         return limits.lMax == 1 && limits.vMax > 8 && deploymentDomain != address(this);
     }

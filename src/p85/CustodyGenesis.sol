@@ -44,13 +44,11 @@ import {Member} from "../vr/VRTypes.sol";
 import {CustodyStorage} from "./CustodyStorage.sol";
 
 /// @title CustodyGenesis
-/// @notice Fixed implementation for custody genesis, identity updates, binding interning and election reservations.
+/// @notice Fixed implementation for custody genesis, binding interning and election reservations.
 /// StakeCustody authenticates this runtime before delegating the call in its own storage.
 // forge-lint: disable-next-line(locked-ether)
 contract CustodyGenesis is CustodyStorage {
     constructor(address factory_) CustodyStorage(factory_) {}
-
-    error StandingRegistrationRequired();
 
     /// @notice Factory-only genesis step 1: wire the fixed modules and parameters. The factory then
     /// calls `seedGenesis` once per manifest identity and `sealGenesis`, all in its constructor.
@@ -115,6 +113,7 @@ contract CustodyGenesis is CustodyStorage {
         bytes32 evmHash = _claimKey(evmKey, id, ROLE_EVM);
         positions[id] = Position(owner, withdrawal, rootHash, bytes32(0), 1, 0, 0, 0, false);
         uint256 lotID = _newLot(id, msg.value);
+        _principal[genesisAssignmentID][id] = msg.value;
         if (_compact()) {
             uint64 handle = _recordBinding(
                 SeatBinding(id, 1, rootNode, rootHash, evmNode, evmHash, operatorPayee)
@@ -172,86 +171,6 @@ contract CustodyGenesis is CustodyStorage {
         emit Initialized(manifestHash);
     }
 
-    /// @notice Register a new identity owned by the caller, proving possession of its root key.
-    function register(bytes calldata rootKey, bytes calldata pop, address withdrawal)
-        external
-        returns (uint64 id)
-    {
-        if (!initialized) revert NotInitialized();
-        if (withdrawal == address(0)) revert ZeroAddress();
-        if (VRStandingView.enabled(
-                deploymentDomain == address(this) ? address(0) : deploymentDomain
-            )) {
-            revert StandingRegistrationRequired();
-        }
-        bytes32 digest = keccak256(
-            abi.encode(
-                POP_REGISTER,
-                network,
-                block.chainid,
-                address(this),
-                msg.sender,
-                withdrawal,
-                keccak256(rootKey),
-                registerNonce[msg.sender]
-            )
-        );
-        _requireRootKeyProof(rootKey, digest, pop);
-        registerNonce[msg.sender]++;
-        id = ++nextStakingID;
-        _registerIdentity(id, rootKey, withdrawal);
-    }
-
-    /// Opens custody against the ID already allocated and admitted by VR.
-    function registerStanding(uint64 id, bytes calldata rootKey, address withdrawal) external {
-        if (!initialized) revert NotInitialized();
-        if (withdrawal == address(0)) revert ZeroAddress();
-        if (id == 0 || positions[id].owner != address(0)) revert UnknownIdentity();
-        if (
-            deploymentDomain == address(this) || !VRStandingView.enabled(deploymentDomain)
-                || !IVRStanding(deploymentDomain).admitsCustody(id, msg.sender, keccak256(rootKey))
-        ) revert StandingRegistrationRequired();
-        if (id > nextStakingID) nextStakingID = id;
-        _registerIdentity(id, rootKey, withdrawal);
-    }
-
-    function _registerIdentity(uint64 id, bytes calldata rootKey, address withdrawal) private {
-        bytes32 keyHash = _claimKey(rootKey, id, ROLE_ROOT);
-        positions[id] = Position({
-            owner: msg.sender,
-            withdrawal: withdrawal,
-            rootKeyHash: keyHash,
-            stagedRootKeyHash: bytes32(0),
-            generation: 1,
-            roleNonce: 0,
-            openLots: 0,
-            lotCount: 0,
-            retirementRequested: false
-        });
-        emit Registered(id, msg.sender, keyHash, withdrawal);
-    }
-
-    /// @notice Stage a future root key; it activates only with committed membership.
-    function proposeRootKey(uint64 id, bytes calldata key, bytes calldata pop) external {
-        if (!initialized) revert NotInitialized();
-        Position storage p = _owned(id);
-        bytes32 digest = keccak256(
-            abi.encode(
-                POP_ROOT_KEY,
-                network,
-                block.chainid,
-                address(this),
-                id,
-                p.generation,
-                keccak256(key),
-                p.roleNonce
-            )
-        );
-        _requireRootKeyProof(key, digest, pop);
-        bytes32 keyHash = _claimKey(key, id, ROLE_ROOT);
-        p.stagedRootKeyHash = keyHash;
-    }
-
     /// @notice Save the exact delegation version for subsequent reservations and evidence.
     function internSeatBinding(SeatBinding calldata binding) external {
         if (!initialized) revert NotInitialized();
@@ -292,7 +211,7 @@ contract CustodyGenesis is CustodyStorage {
                 ReserveMember calldata m = in_.members[i];
                 if (m.id <= previous) revert MembersUnsorted();
                 previous = m.id;
-                _checkPrimaryMember(m);
+                _principal[in_.assignmentID][m.id] = _checkPrimaryMember(m);
                 a.exposureIDs
                     .push(
                         _createExposure(
@@ -356,7 +275,7 @@ contract CustodyGenesis is CustodyStorage {
         returns (bytes32[] memory lotDigests)
     {
         if (!initialized) revert NotInitialized();
-        if (msg.sender != deploymentDomain || !VRStandingView.enabled(deploymentDomain)) {
+        if (msg.sender != deploymentDomain || deploymentDomain == address(this)) {
             revert NotRegistry();
         }
         if (recordCursor != IRootRecords(roots).recordCount()) revert RecordOutOfOrder();
@@ -410,10 +329,9 @@ contract CustodyGenesis is CustodyStorage {
                 seat = seats[j++];
                 if (uint64(seat) >= m.id) break;
             }
-            if (
-                m.id == 0 || uint64(seat) != m.id || m.weight == 0
-                    || m.rawWeight != uint64(seat >> 192)
-            ) revert WrongKey();
+            if (m.id == 0 || uint64(seat) != m.id || m.weight == 0 || m.rawWeight == 0) {
+                revert WrongKey();
+            }
             uint64 handle = uint64(seat >> 64);
             // forge-lint: disable-end(unsafe-typecast)
             SeatBinding storage b = _bindings[handle];
@@ -423,6 +341,11 @@ contract CustodyGenesis is CustodyStorage {
                     || b.evmKeyHash != m.evmKeyHash || b.payee != m.payee
             ) revert WrongKey();
             uint256 lot = _generationLots[m.id][m.generation][0];
+            uint256 backing = _lots[lot].remaining;
+            if (backing < minBond || backing < uint256(m.rawWeight) * bondUnit) {
+                revert InsufficientCoverage();
+            }
+            _principal[assignmentID][m.id] = backing;
             members[i].exposureDigest = keccak256(abi.encode(uint256(32), uint256(1), lot));
             _seats[assignmentID].push(_packSeat(m.id, handle, m.weight, m.rawWeight));
         }
@@ -445,12 +368,19 @@ contract CustodyGenesis is CustodyStorage {
             }
             Exposure storage old = exposures[eid];
             if (
-                m.id == 0 || old.id != m.id || old.generation != m.generation
-                    || old.rawWeight != m.rawWeight || old.rootKeyHash != m.rootKeyHash
-                    || old.evmKeyHash != m.evmKeyHash || old.operatorPayee != m.payee
-                    || old.referencesReleased || m.weight == 0
+                m.id == 0 || old.id != m.id || old.generation != m.generation || m.rawWeight == 0
+                    || old.rootKeyHash != m.rootKeyHash || old.evmKeyHash != m.evmKeyHash
+                    || old.operatorPayee != m.payee || old.referencesReleased || m.weight == 0
             ) revert WrongKey();
             uint256[] memory lots = old.lotIDs;
+            uint256 backing = 0;
+            for (uint256 k = 0; k < lots.length; ++k) {
+                backing += _lots[lots[k]].remaining;
+            }
+            if (backing < minBond || backing < uint256(m.rawWeight) * bondUnit) {
+                revert InsufficientCoverage();
+            }
+            _principal[assignmentID][m.id] = backing;
             members[i].exposureDigest = keccak256(abi.encode(lots));
             a.exposureIDs
                 .push(
@@ -469,60 +399,6 @@ contract CustodyGenesis is CustodyStorage {
         }
         a.exposureDigest = _digestExposures(a.exposureIDs);
         a.keyDigest = _digestKeys(a.exposureIDs);
-    }
-
-    /// @notice The owner proposes a role tuple at the exact current role nonce. Every nominated
-    /// holder must accept; replacing the withdrawal authority also needs the current withdrawal
-    /// authority's consent, given by calling `acceptRoles` as that authority.
-    function proposeRoles(uint64 id, address newOwner, address newWithdrawal, uint64 nonce)
-        external
-    {
-        if (!initialized) revert NotInitialized();
-        Position storage p = positions[id];
-        if (p.owner == address(0)) revert UnknownIdentity();
-        if (p.owner != msg.sender) revert NotOwner();
-        if (nonce != p.roleNonce) revert RoleNonceMismatch();
-        if (newOwner == address(0) || newWithdrawal == address(0)) revert ZeroAddress();
-        uint8 required = 0;
-        if (newOwner != p.owner) required |= ROLE_BIT_OWNER;
-        if (newWithdrawal != p.withdrawal) required |= ROLE_BIT_WITHDRAWAL | ROLE_BIT_CONSENT;
-        if (required == 0) revert NoRoleChange();
-        _pendingRoles[id] = PendingRoles(newOwner, newWithdrawal, nonce, required, 0);
-        emit RolesProposed(id, newOwner, newWithdrawal, nonce);
-    }
-
-    /// @notice A nominated holder accepts (or the current withdrawal authority consents); once
-    /// every required acceptance is in, the tuple installs atomically. Calldata binds both nominated
-    /// addresses, so replacing a pending proposal cannot redirect an already prepared acceptance.
-    /// Existing credits keep their creditor.
-    function acceptRoles(uint64 id, uint64 nonce, address newOwner, address newWithdrawal)
-        external
-    {
-        if (!initialized) revert NotInitialized();
-        Position storage p = positions[id];
-        PendingRoles storage r = _pendingRoles[id];
-        if (r.required == 0 || r.nonce != nonce) revert NoPendingRoles();
-        if (nonce != p.roleNonce) revert RoleNonceMismatch();
-        if (newOwner != r.newOwner || newWithdrawal != r.newWithdrawal) revert RoleTupleMismatch();
-        uint8 bits = 0;
-        if (msg.sender == r.newOwner) bits |= ROLE_BIT_OWNER;
-        if (msg.sender == r.newWithdrawal) bits |= ROLE_BIT_WITHDRAWAL;
-        if (msg.sender == p.withdrawal) bits |= ROLE_BIT_CONSENT;
-        bits &= r.required;
-        if (bits == 0) revert NotNominated();
-        r.given |= bits;
-        if (r.given != r.required) return;
-        if (
-            p.owner != r.newOwner && deploymentDomain != address(this)
-                && VRStandingView.enabled(deploymentDomain)
-        ) {
-            IVRStanding(deploymentDomain).transferStandingOwner(id, p.owner, r.newOwner);
-        }
-        p.owner = r.newOwner;
-        p.withdrawal = r.newWithdrawal;
-        p.roleNonce++;
-        emit RolesAccepted(id, r.newOwner, r.newWithdrawal, nonce);
-        delete _pendingRoles[id];
     }
 
     /// @notice Capture the report anchors of a closed term (#1297/#1298), in custody's storage. Permissionless and once per term: the
@@ -577,10 +453,6 @@ contract CustodyGenesis is CustodyStorage {
         emit TermAnchored(assignmentID, p0, t0);
     }
 
-    function _requireRootKeyProof(bytes memory key, bytes32 digest, bytes memory pop) private view {
-        if (!KeyLib.verify(key, digest, pop)) revert BadPossessionProof();
-    }
-
     function _anchorLot(Lot storage l, uint64 hold, uint64 window, uint64 time) private {
         if (hold > l.holdUntil) l.holdUntil = hold;
         if (window > l.evidenceUntil) l.evidenceUntil = window;
@@ -595,7 +467,7 @@ contract CustodyGenesis is CustodyStorage {
             ReserveMember calldata m = in_.members[i];
             if (m.id <= previous) revert MembersUnsorted();
             previous = m.id;
-            _checkPrimaryMember(m);
+            _principal[in_.assignmentID][m.id] = _checkPrimaryMember(m);
             uint64 handle = _latestBinding[m.id][positions[m.id].generation];
             SeatBinding storage b = _bindings[handle];
             if (
@@ -607,10 +479,14 @@ contract CustodyGenesis is CustodyStorage {
         _foldCompact(in_.assignmentID, true);
     }
 
-    function _checkPrimaryMember(ReserveMember calldata m) private view {
+    function _checkPrimaryMember(ReserveMember calldata m) private view returns (uint256 backing) {
         Position storage p = positions[m.id];
         if (p.owner == address(0)) revert UnknownIdentity();
-        if (p.retirementRequested) revert PrimaryRetiring();
+        if (
+            p.retirementRequested
+                && (deploymentDomain == address(this)
+                    || assignmentPrincipal(lastAckedAssignment, m.id) == 0)
+        ) revert PrimaryRetiring();
         if (IEvidence(evidence).excluded(m.id)) revert IdentityExcluded();
         if (m.weight == 0) revert ZeroWeight();
         if (
@@ -621,7 +497,6 @@ contract CustodyGenesis is CustodyStorage {
         if (ek.id != m.id || ek.role != ROLE_EVM) revert WrongKey();
         if (m.operatorPayee == address(0)) revert ZeroAddress();
         if (m.lotIDs.length != p.openLots) revert LotSetMismatch();
-        uint256 backing = 0;
         uint256 previousLot = 0;
         for (uint256 j = 0; j < m.lotIDs.length; ++j) {
             uint256 lotID = m.lotIDs[j];

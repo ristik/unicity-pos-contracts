@@ -6,6 +6,8 @@ pragma solidity 0.8.37;
 // forge-lint: disable-start(calls-loop, unsafe-typecast, unused-return)
 
 import {AssignmentSeat} from "../../p85/P85Types.sol";
+import {Assessment} from "../Quality.sol";
+import {QualityEvidence} from "../../p85/quality/QualityTypes.sol";
 import {VRC} from "../VRConstants.sol";
 import {VRCodec} from "../VRCodec.sol";
 import {Binding, Member, IVR, IElectionModule, IVRRecordSource, VRRecord} from "../VRTypes.sol";
@@ -26,9 +28,9 @@ interface IPosCustody is IStakeCustody {
 ///
 /// | Call | Behaviour |
 /// |---|---|
-/// | `elect` | maps P85's outcome; Reserved returns P85's own result id with `ready = false` |
+/// | `electWithQuality` | returns the assessment and reservation status, immediately ready for standing consent |
 /// | `outputOf` | Pending until P85 publishes (`finalizeCandidate`), NotMine for a foreign or lost result, Ready for a published, not lost, Reserved result: `frozenMembers`, custody's exposures and the frozen node words, with custody's exposure digest per member |
-/// | `onRecords` | parks the non-provers of an Expired `OutputRejected` in VR's own segment (`ElectionPolicy.parkExpired`, #1303), and a kind-9 `PoPMissed` to `ElectionPolicy.parkMissed` (#1319), then `custody.applyRootRecords(n)` (custody pulls from the SealRegistry itself) |
+/// | `onRecords` | delivers the ordered segment to custody |
 /// | `onResolved`, `onGovernance` | no-ops: the economic policy stays in `GovernanceParams` under the multisig |
 /// | `outputLost` | `ElectionPolicy` only, at the one place its `lost` bit is first set: `VR.invalidate(resultID, LOST)`, no try/catch |
 ///
@@ -53,10 +55,8 @@ interface IPosCustody is IStakeCustody {
 /// under the frozen custody generation with the frozen binding hash, takes the words from VR and outputs the frozen custody generation, so a later `admitDelegation` cannot make an aligned frozen
 /// snapshot unservable and a staged VR binding replaced at the same generation is not served.
 ///
-/// **Measured limit (sol and astra, #92).** The PoS-capable VR build (callback caps 5.0 / 1.5 / 2.5 M) carries the P85 election, publication
-/// and a one-record RecoveryAck, each with 20% headroom (elect 4.0 M, outputOf 1.2 M, onRecords 2.0 M), for a committee of at most 5 (K <= 5) drawn from an index of at most 8 identities of one lot each (the genesis script
-/// refuses more; test/vr/pos/PosLimit.t.sol holds the cold callback figures; K = 6 is outside the supported profile: with the closures staged before the RecoveryAck its callback is 2.15 M, inside the 2.5 M cap but above 2.0 M). Against the PoA build's caps a RecoveryAck already faults at
-/// K = 4, so this adapter is the PoS-capable build's module only.
+/// The compact generation supports 4–16 seats and up to 20 live offers. See
+/// QualityRegistryTest for cold end-to-end trials with the full change queue.
 ///
 /// Immutable, no proxy. `ELECTION` and `CUSTODY` are the generation's fixed modules.
 contract PosElectionAdapter is IElectionModule, IPosAdapter {
@@ -64,8 +64,9 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
     /// @dev ElectionPolicy's BINDING_DOMAIN: the frozen binding hash is keccak(domain, id, generation, node word, key hash, node word, key hash, payee).
     bytes32 internal constant BINDING_DOMAIN = keccak256("unicity.p85.delegation-binding");
 
-    // ---- gas bounds: the measured worst case x 5/4, below VR's caps (test/vr/pos/PosGas.t.sol) ----
-    uint64 internal constant GAS_ELECT = 7_000_000;
+    // 7,575,410 gas cold at 16 seats, 20 offers, 32 changes and a late shrink.
+    // Allow at least 25% margin including nested call forwarding, rounded up to 10M.
+    uint64 internal constant GAS_ELECT = 10_000_000;
     uint64 internal constant GAS_OUTPUT = 1_500_000;
     uint64 internal constant GAS_RECORD = 2_500_000;
     uint64 internal constant GAS_RESOLVED = 10_000;
@@ -77,10 +78,6 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
     address public immutable VR;
     ElectionPolicy public immutable ELECTION;
     IPosCustody public immutable CUSTODY;
-
-    /// @dev The park of an Expired result failed (bft-core#1303 review P3-1): VR never redelivers a segment, so the result stays unparked.
-    /// Parking only delays future eligibility, so the records still reach custody; the event makes the skip visible.
-    event ParkSkipped(bytes32 indexed resultID);
 
     error NotVR();
     error NotElection();
@@ -136,6 +133,10 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
         (,,,,,, rounds, ucSeconds) = ELECTION.params();
     }
 
+    function minEmergencyInterval() external view returns (uint64 rounds, uint64 ucSeconds) {
+        return (ELECTION.emergencyRounds(), ELECTION.emergencySeconds());
+    }
+
     /// @notice Custody is the liability holder (design 3.9: holder 0 of the PoS-prototype generation).
     function liabilityHolder() external view returns (address, bytes32) {
         return (address(CUSTODY), address(CUSTODY).codehash);
@@ -159,22 +160,27 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
 
     /// @notice Maps P85's outcome (design 3.8): Disabled, NotDue, Reserved (P85's own result id, `ready = false`: the result becomes
     /// Ready only after its possession proofs are in and `finalizeCandidate` has published it), NoCandidate.
-    function elect(bytes calldata context) external onlyVR returns (bytes memory) {
+    function elect(bytes calldata) external view onlyVR returns (bytes memory) {
+        revert BadArgument();
+    }
+
+    function electWithQuality(bytes calldata context, QualityEvidence calldata evidence)
+        external
+        onlyVR
+        returns (bytes memory reply)
+    {
         (uint8 err, VRCodec.Context memory c) = VRCodec.decodeContext(context);
-        if (err != VRCodec.OK) revert BadArgument();
-        ElectionStorage.Outcome o = ELECTION.elect(c.origin);
-        if (o == ElectionStorage.Outcome.Reserved) {
-            return VRCodec.packElect(
-                VRC.ELECT_RESERVED, VRStandingView.enabled(VR), ELECTION.lastAttemptResult()
-            );
+        if (err != VRCodec.OK || c.origin != evidence.origin || c.nTarget != c.nMax) {
+            revert BadArgument();
         }
-        if (o == ElectionStorage.Outcome.NotDue) {
-            return VRCodec.packElect(VRC.ELECT_NOT_DUE, false, 0);
-        }
-        if (o == ElectionStorage.Outcome.NoCandidateRecorded) {
-            return VRCodec.packElect(VRC.ELECT_NO_CANDIDATE, false, 0);
-        }
-        return VRCodec.packElect(VRC.ELECT_DISABLED, false, 0);
+        (uint8 outcome, Assessment memory a) = ELECTION.electWithQuality(c.origin, evidence);
+        bool reserved = outcome == VRC.ELECT_RESERVED;
+        return abi.encode(
+            VRCodec.packElect(
+                outcome, reserved && VRStandingView.enabled(VR), reserved ? a.resultId : bytes32(0)
+            ),
+            a
+        );
     }
 
     /// @notice Pending while P85 has not published the result, NotMine for a result that is not P85's open Reserved one (or is lost, or
@@ -189,31 +195,8 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
         if (p.lost) return VRCodec.packStatus(VRC.STATUS_NOT_MINE);
         if (!p.published) return VRCodec.packStatus(VRC.STATUS_PENDING);
 
-        uint256 count = CUSTODY.assignmentSeatCount(r.assignmentID);
-        bool standing = VRStandingView.enabled(VR);
-        Member[] memory ms;
-        if (count != 0) {
-            ms = new Member[](count);
-            for (uint256 i = 0; i < count; ++i) {
-                AssignmentSeat memory seat = CUSTODY.assignmentSeat(r.assignmentID, i);
-                Member memory m = _compactMember(seat, standing);
-                if (m.id == 0) return VRCodec.packStatus(VRC.STATUS_NOT_MINE);
-                ms[i] = m;
-            }
-        } else {
-            ElectionStorage.Frozen[] memory f = ELECTION.frozenMembers(resultId);
-            bytes32[] memory eids = CUSTODY.assignmentExposures(r.assignmentID);
-            if (f.length == 0 || f.length > VRC.MAX_COMMITTEE || eids.length != f.length) {
-                return VRCodec.packStatus(VRC.STATUS_NOT_MINE);
-            }
-            ms = new Member[](f.length);
-            for (uint256 i = 0; i < f.length; ++i) {
-                Member memory m =
-                    standing ? _standingMember(resultId, f[i], eids[i]) : _member(f[i], eids[i]);
-                if (m.id == 0) return VRCodec.packStatus(VRC.STATUS_NOT_MINE);
-                ms[i] = m;
-            }
-        }
+        Member[] memory ms = reservedMembers(resultId);
+        if (ms.length == 0) return VRCodec.packStatus(VRC.STATUS_NOT_MINE);
         VRCodec.OutputHeader memory h;
         h.resultId = resultId;
         h.predecessor = IVR(VR).lastAcked();
@@ -221,6 +204,35 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
         h.snapshotDigest = p.snapshotDigest;
         h.policyDigest = p.policyDigest;
         return VRCodec.packOutput(h, ms);
+    }
+
+    function reservedMembers(bytes32 resultId) public view returns (Member[] memory ms) {
+        ElectionStorage.Result memory r = ELECTION.result(resultId);
+        uint256 count = CUSTODY.assignmentSeatCount(r.assignmentID);
+        bool standing = VRStandingView.enabled(VR);
+
+        if (count != 0) {
+            ms = new Member[](count);
+            for (uint256 i = 0; i < count; ++i) {
+                AssignmentSeat memory seat = CUSTODY.assignmentSeat(r.assignmentID, i);
+                Member memory m = _compactMember(seat, standing);
+                if (m.id == 0) return new Member[](0);
+                ms[i] = m;
+            }
+        } else {
+            ElectionStorage.Frozen[] memory f = ELECTION.frozenMembers(resultId);
+            bytes32[] memory eids = CUSTODY.assignmentExposures(r.assignmentID);
+            if (f.length == 0 || f.length > VRC.MAX_COMMITTEE || eids.length != f.length) {
+                return new Member[](0);
+            }
+            ms = new Member[](f.length);
+            for (uint256 i = 0; i < f.length; ++i) {
+                Member memory m =
+                    standing ? _standingMember(resultId, f[i], eids[i]) : _member(f[i], eids[i]);
+                if (m.id == 0) return new Member[](0);
+                ms[i] = m;
+            }
+        }
     }
 
     function _compactMember(AssignmentSeat memory seat, bool standing)
@@ -335,15 +347,9 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
     /// @notice Root records (design 3.8): custody pulls them from the SealRegistry itself, from its own cursor, up to the end of this
     /// segment (a custody that is ahead has nothing to do; one that is behind catches up, within its batch limit).
     ///
-    /// **Parking (design 3.7.4 on the PoS stack, #1303).** First, every Expired `OutputRejected` of VR's own segment `[fromIndex, end)` is
-    /// handed to `ElectionPolicy.parkExpired` with its ordered ready bitmap and record progress. The segment is VR's, never custody's
-    /// cursor: custody's `applyRootRecords` is permissionless, so a custody that was front-run past the record still parks. P85 applies
-    /// each result once and ignores foreign ones. Parking only delays future eligibility, so a failed call is contained here (and
-    /// reported as `ParkSkipped`) and the records still reach custody.
     function onRecords(uint64 fromIndex, uint32 count) external onlyVR {
         if (VRStandingView.enabled(VR)) return;
         uint64 end = fromIndex + count;
-        _parkForRecords(fromIndex, end);
         uint64 cursor = CUSTODY.recordCursor();
         if (cursor >= end) return;
         (,,, uint32 maxBatch) = CUSTODY.limits();
@@ -352,32 +358,6 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
         CUSTODY.applyRootRecords(uint32(n));
     }
 
-    function _parkForRecords(uint64 fromIndex, uint64 end) private {
-        IVRRecordSource seal = IVRRecordSource(VRC.SEAL_REGISTRY);
-        for (uint64 i = fromIndex; i < end; ++i) {
-            VRRecord memory r = seal.recordAt(i);
-            if (
-                (r.kind != VRC.REC_POP_MISSED && r.kind != VRC.REC_OUTPUT_REJECTED)
-                    || !VRCodec.recordWellFormed(r.kind, r.data)
-            ) continue;
-            bytes32 rid = bytes32(VRCodec.wordAt(r.data, 0));
-            if (r.kind == VRC.REC_POP_MISSED) {
-                try ELECTION.parkMissed(rid, uint16(VRCodec.wordAt(r.data, 2)), r.progress) {}
-                catch {
-                    emit ParkSkipped(rid);
-                }
-            } else if (
-                r.kind == VRC.REC_OUTPUT_REJECTED && VRCodec.wordAt(r.data, 1) == VRC.REJ_EXPIRED
-            ) {
-                try ELECTION.parkExpired(rid, uint16(VRCodec.wordAt(r.data, 3)), r.progress) {}
-                catch {
-                    emit ParkSkipped(rid);
-                }
-            }
-        }
-    }
-
-    /// @dev Economic policy stays in `GovernanceParams` under the multisig.
     function onResolved(bytes32, uint8) external onlyVR {}
 
     function onGovernance(bytes calldata) external onlyVR {}

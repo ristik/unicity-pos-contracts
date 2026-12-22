@@ -43,7 +43,7 @@ contract PosCatchUpTest is PosBase {
             distNum: 1,
             distDen: 1,
             cadenceRounds: 200,
-            cadenceSeconds: 100
+            cadenceSeconds: 400
         });
     }
     uint256 internal constant IMPORT_CAP = 32;
@@ -132,7 +132,7 @@ contract PosCatchUpTest is PosBase {
     // generation, which needs a VR-side rebinding that this test does not drive. The retirement record is projected inside a 32-record burst, between an
     // election's publication and the next election, while elections keep coming due on the cadence. The live index never exceeds 5 of the
     // profile's 8 and the committee never exceeds 5; the number of retirements in the generation's lifetime is not bounded by the index.
-    uint256 internal constant BOND = 1_000 ether;
+    uint256 internal constant BOND = 100 ether;
     Joiner internal jx;
     uint64 internal jxGen;
     uint256 internal jxN; // the registration counter value of jx (its node ids)
@@ -252,6 +252,7 @@ contract PosCatchUpTest is PosBase {
 
     function _run(bool limited) internal {
         vm.pauseGasMetering();
+        _startCycle();
         _projectArrivals(55); // the initial backlog
         if (limited) {
             // the initial backlog is already in the registry's past: released at once, outside the rolling account
@@ -262,7 +263,7 @@ contract PosCatchUpTest is PosBase {
                 ++target;
             }
         }
-        _advance(300, 200); // the cadence has passed: an election is due at the start
+        _advance(300, 500); // the cadence has passed: an election is due at the start
         bytes32 incumbent = GENESIS_ASSIGNMENT;
         uint256[3] memory electionBlock;
         uint256 elections;
@@ -273,7 +274,7 @@ contract PosCatchUpTest is PosBase {
         bytes32 open;
         uint256 firstReservedBlock = type(uint256).max;
         for (uint256 b = 0; b < 400; ++b) {
-            _advance(uint64(ROOT_PER_EVM), 10);
+            _advance(uint64(ROOT_PER_EVM), 20);
             if (b < 330) {
                 // the producer, per root block of this EVM interval: steady independent retirements, and a burst root block
                 if (limited) {
@@ -347,7 +348,7 @@ contract PosCatchUpTest is PosBase {
                     || custody.recordCursor() < target);
             ++b
         ) {
-            _advance(uint64(ROOT_PER_EVM), 10);
+            _advance(uint64(ROOT_PER_EVM), 20);
             _release(b);
             _import();
             uint64 imported = roots.recordCount();

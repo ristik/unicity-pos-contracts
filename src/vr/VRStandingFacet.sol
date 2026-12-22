@@ -3,6 +3,7 @@ pragma solidity 0.8.37;
 
 import {KeyLib} from "../p85/KeyLib.sol";
 import {StandingConsent} from "./StandingConsent.sol";
+import {IQuality, Quality} from "./Quality.sol";
 import {VRLayout} from "./VRLayout.sol";
 import {VRShared} from "./VRShared.sol";
 import {Registration} from "./VRTypes.sol";
@@ -98,6 +99,7 @@ contract VRStandingFacet is VRShared {
         state.version = version;
         state.nonce = r.nonce + 1;
         $.offers[id][version] = VRLayout.ConsentOffer(ref, digest, custodyGeneration);
+        if (Quality.state().policy != address(0)) IQuality(address(this)).refreshOffer(id);
         emit StandingBindingOffered(id, version, digest);
     }
 
@@ -148,6 +150,7 @@ contract VRStandingFacet is VRShared {
             state.staged = 0;
             identity.stagedRef = 0;
         }
+        if (Quality.state().policy != address(0)) IQuality(address(this)).refreshOffer(id);
         emit StandingBindingPaused(id, version);
     }
 

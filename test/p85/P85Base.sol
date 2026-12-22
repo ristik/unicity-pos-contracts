@@ -7,7 +7,7 @@ import {StakeCustody} from "../../src/p85/StakeCustody.sol";
 import {CustodyGenesis} from "../../src/p85/CustodyGenesis.sol";
 import {ElectionPolicy} from "../../src/p85/ElectionPolicy.sol";
 import {Evidence} from "../../src/p85/Evidence.sol";
-import {SelectionEngine} from "../../src/p85/SelectionEngine.sol";
+import {QualitySelectionEngine} from "../../src/p85/quality/QualitySelection.sol";
 import {EligibilityReader} from "../../src/p85/EligibilityReader.sol";
 import {FixedPolicy} from "../../src/p85/FixedPolicy.sol";
 import {
@@ -155,9 +155,19 @@ abstract contract P85Base is Test {
         });
     }
 
+    function _initialBond(uint256) internal view virtual returns (uint256) {
+        return GENESIS_BOND;
+    }
+
+    function _initialCount() internal view virtual returns (uint256) {
+        return N_GENESIS;
+    }
+
     function _deploy(Policy memory policy) internal {
-        GenesisIdentity[] memory ids = new GenesisIdentity[](N_GENESIS);
-        for (uint256 i; i < N_GENESIS; ++i) {
+        uint256 totalBond;
+        GenesisIdentity[] memory ids = new GenesisIdentity[](_initialCount());
+        for (uint256 i; i < _initialCount(); ++i) {
+            totalBond += _initialBond(i);
             ids[i] = GenesisIdentity({
                 owner: vm.addr(ownerPk(i)),
                 withdrawal: vm.addr(wdPk(i)),
@@ -166,7 +176,7 @@ abstract contract P85Base is Test {
                 rootNodeID: nodeWord("root-", i),
                 evmNodeID: nodeWord("evm-", i),
                 operatorPayee: vm.addr(payeePk(i)),
-                bond: GENESIS_BOND
+                bond: _initialBond(i)
             });
         }
         // the modules are constructed with the address the factory will have: five creations (three modules, the engine, the reader)
@@ -179,7 +189,7 @@ abstract contract P85Base is Test {
             custody: cu,
             election: el,
             evidence: ev,
-            selection: address(new SelectionEngine()),
+            selection: address(new QualitySelectionEngine()),
             reader: address(new EligibilityReader(cu, ev)),
             network: NETWORK,
             rootNetwork: _rootNetwork(),
@@ -207,8 +217,8 @@ abstract contract P85Base is Test {
             hookCaller: _hookCaller(),
             deployment: _digestDomain()
         });
-        vm.deal(address(this), N_GENESIS * GENESIS_BOND + _rewardFunding());
-        factory = new PosFactory{value: N_GENESIS * GENESIS_BOND + _rewardFunding()}(c);
+        vm.deal(address(this), totalBond + _rewardFunding());
+        factory = new PosFactory{value: totalBond + _rewardFunding()}(c);
         custody = factory.CUSTODY();
         election = factory.ELECTION();
         evidence = factory.EVIDENCE();
@@ -250,7 +260,7 @@ abstract contract P85Base is Test {
             custody: address(custody),
             election: address(election),
             evidence: address(evidence),
-            selection: address(new SelectionEngine()),
+            selection: address(new QualitySelectionEngine()),
             reader: address(new EligibilityReader(address(custody), address(evidence))),
             policySource: policySource,
             roots: _recordSource(),

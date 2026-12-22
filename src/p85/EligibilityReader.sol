@@ -5,7 +5,10 @@ pragma solidity 0.8.37;
 // forge-lint: disable-start(calls-loop)
 
 import {AssignmentSeat, Position} from "./P85Types.sol";
-import {Continuity} from "./Continuity.sol";
+import {QualityRoster} from "../vr/QualityRoster.sol";
+import {IQuality} from "../vr/Quality.sol";
+import {Queue, Seat, QualityEvidence, Decision, Offer} from "./quality/QualityTypes.sol";
+import {QualitySelectionEngine} from "./quality/QualitySelection.sol";
 import {IStakeCustody, IEvidence} from "./IP85.sol";
 
 /// @title EligibilityReader
@@ -19,32 +22,6 @@ contract EligibilityReader {
     IStakeCustody public immutable CUSTODY;
     IEvidence public immutable EVIDENCE;
 
-    /// @dev An identity that may still be a primary candidate by position: it exists, has no retirement request and is not excluded.
-    struct Pos {
-        uint64 id;
-        uint64 generation;
-        bytes32 rootKeyHash;
-        bytes32 stagedRootKeyHash;
-    }
-
-    /// @dev A delegation ElectionPolicy accepted for the identity's open generation: the EVM key whose registration custody must confirm.
-    struct Delegated {
-        uint64 id;
-        uint64 generation;
-        bytes32 rootKeyHash;
-        bytes32 evmKeyHash;
-        bytes32 bindingHash;
-    }
-
-    /// @dev A fully eligible identity: assigned weight and the unreleased lots of its open generation, ascending.
-    struct Weighted {
-        uint64 id;
-        uint64 weight;
-        bytes32 binding; // the signing binding the continuity rule compares
-        uint256[] lots;
-    }
-
-    bytes32 internal constant SIGNING_DOMAIN = keccak256("unicity.p85.signing-binding");
     bytes32 internal constant CONTRACTS_DOMAIN = keccak256("unicity.p85.contracts");
 
     constructor(address custody, address evidence) {
@@ -52,106 +29,61 @@ contract EligibilityReader {
         EVIDENCE = IEvidence(evidence);
     }
 
-    /// @notice The given identities that pass the position checks, ascending by identity.
-    function positions(uint64[] memory ids) external view returns (Pos[] memory out) {
-        uint256 n = ids.length;
-        for (uint256 i = 1; i < n; ++i) {
-            uint64 id = ids[i];
-            uint256 j = i;
-            while (j > 0 && ids[j - 1] > id) {
-                ids[j] = ids[j - 1];
-                --j;
-            }
-            ids[j] = id;
-        }
-        Pos[] memory tmp = new Pos[](n);
-        uint256 count = 0;
-        for (uint256 i = 0; i < n; ++i) {
-            (bool read, bytes memory ret) =
-                address(CUSTODY).staticcall(abi.encodeCall(IStakeCustody.positions, (ids[i])));
-            if (!read) revert CustodyRead();
-            Position memory pos = abi.decode(ret, (Position));
-            if (pos.owner == address(0) || pos.retirementRequested || EVIDENCE.excluded(ids[i])) {
-                continue;
-            }
-            tmp[count++] = Pos(ids[i], pos.generation, pos.rootKeyHash, pos.stagedRootKeyHash);
-        }
-        out = new Pos[](count);
-        for (uint256 i = 0; i < count; ++i) {
-            out[i] = tmp[i];
-        }
-    }
-
-    /// @notice Of the delegated identities (ascending), those whose EVM key custody registered to them and whose open-generation
-    /// principal is at least B_min with a positive assigned weight, and the snapshot digest folded over them from `seed`.
-    function weights(Delegated[] memory d, bytes32 seed)
+    function openLots(uint64 id, uint64 generation)
         external
         view
-        returns (Weighted[] memory out, bytes32 digest)
+        returns (uint256[] memory ids, uint256 principal)
     {
-        uint128 unit = CUSTODY.bondUnit();
-        uint128 floor_ = CUSTODY.minBond();
-        Weighted[] memory tmp = new Weighted[](d.length);
-        uint256 count = 0;
-        for (uint256 i = 0; i < d.length; ++i) {
-            (uint64 keyID, uint8 role) = CUSTODY.keyOwner(d[i].evmKeyHash);
-            if (keyID != d[i].id || role != 2) continue;
-            (uint256[] memory lots, uint256 principal) = _openLots(d[i].id, d[i].generation);
-            if (principal < floor_) continue;
-            uint256 w = principal / unit;
-            if (w == 0 || w > type(uint64).max) continue;
-            bytes32 binding =
-                keccak256(abi.encode(SIGNING_DOMAIN, d[i].rootKeyHash, d[i].evmKeyHash));
-            digest = keccak256(
-                abi.encode(
-                    digest == bytes32(0) ? seed : digest,
-                    d[i].id,
-                    d[i].generation,
-                    d[i].bindingHash,
-                    w,
-                    keccak256(abi.encodePacked(lots))
-                )
-            );
-            // forge-lint: disable-next-line(unsafe-typecast)
-            tmp[count++] = Weighted(d[i].id, uint64(w), binding, lots); // checked above
-        }
-        if (count == 0) digest = seed;
-        out = new Weighted[](count);
-        for (uint256 i = 0; i < count; ++i) {
-            out[i] = tmp[i];
-        }
+        (principal,, ids) = QualityRoster.lots(CUSTODY, id, generation);
     }
 
-    /// @notice The last committed committee: the exposures of an assignment (ascending by StakingID) as continuity members.
-    function committed(bytes32 assignmentID) external view returns (Continuity.Member[] memory o) {
-        uint256 count = CUSTODY.assignmentSeatCount(assignmentID);
-        if (count != 0) {
-            o = new Continuity.Member[](count);
-            for (uint256 i = 0; i < count; ++i) {
-                AssignmentSeat memory m = CUSTODY.assignmentSeat(assignmentID, i);
-                o[i] = Continuity.Member(
-                    m.binding.id,
-                    keccak256(
-                        abi.encode(SIGNING_DOMAIN, m.binding.rootKeyHash, m.binding.evmKeyHash)
-                    ),
-                    m.weight
-                );
+    function choose(
+        IQuality vr,
+        QualitySelectionEngine engine,
+        bytes32 origin,
+        QualityEvidence calldata e
+    ) external view returns (Decision memory d, Offer[] memory offers) {
+        (,,,, Seat[] memory old) = vr.qualityAssignment();
+        Queue memory q = vr.qualityQueue();
+        // The registry supplies an incumbent's staged ref only after checking
+        // both authorizations. Distinguish payee-only changes from new authorities.
+        uint16 changed = 0;
+        uint16 rebound = 0;
+        uint256 k = 0;
+        for (uint256 i = 0; i < q.offers.length && k < old.length; ++i) {
+            Offer memory a = q.offers[i];
+            Seat memory seat = old[k];
+            if (seat.id != a.id) continue;
+            if (
+                a.eligible
+                    && a.bindingRef
+                        != keccak256(
+                            abi.encode(
+                                seat.rootNodeWord,
+                                seat.rootKeyHash,
+                                seat.evmNodeWord,
+                                seat.evmKeyHash,
+                                seat.payee
+                            )
+                        )
+            ) {
+                changed |= uint16(1 << k);
+                if (!vr.sameAuthority(a.id, a.bindingRef)) rebound |= uint16(1 << k);
             }
-            return o;
+            ++k;
         }
-        bytes32[] memory ids = CUSTODY.assignmentExposures(assignmentID);
-        o = new Continuity.Member[](ids.length);
-        for (uint256 i = 0; i < ids.length; ++i) {
-            (bool ok, bytes memory ret) =
-                address(CUSTODY).staticcall(abi.encodeCall(IStakeCustody.exposures, (ids[i])));
-            if (!ok) revert CustodyRead();
-            // (assignmentID, id, generation, weight, rawWeight, rootKeyHash, evmKeyHash, ...): the committed weight is q
-            (, uint64 id,, uint64 weight,, bytes32 rootKeyHash, bytes32 evmKeyHash) =
-                abi.decode(ret, (bytes32, uint64, uint64, uint64, uint64, bytes32, bytes32));
-            o[i] = Continuity.Member(
-                id, keccak256(abi.encode(SIGNING_DOMAIN, rootKeyHash, evmKeyHash)), weight
-            );
-        }
+        (d,) = engine.select(
+            vr.qualityPolicy(),
+            old,
+            q,
+            vr.prepared(),
+            origin,
+            e,
+            vr.scheduledBoundary(),
+            changed,
+            rebound
+        );
+        return (d, q.offers);
     }
 
     /// @notice custody's assignment head: its lineage and epochs.
@@ -364,25 +296,6 @@ contract EligibilityReader {
     }
 
     /// @dev Every unreleased lot of the open generation, ascending, and their remaining principal.
-    function _openLots(uint64 id, uint64 generation)
-        private
-        view
-        returns (uint256[] memory lots, uint256 principal)
-    {
-        uint256[] memory all = CUSTODY.generationLots(id, generation);
-        uint256[] memory keep = new uint256[](all.length);
-        uint256 count = 0;
-        for (uint256 i = 0; i < all.length; ++i) {
-            (uint256 remaining, uint256 category) = _lotWords(all[i]);
-            if (category == 4) continue; // released
-            keep[count++] = all[i];
-            principal += remaining;
-        }
-        lots = new uint256[](count);
-        for (uint256 i = 0; i < count; ++i) {
-            lots[i] = keep[i];
-        }
-    }
 }
 
 // forge-lint: disable-end(calls-loop)

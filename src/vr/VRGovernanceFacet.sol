@@ -5,8 +5,11 @@ pragma solidity 0.8.37;
 // the hook's maxBatch (at most 32 records). Calls into modules are contained steps (design section 3.3), never bubbling.
 // forge-lint: disable-start(calls-loop, reentrancy-no-eth, unsafe-typecast)
 
+import {VRViews} from "./VRViews.sol";
+import {VRCodec} from "./VRCodec.sol";
 import {VRC} from "./VRConstants.sol";
 import {VRChanges} from "./VRChanges.sol";
+import {Quality, IQuality, IQualityAdapter} from "./Quality.sol";
 import {VRLayout} from "./VRLayout.sol";
 import {VRShared} from "./VRShared.sol";
 import {
@@ -33,8 +36,37 @@ import {KeyLib} from "../p85/KeyLib.sol";
 contract VRGovernanceFacet is VRShared {
     address internal immutable SELF;
 
+    function moduleContext(bytes32 origin, uint64 p, uint64 t)
+        external
+        view
+        onlySelf
+        returns (bytes memory)
+    {
+        return VRCodec.encodeContext(_context(origin, p, t));
+    }
+
+    address public immutable VIEWS;
+    bytes32 private immutable VIEWS_HASH;
+
+    fallback() external onlyDelegated {
+        address target = VIEWS;
+        require(target.codehash == VIEWS_HASH);
+        // forge-lint: disable-next-line(controlled-delegatecall)
+        assembly ("memory-safe") {
+            let ptr := mload(0x40)
+            calldatacopy(ptr, 0, calldatasize())
+            let ok := delegatecall(gas(), target, ptr, calldatasize(), 0, 0)
+            returndatacopy(ptr, 0, returndatasize())
+            if iszero(ok) { revert(ptr, returndatasize()) }
+            return(ptr, returndatasize())
+        }
+    }
+
     constructor() {
         SELF = address(this);
+        address target = address(new VRViews());
+        VIEWS = target;
+        VIEWS_HASH = target.codehash;
     }
 
     modifier onlyDelegated() {
@@ -65,12 +97,18 @@ contract VRGovernanceFacet is VRShared {
         });
         uint8 code = VRChanges.check(kind, payload, env);
         if (code != 0) revert QueueRefused(code);
+        if (Quality.enabled() && kind == VRC.K_COMMITTEE_LIMITS && VRChanges.field(payload, 0) < 4)
+        {
+            revert QueueRefused(VRChanges.RANGE);
+        }
         if (kind == VRC.K_SET_MODULE) {
             (uint8 me, VRLayout.ModuleCache memory meta) = _readModule(
                 address(uint160(VRChanges.field(payload, 0))), bytes32(VRChanges.field(payload, 1))
             );
             if (me != 0) revert QueueRefused(me);
             $.changeModule[$.counters.nextChangeId] = meta;
+            $.changeEmergency[$.counters.nextChangeId] =
+                VRLayout.ElectionClock(meta.maxElectionInterval, meta.maxElectionSeconds, 0);
         } else if (kind == VRC.K_SCHEDULE_ACTIVATION) {
             if (
                 uint256($.status.activationCount) + $.pending.pendingSchedules
@@ -205,6 +243,7 @@ contract VRGovernanceFacet is VRShared {
         idn.owner = msg.sender;
         idn.generation = 1;
         idn.currentRef = _storeBinding(r.rootNodeID, r.rootKey, r.evmNodeID, r.evmKey, r.payee);
+        if (Quality.state().policy != address(0)) IQuality(address(this)).refreshOffer(id);
         emit Registered(id, msg.sender, idn.currentRef);
     }
 
@@ -241,6 +280,7 @@ contract VRGovernanceFacet is VRShared {
         idn.bindingNonce = r.nonce + 1;
         _storeBinding(r.rootNodeID, r.rootKey, r.evmNodeID, r.evmKey, r.payee);
         idn.stagedRef = ref;
+        if (Quality.state().policy != address(0)) IQuality(address(this)).refreshOffer(id);
         emit BindingProposed(id, r.nonce, ref);
     }
 
@@ -251,161 +291,5 @@ contract VRGovernanceFacet is VRShared {
         if (multiaddrs.length > ENDPOINTS_MAX) revert EndpointsTooLong();
         idn.endpoints = multiaddrs;
         emit EndpointsSet(id);
-    }
-
-    function identity(uint64 id) external view returns (IdentityView memory v) {
-        VRLayout.VRStorage storage $ = VRLayout.load();
-        VRLayout.Identity storage idn = $.identities[id];
-        v.owner = idn.owner;
-        v.generation = idn.generation;
-        v.currentRef = idn.currentRef;
-        v.stagedRef = idn.stagedRef;
-        v.bindingNonce = idn.bindingNonce;
-        v.registrationNonce = $.registrationNonce[idn.owner];
-        v.current = binding(idn.currentRef);
-        if (idn.stagedRef != 0) v.staged = binding(idn.stagedRef);
-        v.endpoints = idn.endpoints;
-    }
-
-    function ownerOf(uint64 id) external view returns (address) {
-        return VRLayout.load().identities[id].owner;
-    }
-
-    function registrationNonce(address owner) external view returns (uint64) {
-        return VRLayout.load().registrationNonce[owner];
-    }
-
-    /// @notice The write-once binding store (schema FD-16): a captured binding's preimages stay retrievable after any later staging.
-    function binding(bytes32 ref) public view returns (Binding memory b) {
-        VRLayout.BindingRecord storage s = VRLayout.load().bindings[ref];
-        b.rootNodeWord = s.rootNodeWord;
-        b.rootKeyHash = s.rootKeyHash;
-        b.evmNodeWord = s.evmNodeWord;
-        b.evmKeyHash = s.evmKeyHash;
-        b.payee = s.payee;
-        b.rootNodeID = s.rootNodeID;
-        b.rootKey = s.rootKey;
-        b.evmNodeID = s.evmNodeID;
-        b.evmKey = s.evmKey;
-    }
-
-    function change(uint64 changeId) external view returns (ChangeView memory v) {
-        VRLayout.VRStorage storage $ = VRLayout.load();
-        VRLayout.Change storage c = $.changes[changeId];
-        v.kind = c.kind;
-        v.state = c.state;
-        v.rejectReason = c.rejectReason;
-        v.notBeforeProgress = c.notBeforeProgress;
-        v.notBeforeTime = c.notBeforeTime;
-        v.activeRootEpoch = c.activeRootEpoch;
-        v.scheduledAt = c.scheduledAt;
-        v.payloadHash = c.payloadHash;
-        v.boundTo = c.boundTo;
-        v.payload = $.changePayload[changeId];
-    }
-
-    /// @notice Changes not Active, Cancelled or Rejected, ascending.
-    function pendingChanges() external view returns (uint64[] memory) {
-        return VRLayout.load().pendingIds;
-    }
-
-    function openOutput() external view returns (bytes32) {
-        return VRLayout.load().openOutput;
-    }
-
-    function lastAcked() external view returns (bytes32) {
-        return VRLayout.load().lastAcked;
-    }
-
-    function pendingPair() external view returns (bytes32) {
-        return VRLayout.load().pendingPair;
-    }
-
-    function health() external view returns (uint8) {
-        return VRLayout.load().status.health;
-    }
-
-    function activeModule() external view returns (ModuleView memory v) {
-        VRLayout.VRStorage storage $ = VRLayout.load();
-        v.module = $.activeModule;
-        v.codeHash = $.activeModuleCodeHash;
-        VRLayout.ModuleCache storage m = $.module;
-        v.meta = ModuleMeta(
-            m.moduleTag,
-            m.capabilities,
-            m.maxElectionInterval,
-            m.maxElectionSeconds,
-            m.gasBounds,
-            m.liabilityHolder,
-            m.liabilityHolderCodeHash
-        );
-        v.health = $.status.health;
-        v.workPending = $.watch.workPending;
-        v.workSince = $.watch.workSince;
-        v.workSinceTime = $.clock.workSinceTime;
-        v.stallDeadline = uint64(_deadline());
-    }
-
-    function config() external view returns (ConfigView memory v) {
-        VRLayout.VRStorage storage $ = VRLayout.load();
-        v.network = $.network;
-        v.governor = $.governor;
-        v.nMin = $.committeeLimits.nMin;
-        v.nTarget = $.committeeLimits.nTarget;
-        v.nMax = $.committeeLimits.nMax;
-        v.vMax = $.hookLimits.vMax;
-        v.lMax = $.hookLimits.lMax;
-        v.rMax = $.hookLimits.rMax;
-        v.maxBatch = $.hookLimits.maxBatch;
-        v.feesPrevious = FeeSet(
-            $.feesPrevious.baseFeeFloor,
-            $.feesPrevious.changeDenominator,
-            $.feesPrevious.feeCollector
-        );
-        v.feesCurrent = FeeSet(
-            $.feesCurrent.baseFeeFloor, $.feesCurrent.changeDenominator, $.feesCurrent.feeCollector
-        );
-        v.feesEffectiveBlock = $.feesEffectiveBlock;
-        v.delayRounds = VRC.DELAY_ROUNDS;
-        v.delaySeconds = VRC.DELAY_SECONDS;
-        v.knownRootEpoch = $.status.knownRootEpoch;
-        v.epochStartProgress = $.watch.epochStartProgress;
-        v.maxGas = $.params.maxGas;
-        v.systemGas = $.params.systemGas;
-        v.continuityMaxM = $.params.maxM;
-        v.continuityDistNum = $.params.distNum;
-        v.continuityDistDen = $.params.distDen;
-    }
-
-    /// @notice F(N) (schema section 12): the fees of block `n`, read at n - 1's post-state.
-    function feesFor(uint64 n) external view returns (FeeSet memory) {
-        VRLayout.VRStorage storage $ = VRLayout.load();
-        VRLayout.Fees storage f = n >= $.feesEffectiveBlock ? $.feesCurrent : $.feesPrevious;
-        return FeeSet(f.baseFeeFloor, f.changeDenominator, f.feeCollector);
-    }
-
-    function activationCount() external view returns (uint32) {
-        return VRLayout.load().status.activationCount;
-    }
-
-    function activationAt(uint32 i) external view returns (Activation memory a) {
-        VRLayout.Activation storage s = VRLayout.load().activations[i];
-        return
-            Activation(
-                s.ruleId, s.releaseDigest, s.rootEpoch, s.notBeforeUcTime, s.state, s.changeId
-            );
-    }
-
-    function holderCount() external view returns (uint8) {
-        return VRLayout.load().status.holderCount;
-    }
-
-    function holderAt(uint8 h) external view returns (HolderView memory) {
-        VRLayout.Holder storage s = VRLayout.load().holders[h];
-        return HolderView(s.holder, s.holderCodeHash, s.module, s.registeredEpoch);
-    }
-
-    function retired(uint8 holder, uint64 id, uint64 generation) external view returns (bool) {
-        return VRLayout.load().retired[holder][id][generation];
     }
 }

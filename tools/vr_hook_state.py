@@ -111,7 +111,10 @@ def main(raw, dest, pos=False, standing=False):
         hooks_path = raw / f"{name}.hooks.json"
         hooks = {k.lower(): v for k, v in json.loads(hooks_path.read_text()).items()} if hooks_path.exists() else None
         pre_s, diff, hooks_diff = {}, {}, {}
-        for role, addr in ACCOUNTS.items():
+        views = meta["views"].lower()
+        assert views in pre and views not in ACCOUNTS.values()
+        assert "views" not in code or code["views"]["address"] == views
+        for role, addr in {**ACCOUNTS, "views": views}.items():
             if addr not in pre:
                 assert addr not in post, (name, role)
                 continue

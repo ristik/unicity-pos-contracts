@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
+import {ReservationFlow} from "./ReservationFixture.sol";
 
 import {P85Flow} from "./P85Flow.sol";
 import {StakeCustody} from "../../src/p85/StakeCustody.sol";
@@ -33,7 +34,7 @@ import {
 ///   G closure (120, 1000), J closure (140, 1100), RecoveryAck (150, 1200), K closure (200, 1500).
 ///   J: offset 100, first round 101, H at round 130 -> J's last ordinary progress 129. K: offset 130, first round 131, epochs 3/3.
 ///   Default policy: holdNormal = holdSuffix 2000, evidence windows 1000, timeFloor 3600.
-contract PendingClosureSpecTest is P85Flow {
+contract PendingClosureSpecTest is ReservationFlow {
     uint64 internal constant J_H = 130;
     uint64 internal constant K_H = 160;
     address internal constant SYS = address(0xff00000000000000000000000000000000000001);
@@ -556,7 +557,7 @@ contract PendingClosureSpecTest is P85Flow {
         clock(cadP, cadT);
         vm.prank(SYS);
         assertEq(
-            uint8(election.elect(keccak256("origin/1"))), uint8(ElectionStorage.Outcome.Reserved)
+            uint8(_reserveFixture(keccak256("origin/1"))), uint8(ElectionStorage.Outcome.Reserved)
         );
         bytes32 resultID = election.openResult();
         bytes32 asgID = keccak256(abi.encode(keccak256("unicity.p85.primary-assignment"), resultID));
@@ -572,7 +573,7 @@ contract PendingClosureSpecTest is P85Flow {
         clock(3 * cadP, 3 * cadT);
         vm.prank(SYS);
         assertEq(
-            uint8(election.elect(keccak256("origin/2"))),
+            uint8(_reserveFixture(keccak256("origin/2"))),
             uint8(ElectionStorage.Outcome.Disabled),
             "the result is unresolved"
         );
