@@ -126,6 +126,50 @@ contract QualityExamplesTest is QualityBase {
         assertEq(uint8(choose(x).reason), uint8(Reason.Infeasible));
     }
 
+    function test_narrowedMinimumAllowsGrowthAndExactReturn() public view {
+        Input memory x = sample(7, 8, false);
+        Seat[] memory eight = sample(8, 8, false).old;
+        Seat[] memory recovery = sample(7, 7, false).old;
+        // Enter the range, then test a larger gap where one step cannot reach it.
+        for (uint8 minimum = 8; minimum <= 9; ++minimum) {
+            x.p.minSeats = minimum;
+            x.gate.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), x.p));
+            Decision memory d = choose(x);
+            assertEq(d.primary.length, 8);
+            assertTrue(
+                Limits.check(x.p, x.old, eight, recovery, d.classes, d.mode, d.departures, true)
+            );
+            assertFalse(
+                Limits.check(x.p, x.old, x.old, recovery, d.classes, d.mode, d.departures, true)
+            );
+            recovery[0].exposureDigest = bytes32("different");
+            assertFalse(
+                Limits.check(x.p, x.old, eight, recovery, d.classes, d.mode, d.departures, true)
+            );
+            recovery[0].exposureDigest = bytes32(0);
+        }
+    }
+
+    function test_narrowedMaximumAllowsShrinkAndExactReturn() public view {
+        Input memory x = sample(9, 9, false);
+        x.q.offers[8].exitPending = true;
+        Seat[] memory eight = sample(8, 8, false).old;
+        Seat[] memory recovery = sample(9, 9, false).old;
+        for (uint8 maximum = 8; maximum >= 7; --maximum) {
+            x.p.maxSeats = maximum;
+            x.gate.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), x.p));
+            Decision memory d = choose(x);
+            assertEq(d.primary.length, 8);
+            assertEq(d.departures[8], uint8(Departure.VoluntaryExit));
+            assertTrue(
+                Limits.check(x.p, x.old, eight, recovery, d.classes, d.mode, d.departures, true)
+            );
+            assertFalse(
+                Limits.check(x.p, x.old, x.old, recovery, d.classes, d.mode, new uint8[](9), true)
+            );
+        }
+    }
+
     function test_returnUsesAcknowledgedWeightsAndExactExposure() public pure {
         Input memory x = sample(6, 6, false);
         Seat[] memory seven = sample(7, 7, false).old;

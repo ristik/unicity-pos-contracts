@@ -37,6 +37,8 @@ locked exposures and recheck the complete proposal before publication.
 certified classes and actual departure reasons, including any binding
 authorization. Native PoS uses Routine, zero masks, no arrivals and only
 mandatory or governance departures. An exact return must reproduce all of O.
+O and its return use the fixed 4–16 seat bounds. A proposed primary must
+also be in the active governance range or strictly closer to that range than O.
 The overlaps exchange places, the distance and Routine bounds are symmetric,
 and a shrinking return has ratio one against each acknowledged weight.
 The forward repair authorization and reserve test apply once.

@@ -119,7 +119,8 @@ library Limits {
         returns (uint256 w)
     {
         t.n = roster.length;
-        if (t.n < p.minSeats || t.n > p.maxSeats) revert InvalidSnapshot();
+        // O and its exact return predate any newly active governance bounds.
+        if (t.n < 4 || t.n > 16) revert InvalidSnapshot();
         uint64 last = 0;
         for (uint256 i = 0; i < t.n; ++i) {
             Seat memory a = roster[i];
@@ -158,8 +159,17 @@ library Limits {
         if (b.silent > b.fault) revert InvalidSnapshot();
     }
 
+    function _distance(Base memory b, uint256 n) private pure returns (uint256) {
+        if (n < b.minSeats) return b.minSeats - n;
+        if (n > b.maxSeats) return n - b.maxSeats;
+        return 0;
+    }
+
     function counts(Base memory b, uint256 n, uint256 d, uint256 a) internal pure returns (bool) {
-        if (n < b.minSeats || n > b.maxSeats) return false;
+        if (n < 4 || n > 16) return false;
+        // Match registry admission. Only S must enter or approach the active range.
+        uint256 distance = _distance(b, n);
+        if (distance != 0 && distance >= _distance(b, b.n)) return false;
         if (b.mode == Mode.Hold) return d == 0 && a == 0;
         if (b.mode == Mode.EmergencyRepair) return d > 0 && a <= d;
         uint256 r = (n < b.n ? n : b.n) / 4;
