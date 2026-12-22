@@ -23,6 +23,7 @@ import {
     Limits,
     RecordKind,
     RecoveryAckData,
+    BoundaryData,
     DelegationRequest
 } from "../../../src/p85/P85Types.sol";
 import {VRC} from "../../../src/vr/VRConstants.sol";
@@ -517,19 +518,63 @@ contract QualityRegistryTest is QualityRegistryBase {
     }
 
     function test_identicalNativeBoundaryRestoresRangeAfterModuleFailure() public {
+        _restoreRange(false);
+    }
+
+    function test_identicalNativeBoundaryRestoresRangeAfterExactReturn() public {
+        _restoreRange(true);
+    }
+
+    function _exactReturn(bytes32 first) private {
+        (,,,, Seat[] memory before) = quality.qualityAssignment();
+        _advance(10, 10);
+        uint64 h = progress + 120;
+        pushRecord(RecordKind.Closure, closureData(GENESIS_ASSIGNMENT, h, "genesis"));
+        pushRecord(
+            RecordKind.Closure, closureData(election.result(first).assignmentID, h, "primary")
+        );
+        _vrApplyAll();
+        bytes32 recovered = keccak256("exact return");
+        pushRecord(
+            RecordKind.RecoveryAck,
+            abi.encode(
+                RecoveryAckData(
+                    first,
+                    recovered,
+                    progress + 5,
+                    progress + 6,
+                    h,
+                    progress + 7,
+                    progress + 8,
+                    3,
+                    3
+                )
+            )
+        );
+        pushRecord(RecordKind.Boundary, abi.encode(BoundaryData(first, 2, 3, 3, 5_000, true, 0)));
+        _vrApplyAll();
+        assertEq(_state(first), VRC.OUT_RECOVERED);
+        (bytes32 id,,,, Seat[] memory carried) = quality.qualityAssignment();
+        assertEq(id, recovered);
+        assertEq(custody.lastAckedAssignment(), recovered);
+        assertEq(abi.encode(before), abi.encode(carried));
+    }
+
+    function _restoreRange(bool exactReturn) private {
         uint64 raised = _scheduleRange(8);
         _advance(600, 1200);
         assertEq(consume(sample(gate())), VRC.ELECT_RESERVED);
         bytes32 first = vr.openOutput();
         assertEq(_publishResult2(first), VRC.PUB_PUBLISHED);
-        _ackNext(first);
+        if (exactReturn) _exactReturn(first);
+        else _ackNext(first);
         assertEq(vr.change(raised).state, VRC.CH_ACTIVE);
         assertEq(quality.qualityPolicy().minSeats, 8);
         assertEq(vr.committee().length, 4);
 
         uint64 restore = _scheduleRange(4);
         _advance(600, 1200);
-        _installEpoch(2);
+        _installEpoch(exactReturn ? 3 : 2);
         QualityEvidence memory e = sample(gate());
         vm.mockCallRevert(ADAPTER, bytes(""), bytes("fault"));
         assertEq(consume(e), VRC.ELECT_NO_CANDIDATE);
@@ -543,7 +588,13 @@ contract QualityRegistryTest is QualityRegistryBase {
         assertTrue(published);
         assertEq(r.authority, 2);
         assertEq(r.policy.minSeats, 8);
-        assertEq(keccak256(abi.encode(r.primary)), keccak256(abi.encode(r.recovery)));
+        if (exactReturn) {
+            assertNotEq(r.primary[0].exposureDigest, r.recovery[0].exposureDigest);
+            for (uint256 i; i < r.primary.length; ++i) {
+                r.primary[i].exposureDigest = r.recovery[i].exposureDigest;
+            }
+        }
+        assertEq(abi.encode(r.primary), abi.encode(r.recovery));
         _advance(10, 10);
         pushRecord(RecordKind.Ack, ackData(rid, 150 + progress, 160 + progress, 161 + progress));
         _boundaryRecord(rid, false);

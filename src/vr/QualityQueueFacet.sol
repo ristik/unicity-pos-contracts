@@ -161,6 +161,26 @@ contract QualityQueueFacet is VRShared {
         }
     }
 
+    // A recovered committee can carry genesis exposure references. Custody
+    // verifies the fresh reservation independently of membership equality.
+    function _unchanged(Seat[] memory old, QualityResult calldata r) private pure returns (bool) {
+        if (
+            r.mode != uint8(Mode.Routine) || old.length != r.primary.length
+                || old.length != r.departures.length
+        ) return false;
+        for (uint256 i = 0; i < old.length; ++i) {
+            Seat memory a = old[i];
+            Seat calldata b = r.primary[i];
+            if (
+                r.departures[i] != uint8(Departure.Retained) || !Limits.same(a, b)
+                    || a.generation != b.generation || a.payee != b.payee
+                    || a.principal != b.principal || a.weight != b.weight
+                    || a.rawWeight != b.rawWeight
+            ) return false;
+        }
+        return true;
+    }
+
     function checkLimits(QualityResult calldata r) external view returns (bool) {
         Seat[] memory old = QualityRoster.seats();
         PolicySpec memory p = r.policy;
@@ -168,8 +188,7 @@ contract QualityQueueFacet is VRShared {
         if (
             r.authority == 2 && v.outputs[r.resultId].native
                 && v.outputChanges[r.resultId].length != 0
-                && (old.length < p.minSeats || old.length > p.maxSeats)
-                && keccak256(abi.encode(old)) == keccak256(abi.encode(r.primary))
+                && (old.length < p.minSeats || old.length > p.maxSeats) && _unchanged(old, r)
         ) {
             // The committed policy remains unchanged. Only the local range
             // predicate admits O, after binding real scheduled work.
