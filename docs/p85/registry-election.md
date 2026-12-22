@@ -29,9 +29,8 @@ Run the following from the contracts checkout. The tests cool the generation bet
 ```sh
 for n in 4 5 6 7 8 9 10 11 12 13 14 15 16
 do
-  QUALITY_SEATS=$n forge test --match-contract QualityRegistryTest --match-test test_cold -vvvv
+  bash script/measure-elect.sh 20 1 "$n"
 done
-QUALITY_MIXED=true QUALITY_SEATS=16 forge test --match-contract QualityRegistryTest --match-test test_coldRejectedTrials -vvvv
 ```
 
-The mixed case combines many rejected replacements with a successful late shrink, a full offer index and 32 scheduled changes. It exercises both trial search and the cost of freezing a successful result. Check the call trace for the adapter allowance separately from storage, publication and acknowledgement. These measurements cover EVM execution. The paired client needs a separate measurement with its authenticated host input and full hook gas envelope.
+The script emits one JSON object per trial and includes the mixed trial at 16 seats. The mixed case combines many rejected replacements with a successful late shrink, a full offer index and 32 scheduled changes. It exercises both trial search and the cost of freezing a successful result. Check the call trace for the adapter allowance separately from storage, publication and acknowledgement. These measurements cover EVM execution. The paired client needs a separate measurement with its authenticated host input and full hook gas envelope.

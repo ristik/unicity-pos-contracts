@@ -1,12 +1,34 @@
 #!/usr/bin/env bash
-# Measures the worst-case election for a chosen (V, L, C) and prints one JSON line {"v":..,"l":..,"c":..,"gas":..}: the input of the genesis
-# tool's ElectGas pin (bft-core `ubft engine-api b1-profile --elect-measurement`) and of its check (`engine-api check-elect-gas`).
-# Usage: script/measure-elect.sh V L C     (devnet/testnet default: 16 2 8)
-# The domain is the genesis tool's (bft-core b1state.ElectMeasurement.Valid): V in 5..128, L in {1,2,4,8}, C in 4..32, C <= V. Measure at
-# EXACTLY the caps the manifest is deployed with (limits.vMax, limits.lMax, election nMax): the genesis check refuses any other.
+# Cold registry trials. The retired policy-only ElectGas value cannot represent
+# the separate gate, evidence and publication calls of this generation.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[ "$#" -eq 3 ] || { echo "usage: $0 V L C" >&2; exit 2; }
-line=$(P85_MEASURE_V="$1" P85_MEASURE_L="$2" P85_MEASURE_C="$3" forge test --match-test test_measureFromTheEnvironment -vv 2>&1 | grep -o 'ELECT-MEASURE {.*}' | head -1 | sed 's/^ELECT-MEASURE //' || true)
-[ -n "$line" ] || { echo "measurement failed: no ELECT-MEASURE line (parameters outside the profile ceilings?)" >&2; exit 1; }
-echo "$line"
+if [[ $# != 3 || $1 != 20 || $2 != 1 || ! $3 =~ ^([4-9]|1[0-6])$ ]]; then
+  echo "usage: $0 20 1 SEATS  (4 through 16)" >&2
+  exit 2
+fi
+measure() {
+  QUALITY_SEATS="$3" QUALITY_MIXED="$1" forge test --match-path test/vr/quality/QualityRegistry.t.sol \
+    --match-test "$2" -vvvv | python3 -c '
+import json, re, sys
+mixed, seats = sys.argv[1:]
+cases = re.split(r"^\[PASS\] test_cold", sys.stdin.read(), flags=re.M)[1:]
+if len(cases) != (1 if mixed == "true" else 2):
+    sys.exit("missing cold registry trial")
+for trial in cases:
+    result = {"seats": int(seats), "offers": 20, "lots": 1, "changes": 32,
+              "trial": "mixed" if mixed == "true" else trial.split("(")[0]}
+    for phase, gas in re.findall(r"^  cold (.+) gas: (\d+)", trial, re.M):
+        result[phase.replace(" ", "_")] = int(gas)
+    for name, call in (("adapter", "0xff0{37}7::electWithQuality"), ("engine", "QualitySelectionEngine::select")):
+        gas, = re.findall(r"\[(\d+)\] " + call + r"\(", trial, re.I)
+        result[name] = int(gas)
+    if not {"gate", "evidence_entry"} <= result.keys():
+        sys.exit("missing measured phase")
+    print(json.dumps(result, sort_keys=True))
+' "$1" "$3"
+}
+measure false test_cold "$3"
+if [[ $3 == 16 ]]; then
+  measure true test_coldRejectedTrials 16
+fi
