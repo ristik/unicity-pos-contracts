@@ -152,6 +152,7 @@ contract VRRecordsFacetPos is VRSharedPos {
                     return 0;
                 }
                 bool rec = kind == VRC.REC_RECOVERY_ACK;
+                if (!rec) _noteElection(r.progress, r.ucTime);
                 $.pendingPair = rid;
                 $.pending.pairRecovered = rec;
                 emit PairStaged(rid, rec);

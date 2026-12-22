@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
 
+import {MockRootRecords} from "../../p85/MockRootRecords.sol";
 import {Test} from "forge-std/Test.sol";
 import {VRPosGenesis} from "../../../script/VRPosGenesis.s.sol";
 import {VRC} from "../../../src/vr/VRConstants.sol";
@@ -31,7 +32,7 @@ contract PosGenesisTest is Test {
             ',"pos":{"bondUnit":"1000000000000000000","treasury":"0x00000000000000000000000000000000000000ee",',
             '"rootNetwork":3,"rootGenesis":"0x1111111111111111111111111111111111111111111111111111111111111111",',
             '"assignmentId":"0x2222222222222222222222222222222222222222222222222222222222222222",',
-            '"rewardFunding":"1000000000000000000000","rewardRate":"1000000000000000000","cadenceRounds":400,"cadenceSeconds":300}}'
+            '"rewardFunding":"1000000000000000000000","rewardRate":"1000000000000000000","genesisUcTime":1797900000,"cadenceRounds":600,"cadenceSeconds":1200}}'
         );
         bytes memory b = bytes(plan);
         uint256 end = b.length;
@@ -100,6 +101,53 @@ contract PosGenesisTest is Test {
         assertEq(policy.AUTHORITY(), _at(9));
         assertEq(vr.config().governor, _at(9));
         assertEq(custody.recordCursor(), 0);
+    }
+
+    uint64 internal constant START = 1_797_900_000;
+
+    function _first(string memory plan, string memory suffix)
+        private
+        returns (ElectionPolicy election)
+    {
+        string memory out = string.concat(OUT, suffix);
+        vm.createDir(out, true);
+        new VRPosGenesis().runWith(plan, out);
+        string memory d = vm.readFile(string.concat(out, "/deployment.json"));
+        return ElectionPolicy(vm.parseJsonAddress(d, ".election"));
+    }
+
+    function _electAt(uint64 p, uint64 elapsed) private returns (uint8) {
+        MockRootRecords(VRC.SEAL_REGISTRY).setClock(p, START + elapsed);
+        vm.prank(VRC.SYSTEM_CALLER);
+        return IVR(_at(3)).elect(keccak256(abi.encode(p, elapsed)));
+    }
+
+    function test_firstComposedElectionWaitsForGenesisTime() public {
+        ElectionPolicy election = _first(_input(), "-first");
+        assertEq(_electAt(600, 1199), VRC.ELECT_NOT_DUE);
+        assertEq(election.anchorTime(), START);
+        assertEq(_electAt(600, 1200), VRC.ELECT_RESERVED);
+    }
+
+    function test_firstComposedNativeRepairWaitsForGenesisTime() public {
+        // Use the weekly plan so real governance delays can elapse before the first election.
+        string memory plan = vm.replace(
+            _input(),
+            '"cadenceRounds":600,"cadenceSeconds":1200',
+            '"cadenceRounds":302400,"cadenceSeconds":604800'
+        );
+        _first(plan, "-native");
+        IVR vr = IVR(_at(3));
+        vm.prank(_at(9));
+        uint64 id =
+            vr.queue(VRC.K_FEE_PARAMS, abi.encode(uint64(2000000), uint64(8), address(0xFEE)));
+        MockRootRecords(VRC.SEAL_REGISTRY).setClock(VRC.DELAY_ROUNDS, START + VRC.DELAY_SECONDS);
+        vr.execute(id);
+        vm.etch(_at(7), hex"60006000fd");
+        assertEq(_electAt(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS), VRC.ELECT_NO_CANDIDATE);
+        assertEq(vr.health(), VRC.FAULTED);
+        assertEq(_electAt(302400, 604799), VRC.ELECT_NOT_DUE);
+        assertEq(_electAt(302400, 604800), VRC.ELECT_RESERVED);
     }
 
     function test_theProductionPlanSetsRetirementTerms() public {

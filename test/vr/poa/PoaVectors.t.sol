@@ -173,7 +173,7 @@ contract PoaVectorsTest is PoaBase, FastJson {
             PoaElection.maxElectionInterval.selector,
             PoaElection.liabilityHolder.selector
         ];
-        uint256[5] memory k = [uint256(1), 1, 8, 1, 2];
+        uint256[5] memory k = [uint256(1), 1, 8, 2, 2];
         uint16[5] memory w = [uint16(256), 32, 64, 64, 160];
         for (uint256 i = 0; i < 5; ++i) {
             (bool ok, bytes memory ret) = address(poa).staticcall(abi.encodePacked(sel[i]));

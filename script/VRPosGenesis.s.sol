@@ -34,7 +34,8 @@ import {
 ///
 /// `pos` object: `bondUnit` (decimal base units of one weight unit; each identity bonds rawWeight x bondUnit), `treasury`, `rootNetwork`,
 /// `rootGenesis` (the root consensus identity the Evidence module verifies votes under), `assignmentId` (the genesis assignment id of the
-/// FULL shard configuration, which the roots close), `rewardFunding`, `rewardRate` (decimal base units), `cadenceRounds`, `cadenceSeconds`.
+/// FULL shard configuration, which the roots close), `rewardFunding`, `rewardRate` (decimal base units), `cadenceRounds`, `cadenceSeconds`,
+/// and `genesisUcTime` from the B1 profile (Unix seconds).
 contract VRPosGenesis is VRGenesis {
     uint32 internal constant MAX_COMMITTEE = 16;
     uint32 internal constant MAX_POOL = 20;
@@ -185,6 +186,10 @@ contract VRPosGenesis is VRGenesis {
         returns (address custody, address election)
     {
         vm.etch(VRC.SEAL_REGISTRY, address(new MockRootRecords()).code);
+        // Both constructors must see the real B1 allocation's initial clock.
+        uint256 start = vm.parseJsonUint(json, ".pos.genesisUcTime");
+        require(start > 0 && start <= type(uint64).max, "VR PoS genesis: invalid genesis UC time");
+        MockRootRecords(VRC.SEAL_REGISTRY).setClock(0, uint64(start));
         PosFactory.Config memory c = _config(json, g, multisig);
         uint256 total;
         for (uint256 i; i < c.identities.length; ++i) {

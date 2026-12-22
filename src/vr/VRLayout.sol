@@ -101,6 +101,7 @@ library VRLayout {
         bytes32 moduleTag; // V+16
         uint32 capabilities; // V+17
         uint64 maxElectionInterval;
+        uint64 maxElectionSeconds; // V+17, byte 12
         uint64[8] gasBounds; // V+18, V+19
         address liabilityHolder; // V+20
         bytes32 liabilityHolderCodeHash; // V+21
@@ -113,6 +114,13 @@ library VRLayout {
         bool actionWork; // an executed ModuleAction is part of the pending work
         uint64 epochStartProgress; // progress at which VR applied the current epoch's Boundary (genesis: the pinned value)
         uint64 cachedProgress; // SealRegistry progress at the last hook (invalidate calls nothing)
+    }
+
+    /// @dev Certified clocks. Each anchor is the maximum of ordinary Ack and attempt on that axis.
+    struct ElectionClock {
+        uint64 progress;
+        uint64 ucTime;
+        uint64 workSinceTime;
     }
 
     /// @dev Counters of the pending change set (V+23).
@@ -200,7 +208,9 @@ library VRLayout {
         Pending pending; // V+23
         GenerationParams params; // V+24, V+25
         bytes32 committeeDigest; // V+26: membersDigest of committee()
-        uint256[5] reservedInternal; // V+27 .. V+31
+        ElectionClock clock; // V+27
+        mapping(uint64 => uint64) scheduledTime; // V+28, ForceRemove change id -> certified time
+        uint256[3] reservedInternal; // V+29 .. V+31
         // ---- V+32 .. V+37: proven mappings ----
         mapping(bytes32 => Output) outputs; // V+32
         mapping(uint64 => Change) changes; // V+33

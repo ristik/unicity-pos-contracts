@@ -131,10 +131,9 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
         );
     }
 
-    /// @notice An election is due once the cadence (progress rounds past the last acknowledged rotation and past the last attempt) has
-    /// passed, so the cadence is the interval after which work is overdue.
-    function maxElectionInterval() external view returns (uint64 rounds) {
-        (,,,,,, rounds,) = ELECTION.params();
+    /// @notice Both cadence floors are cached by VR while the module is healthy.
+    function maxElectionInterval() external view returns (uint64 rounds, uint64 ucSeconds) {
+        (,,,,,, rounds, ucSeconds) = ELECTION.params();
     }
 
     /// @notice Custody is the liability holder (design 3.9: holder 0 of the PoS-prototype generation).

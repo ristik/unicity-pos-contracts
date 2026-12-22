@@ -218,8 +218,8 @@ contract MockModule is IElectionModule {
         );
     }
 
-    function maxElectionInterval() external view returns (uint64) {
-        return interval;
+    function maxElectionInterval() external view returns (uint64, uint64) {
+        return (interval, 0);
     }
 
     function liabilityHolder() external view returns (address, bytes32) {

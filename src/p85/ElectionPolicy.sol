@@ -577,9 +577,15 @@ contract ElectionPolicy is ElectionStorage {
     /// attempt, in ordinary progress rounds and in UC seconds. A threshold missed while an election was disabled is skipped, not
     /// replayed: the one election that runs is the first observed.
     function thresholds() public view returns (uint256 progress, uint256 ucTime) {
+        return _thresholds(params.cadenceRounds, params.cadenceSeconds);
+    }
+
+    /// @dev A future emergency check can supply its own minimum interval without
+    /// changing the ordinary cadence or the meaning of either certified anchor.
+    function _thresholds(uint64 rounds, uint64 ucSeconds) internal view returns (uint256, uint256) {
         uint256 ap = anchorProgress > attemptProgress ? anchorProgress : attemptProgress;
         uint256 aTime = anchorTime > attemptTime ? anchorTime : attemptTime;
-        return (ap + params.cadenceRounds, aTime + params.cadenceSeconds);
+        return (ap + rounds, aTime + ucSeconds);
     }
 
     /// @notice The system hook's election step (design v5 section 5, step 4). `origin` is the authenticated root origin of the block.
