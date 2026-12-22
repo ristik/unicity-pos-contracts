@@ -92,6 +92,7 @@ interface IQuality {
         external
         returns (uint8 outcome);
     function qualityStatus() external view returns (QualityStatus memory status);
+    function selectionChanges() external view returns (uint16 moved, uint16 excluded);
     function qualityPolicy() external view returns (PolicySpec memory policy);
     function lastAssessment()
         external
@@ -237,6 +238,8 @@ library Quality {
         mapping(uint64 => uint256) bid;
         mapping(uint64 => bytes32) protectedBy;
         bool retryService;
+        uint16 moved;
+        uint16 evaluatedExclusions;
     }
 
     function state() internal pure returns (State storage s) {

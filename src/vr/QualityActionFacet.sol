@@ -169,6 +169,8 @@ contract QualityActionFacet is VRShared {
         );
         require((mode == Mode.Hold) == (a.reason == 1));
         s.latest = abi.encode(a, e, old, q);
+        s.moved = 0;
+        s.evaluatedExclusions = q.excluded;
         ++s.evaluations;
         if (a.outcome == VRC.ELECT_RESERVED) {
             require(

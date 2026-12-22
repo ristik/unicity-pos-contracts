@@ -31,6 +31,12 @@ library Service {
     }
 
     function validate(PolicySpec memory p) internal pure {
+        // The legacy, unpaged prototype has no ceiling. A finite limit must
+        // let even the most expensive single action finish in 32 trials.
+        require(
+            p.maxVotingStake == type(uint128).max || p.maxVotingStake <= 4 * uint256(p.bondUnit),
+            "voting stake exceeds four bond units"
+        );
         uint256 l = p.profile == 1 ? 8 : 64;
         if (
             (p.profile != 1 && p.profile != 2) || p.turns != l || p.collectorMin != l / 2

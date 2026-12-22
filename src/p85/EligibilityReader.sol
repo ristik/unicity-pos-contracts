@@ -10,7 +10,7 @@ import {VRLayout} from "../vr/VRLayout.sol";
 import {Mode} from "./quality/QualityTypes.sol";
 import {IQuality} from "../vr/Quality.sol";
 import {Queue, Seat, QualityEvidence, Decision, Offer} from "./quality/QualityTypes.sol";
-import {QualitySelectionEngine} from "./quality/QualitySelection.sol";
+import {QualitySelectionEngine, QualitySelection} from "./quality/QualitySelection.sol";
 import {IStakeCustody, IEvidence} from "./IP85.sol";
 
 interface IStandingSnapshot {
@@ -127,6 +127,10 @@ contract EligibilityReader {
                 // forge-lint: disable-end(unsafe-typecast)
             }
             ++k;
+        }
+        if (resume != 0) {
+            (uint16 moved, uint16 prior) = vr.selectionChanges();
+            resume = QualitySelection.remaining(resume, moved, q.excluded & ~prior);
         }
         // The policy only consumes the decision.
         // forge-lint: disable-start(unused-return)

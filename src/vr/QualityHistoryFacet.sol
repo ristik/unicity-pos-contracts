@@ -48,6 +48,11 @@ interface IFrozenStake {
 contract QualityHistoryFacet is VRShared {
     error IndexFull();
 
+    function selectionChanges() external view returns (uint16 moved, uint16 excluded) {
+        Quality.State storage s = Quality.state();
+        return (s.moved, s.evaluatedExclusions);
+    }
+
     function liveCount() external view returns (uint32) {
         return uint32(Quality.state().places.length);
     }
@@ -285,6 +290,14 @@ contract QualityHistoryFacet is VRShared {
         if (!recovered) {
             QualityResult memory r = abi.decode(s.results[rid], (QualityResult));
             for (uint256 i = 0; i < r.primary.length; ++i) {
+                // Accumulate across native changes until Service actually evaluates.
+                if (
+                    i >= r.recovery.length || r.primary[i].id != r.recovery[i].id
+                        || r.primary[i].generation != r.recovery[i].generation
+                        || r.departures[i] == uint8(Departure.AuthorizedRebinding)
+                ) {
+                    s.moved |= uint16(1 << i);
+                }
                 s.principal[r.primary[i].id] = r.primary[i].principal;
             }
             for (uint256 i = 0; i < r.recovery.length; ++i) {

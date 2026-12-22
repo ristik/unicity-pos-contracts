@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
 
+import {IQuality, QualityResult} from "../../../src/vr/Quality.sol";
+import {Gate, QualityRow, QualityEvidence, Offer} from "../../../src/p85/quality/QualityTypes.sol";
 import {PosBase} from "./PosBase.sol";
 import {console2} from "forge-std/console2.sol";
 import {NodeIdText} from "../NodeIdText.sol";
@@ -179,9 +181,8 @@ contract PosStandingCompactTest is PosStandingFixture {
 
     function _fillIndex(bool allowShrink) private {
         for (uint256 i; i < 12; ++i) {
-            // For a feasible native shrink, keep F at 49 both before
-            // and after removing seat 16 (150 votes to 149).
-            uint256 units = allowShrink && i >= 10 ? (i == 10 ? 9 : 1) : 10;
+            // With the voting ceiling, keep F at 9 across removal (30 votes to 29).
+            uint256 units = allowShrink && i >= 10 ? 1 : 10;
             _bondAndDelegate(i, units * 100 * UCT);
             bytes32 old = custody.lastAckedAssignment();
             bytes32 rid = _electFromStake();
@@ -197,6 +198,137 @@ contract PosStandingCompactTest is PosStandingFixture {
         assertEq(election.liveCount(), 20);
     }
 
+    function _resume(bool changed) private {
+        VRStandingFacet standing = VRStandingFacet(VR_ADDR);
+        uint64 id = gid(0);
+        uint256 key = changed ? 0xb151 : evmPk(0);
+        bytes memory evm = compressed(key);
+        address owner = vm.addr(ownerPk(0));
+        VRLayout.ConsentState memory state = standing.standingState(id);
+        assertGt(state.firstEligible, state.version);
+        Registration memory r = Registration(
+            NodeIdText.encode(abi.encodePacked(hex"002508021221", compressed(rootPk(0)))),
+            compressed(rootPk(0)),
+            NodeIdText.encode(abi.encodePacked(hex"002508021221", evm)),
+            evm,
+            vm.addr(payeePk(0)),
+            state.nonce
+        );
+        bytes32 digest = StandingConsent.digest(
+            _domain(),
+            StandingConsent.Offer(owner, id, 1, 2, state.nonce, StandingConsent.RESUME),
+            r
+        );
+        StandingConsent.Proofs memory proofs;
+        proofs.root = sign(rootPk(0), digest);
+        proofs.evm = sign(key, digest);
+        vm.prank(owner);
+        standing.offerStandingBinding(id, 1, r, proofs);
+        VRLayout.ConsentOffer memory prior = standing.standingOffer(id, 1);
+        VRLayout.ConsentOffer memory next = standing.standingOffer(id, 2);
+        assertEq(prior.bindingRef == next.bindingRef, !changed);
+        (uint64 expired,) = standing.liveStandingConsent(id, 1, prior.bindingRef, false);
+        assertEq(expired, 0);
+        (uint64 wrong,) = standing.liveStandingConsent(id, 2, next.bindingRef, true);
+        assertEq(wrong, 0);
+        DelegationRequest memory request;
+        request.id = id;
+        request.generation = 1;
+        (,, request.delegationNonce) = election.delegation(id, 1);
+        request.binding = Delegation(
+            keccak256(bytes(r.rootNodeID)), r.rootKey, keccak256(bytes(r.evmNodeID)), evm, r.payee
+        );
+        request.expiry = type(uint64).max;
+        digest = election.delegationDigest(request);
+        election.admitDelegation(request, sign(ownerPk(0), digest), sign(key, digest));
+        (, Offer memory offer) = IQuality(VR_ADDR).qualityOffer(id);
+        assertTrue(election.isIndexed(id) && offer.eligible);
+        assertEq(offer.consentDigest, next.digest);
+        assertNotEq(offer.consentDigest, prior.digest);
+    }
+
+    function _ordinaryReturn(bool changed) private {
+        IQuality quality = IQuality(VR_ADDR);
+        _bondAndDelegate(0, GENESIS_BOND);
+        _advance(200, 400);
+        bytes[] memory keys = new bytes[](4);
+        uint64[] memory votes = new uint64[](4);
+        for (uint256 i; i < 4; ++i) {
+            keys[i] = _rootKey(i);
+            votes[i] = vr.committee()[i].weight;
+        }
+        roots.installEpoch(1, 1, false, 0, 1, 0, keys, votes);
+        roots.prepareQuality(ORIGIN, 1, 1);
+        vm.prank(SYS);
+        Gate memory g = quality.qualityGate(ORIGIN);
+        QualityEvidence memory e = QualityEvidence(
+            ORIGIN,
+            g.trHash,
+            bytes32("stats"),
+            g.authorizedRound,
+            g.profile,
+            1,
+            1,
+            g.authorizedRound - 1,
+            g.acknowledgedDigest,
+            4,
+            32,
+            8,
+            new QualityRow[](4)
+        );
+        for (uint256 i; i < 4; ++i) {
+            e.rows[i] = QualityRow(32, 1, 1, 1, 1, 8, 8, 0, 8, 8);
+        }
+        e.rows[0].evmSuccesses = 0;
+        vm.prank(SYS);
+        assertEq(quality.electWithQuality(ORIGIN, e), VRC.ELECT_RESERVED);
+        bytes32 rid = vr.openOutput();
+        (, QualityResult memory result) = quality.qualityOutput(rid);
+        assertEq(result.departures[0], 4);
+        _ackNext(rid);
+        assertEq(vr.committee()[0].id, 2);
+        (uint16 moved, uint16 prior) = quality.selectionChanges();
+        assertEq(moved, 15); // [1,2,3,4] became [2,3,4,5]
+        assertEq(prior, 0);
+        (, Offer memory a) = quality.qualityOffer(1);
+        assertFalse(a.eligible);
+        assertFalse(election.isIndexed(1));
+        assertEq(a.removals, 1);
+        assertEq(a.eligibleProgress, progress + 400);
+        assertEq(a.eligibleTime, ucTime + 800);
+        _advance(400, 800);
+        (, a) = quality.qualityOffer(1);
+        assertFalse(a.eligible);
+        _resume(changed);
+        rid = _electFromStake();
+        _ackNext(rid);
+        assertEq(vr.committee()[0].id, 1);
+        VRLayout.ConsentState memory state = VRStandingFacet(VR_ADDR).standingState(1);
+        assertEq(state.current, 2);
+        assertEq(state.staged, 0);
+    }
+
+    function test_removedMemberReturnsWithIdenticalKeys() public {
+        _ordinaryReturn(false);
+    }
+
+    function test_removedMemberReturnsWithNewEvmKey() public {
+        _ordinaryReturn(true);
+    }
+
+    function test_sameBindingPauseAndResume() public {
+        VRStandingFacet standing = VRStandingFacet(VR_ADDR);
+        vm.prank(vm.addr(ownerPk(0)));
+        standing.pauseStandingBinding(1, 1, "");
+        (, Offer memory a) = IQuality(VR_ADDR).qualityOffer(1);
+        assertFalse(a.eligible);
+        _resume(false);
+        vm.prank(vm.addr(ownerPk(0)));
+        standing.pauseStandingBinding(1, 2, "");
+        (, a) = IQuality(VR_ADDR).qualityOffer(1);
+        assertFalse(a.eligible);
+    }
+
     function test_pausedIncumbentsUseInstalledConsentOnlyUntilTheirTurn() public {
         for (uint256 i = 0; i < 2; ++i) {
             vm.prank(vm.addr(ownerPk(i)));
@@ -207,7 +339,7 @@ contract PosStandingCompactTest is PosStandingFixture {
         assertEq(vr.output(rid).state, VRC.OUT_PUBLISHED);
         _ackNext(rid);
         assertEq(vr.committee()[0].id, 2);
-        assertEq(vr.committee()[0].weight, 10);
+        assertEq(vr.committee()[0].weight, 2);
         assertFalse(election.isIndexed(1));
         _bondAndDelegate(1, GENESIS_BOND);
         rid = _electFromStake();

@@ -59,6 +59,7 @@ contract QualityQueueFacet is VRShared {
         uint256[] units;
         uint8[] reasons;
         uint256 mask;
+        uint256 excluded;
         bool samePrincipal;
         Limits.Base base;
         Limits.Trial trial;
@@ -99,6 +100,7 @@ contract QualityQueueFacet is VRShared {
             if (plan.units[i] > a.rawWeight) plan.units[i] = a.rawWeight;
             if (IEvidence(s.evidence).excluded(a.id)) {
                 plan.reasons[i] = 1;
+                plan.excluded |= 1 << i;
             } else if (stake < p.minBond || plan.units[i] == 0) {
                 plan.reasons[i] = 2;
             }
@@ -142,9 +144,14 @@ contract QualityQueueFacet is VRShared {
             if (!_trial(plan, next)) continue;
             plan.mask = next;
             plan.overdue = true;
-            if (plan.reasons[pos] == 0) plan.reasons[pos] = 3;
+            if (plan.reasons[pos] == 0) plan.reasons[pos] = _removalReason(plan, pos);
             break;
         }
+    }
+
+    // A previously infeasible exclusion may fit after another departure.
+    function _removalReason(NativePlan memory plan, uint256 pos) private pure returns (uint8) {
+        return plan.excluded & (1 << pos) != 0 ? 1 : 3;
     }
 
     function overdueFeasible() external view onlySelf returns (bool) {
@@ -171,7 +178,7 @@ contract QualityQueueFacet is VRShared {
             uint256 next = mask | (1 << pos);
             if (_trial(plan, next)) {
                 mask = next;
-                reasons[pos] = 3;
+                reasons[pos] = _removalReason(plan, pos);
             }
         }
         // An unchanged committee can carry corrective governance even after
@@ -289,7 +296,10 @@ contract QualityQueueFacet is VRShared {
                 || a.principal < s.spec.bondUnit
         ) return (a, excluded);
         if (v.standing.registry != address(0)) {
-            uint64 version = _liveStanding(id, gen, ref, ref != identity.currentRef);
+            // Match _captureStanding. A resume can stage the identical binding
+            // while firstEligible has already revoked the installed version.
+            uint64 version = _liveStanding(id, gen, ref, true);
+            if (version == 0) version = _liveStanding(id, gen, ref, false);
             if (version == 0) return (a, excluded);
             a.consentDigest = v.offers[id][version].digest;
         }

@@ -7,6 +7,9 @@ import {Service} from "./Service.sol";
 /// @notice Exact integer conversion and the joint O -> S -> O authorization.
 /// @dev Reuse the scratch arrays across rejected trials. No accepted state aliases them.
 library Limits {
+    /// Immutable governed genesis parameter in base units, independent of the bond floor.
+    uint128 internal constant MAX_VOTING_STAKE = 200 ether;
+
     function votingUnits(PolicySpec memory p, uint256 principal) internal pure returns (uint256) {
         return (principal > p.maxVotingStake ? p.maxVotingStake : principal) / p.bondUnit;
     }
@@ -391,7 +394,7 @@ library Limits {
             }
             // The higher-priority evidence reason cannot erase certified poor
             // service. The same sole-swap margin and uncertainty tests apply.
-            if (excluded & (1 << i) != 0 && why[i] != uint8(Departure.EvidenceExclusion)) {
+            if ((excluded & (1 << i) != 0) != (why[i] == uint8(Departure.EvidenceExclusion))) {
                 return false;
             }
             if (why[i] == uint8(Departure.EvidenceExclusion)) {

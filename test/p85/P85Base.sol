@@ -138,6 +138,10 @@ abstract contract P85Base is Test {
         return compressed(rootPk(i));
     }
 
+    function _minimumBond() internal pure virtual returns (uint128) {
+        return uint128(100 * UCT);
+    }
+
     function _manifestLimits() internal view virtual returns (Limits memory) {
         return Limits({vMax: 128, lMax: 8, rMax: 4, maxBatch: 32});
     }
@@ -197,7 +201,7 @@ abstract contract P85Base is Test {
             roots: _recordSource(),
             treasury: treasury,
             bondUnit: uint128(100 * UCT),
-            minBond: uint128(100 * UCT),
+            minBond: _minimumBond(),
             limits: _manifestLimits(),
             genesis: GenesisAssignment({
                 assignmentID: GENESIS_ASSIGNMENT,

@@ -159,6 +159,16 @@ library QualitySelection {
     // and removal alone. Thus a fresh page always finishes an action.
     // 0..47 departures, 48..63 rebindings, 64..79 resizes,
     // 80..95 growth, 96..115 displacements.
+    // Five groups are seat-indexed. Growth and bid rank are independent.
+    function remaining(uint128 done, uint16 moved, uint16 newlyExcluded)
+        internal
+        pure
+        returns (uint128)
+    {
+        uint128 affected = moved | newlyExcluded;
+        return done & ~(affected * 0x00010001000100010001);
+    }
+
     function _enter(State memory s, uint256 slot) private pure returns (bool) {
         // Action slots end at 115.
         // forge-lint: disable-next-line(unsafe-typecast)
@@ -525,13 +535,15 @@ library QualitySelection {
         Service.checkGate(gate, origin, e, result.policyDigest);
         State memory s;
         s.bounded = p.maxVotingStake != type(uint128).max;
-        s.done = resume;
+
         s.changed = changed;
         s.rebound = rebound & ~q.excluded;
         s.old = old;
         s.q = q;
         Limits.load(old, p, s.trial, false);
         (result.classes, result.mode) = Service.classify(old, e, p);
+        // An emergency never skips a silent member because of an earlier page.
+        if (result.mode == Mode.Routine) s.done = resume;
         result.queueDigest = keccak256(abi.encode(keccak256("unicity.vr.queue.v1"), q));
         result.evidenceDigest = keccak256(abi.encode(keccak256("unicity.vr.evidence.v1"), e));
         result.departures = new uint8[](old.length);
