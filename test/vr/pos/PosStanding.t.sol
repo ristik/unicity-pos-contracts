@@ -47,7 +47,7 @@ abstract contract PosStandingFixture is PosBase {
         return keccak256(bytes(_genesisPeers(i, keccak256(bytes(prefix)) == keccak256("root-"))));
     }
 
-    function _domain() private view returns (StandingConsent.Deployment memory) {
+    function _domain() internal view returns (StandingConsent.Deployment memory) {
         return StandingConsent.Deployment(
             _rootNetwork(),
             _rootGenesis(),
@@ -214,6 +214,53 @@ contract PosStandingCompactTest is PosStandingFixture {
         _ackNext(rid);
         assertEq(vr.committee()[0].id, 3);
         assertFalse(election.isIndexed(2));
+    }
+
+    function test_stagedRebindingWaitsBehindPausedDeparture() public {
+        VRStandingFacet standing = VRStandingFacet(VR_ADDR);
+        uint64 id = gid(1);
+        uint256 nextKey = 0xa151;
+        bytes memory evm = compressed(nextKey);
+        address owner = vm.addr(ownerPk(1));
+        Registration memory r = Registration(
+            NodeIdText.encode(abi.encodePacked(hex"002508021221", compressed(rootPk(1)))),
+            compressed(rootPk(1)),
+            NodeIdText.encode(abi.encodePacked(hex"002508021221", evm)),
+            evm,
+            owner,
+            1
+        );
+        bytes32 digest = StandingConsent.digest(
+            _domain(), StandingConsent.Offer(owner, id, 1, 2, 1, StandingConsent.REPLACE), r
+        );
+        StandingConsent.Proofs memory proofs;
+        proofs.root = sign(rootPk(1), digest);
+        proofs.evm = sign(nextKey, digest);
+        vm.prank(owner);
+        standing.offerStandingBinding(id, 1, r, proofs);
+        DelegationRequest memory request;
+        request.id = id;
+        request.generation = 1;
+        (,, request.delegationNonce) = election.delegation(id, 1);
+        request.binding = Delegation(
+            keccak256(bytes(r.rootNodeID)),
+            r.rootKey,
+            keccak256(bytes(r.evmNodeID)),
+            r.evmKey,
+            r.payee
+        );
+        request.expiry = type(uint64).max;
+        digest = election.delegationDigest(request);
+        election.admitDelegation(request, sign(ownerPk(1), digest), sign(nextKey, digest));
+        vm.prank(vm.addr(ownerPk(0)));
+        standing.pauseStandingBinding(gid(0), 1, "");
+        _bondAndDelegate(0, GENESIS_BOND);
+        bytes32 rid = _electFromStake();
+        assertEq(vr.output(rid).state, VRC.OUT_PUBLISHED);
+        _ackNext(rid);
+        assertEq(vr.committee()[0].id, id);
+        assertEq(standing.standingState(id).current, 1);
+        assertEq(standing.standingState(id).staged, 2);
     }
 
     function test_pausingUnseatedConsentReleasesOnlyThePlace() public {

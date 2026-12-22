@@ -247,6 +247,22 @@ library QualitySelection {
         }
         _ordered(s, s.paused & ~c.poor & ~s.departed, Departure.VoluntaryExit);
         _ordered(s, s.exits & ~s.paused & ~c.poor & ~s.departed, Departure.VoluntaryExit);
+        // A staged authority is an optional departure and arrival. Never
+        // discard earlier feasible work because it cannot also fit.
+        for (uint256 i = 0; i < s.old.length && s.rebound != 0; ++i) {
+            uint256 bit = 1 << i;
+            if ((s.rebound & ~s.departed) & bit == 0) continue;
+            s.requested = true;
+            s.oldBit[s.index[i]] = 0;
+            if (!_test(s, s.members, s.departed | bit, s.departures + 1, s.arrivals + 1, false)) {
+                s.oldBit[s.index[i]] = bit;
+                continue;
+            }
+            s.departed |= bit;
+            ++s.departures;
+            ++s.arrivals;
+            s.result.departures[i] = uint8(Departure.AuthorizedRebinding);
+        }
         while (s.old.length - s.departures + s.arrivals < s.base.maxSeats) {
             bool filled = false;
             for (uint256 k = 0; k < s.applicants; ++k) {
@@ -285,7 +301,7 @@ library QualitySelection {
         bool routine = s.result.mode == Mode.Routine;
         // A bar survives an Ack in Evidence. Never require several departures
         // to fit one turnover budget. Repair may still touch only silent seats.
-        s.base.carryMask = bars | s.paused | s.exits;
+        s.base.carryMask = bars | s.paused | s.exits | (routine ? s.rebound : s.changed);
         _ordered(s, routine ? bars : bars & s.result.classes.silent, Departure.Retained);
         if (routine && bars != 0 && s.departures == 0) {
             s.result.reason = Reason.Infeasible;
@@ -299,21 +315,8 @@ library QualitySelection {
         if (!routine || bars & ~s.departed == 0) {
             _ordered(s, s.result.classes.silent & ~s.departed & ~bars, Departure.PoorService);
         }
-        // An explicitly authorized key change counts once in each direction.
-        // Never reinterpret a missing signature as a service failure.
-        if (routine && bars & ~s.departed == 0) {
-            for (uint256 i = 0; i < s.old.length && s.rebound != 0; ++i) {
-                uint256 bit = 1 << i;
-                if ((s.rebound & ~s.departed) & bit == 0) continue;
-                s.oldBit[s.index[i]] = 0;
-                s.departed |= bit;
-                ++s.departures;
-                ++s.arrivals;
-                s.result.departures[i] = uint8(Departure.AuthorizedRebinding);
-            }
-            _routine(s);
-        }
-        if (s.q.underbonded & ~s.departed != 0 || (!routine && (s.changed & ~s.departed) != 0)) {
+        if (routine && bars & ~s.departed == 0) _routine(s);
+        if (s.q.underbonded & ~s.departed != 0) {
             s.result.reason = Reason.Infeasible;
             s.result.departures = new uint8[](s.old.length);
             return;

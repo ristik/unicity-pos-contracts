@@ -92,6 +92,17 @@ contract QualityExamplesTest is QualityBase {
         assertEq(choose(x).primary.length, 0);
     }
 
+    function test_rebindingCannotVetoMandatoryDeparture() public view {
+        Input memory x = sample(7, 8, false);
+        x.q.excluded = 1;
+        x.q.offers[1].bindingRef = bytes32("staged");
+        (Decision memory d,) =
+            engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 2, 2, 1);
+        assertEq(d.primary.length, 7);
+        assertEq(d.departures[0], 1);
+        assertEq(d.departures[1], 0);
+    }
+
     function test_heaviestMandatoryDepartureBeforeLowerId() public view {
         Input memory x = sample(8, 9, false);
         x.old[6].principal = x.q.offers[6].principal = 2;

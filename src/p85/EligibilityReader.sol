@@ -6,10 +6,21 @@ pragma solidity 0.8.37;
 
 import {AssignmentSeat, Position} from "./P85Types.sol";
 import {QualityRoster} from "../vr/QualityRoster.sol";
+import {VRLayout} from "../vr/VRLayout.sol";
+import {Mode} from "./quality/QualityTypes.sol";
 import {IQuality} from "../vr/Quality.sol";
 import {Queue, Seat, QualityEvidence, Decision, Offer} from "./quality/QualityTypes.sol";
 import {QualitySelectionEngine} from "./quality/QualitySelection.sol";
 import {IStakeCustody, IEvidence} from "./IP85.sol";
+
+interface IStandingSnapshot {
+    function standingEnabled() external view returns (bool);
+    function standingState(uint64 id) external view returns (VRLayout.ConsentState memory);
+    function standingOffer(uint64 id, uint64 version)
+        external
+        view
+        returns (VRLayout.ConsentOffer memory);
+}
 
 /// @title EligibilityReader
 /// @notice The stateless custody/evidence reading half of the election snapshot, split from ElectionPolicy to keep that contract under the
@@ -131,6 +142,38 @@ contract EligibilityReader {
             proven
         );
         // forge-lint: disable-end(unused-return)
+        // Preserve the digest of the original queue. For custody only,
+        // resolve a deferred proposal to the exact installed authority.
+        uint256 deferred = d.mode == Mode.Routine ? rebound : changed;
+        if (deferred != 0 && d.primary.length != 0) {
+            IStandingSnapshot source = IStandingSnapshot(address(vr));
+            uint256 j = 0;
+            for (uint256 i = 0; i < old.length; ++i) {
+                if (deferred & (1 << i) == 0 || d.departures[i] != 0) continue;
+                Seat memory prior = old[i];
+                while (q.offers[j].id != prior.id) ++j;
+                Offer memory a = q.offers[j];
+                a.eligible = false;
+                a.bindingRef = keccak256(
+                    abi.encode(
+                        prior.rootNodeWord,
+                        prior.rootKeyHash,
+                        prior.evmNodeWord,
+                        prior.evmKeyHash,
+                        prior.payee
+                    )
+                );
+                if (source.standingEnabled()) {
+                    uint64 version = source.standingState(a.id).current;
+                    VRLayout.ConsentOffer memory installed = source.standingOffer(a.id, version);
+                    if (
+                        installed.bindingRef != a.bindingRef
+                            || installed.custodyGeneration != a.generation
+                    ) revert CustodyRead();
+                    a.consentDigest = installed.digest;
+                }
+            }
+        }
         return (d, q.offers);
     }
 
