@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {Mode, Classes, Seat, PolicySpec, Departure, InvalidSnapshot} from "./QualityTypes.sol";
+import {Service} from "./Service.sol";
 
 /// @notice Exact integer conversion and the joint O -> S -> O authorization.
 /// @dev Reuse the scratch arrays across rejected trials. No accepted state aliases them.
@@ -251,11 +252,15 @@ library Limits {
         uint8[] memory why,
         bool service
     ) internal pure returns (bool) {
+        Service.validate(p);
         if (
             keccak256(abi.encode(old)) != keccak256(abi.encode(recovery))
                 || why.length != old.length
         ) return false;
-        if (!service && mode != Mode.Routine) return false;
+        // Native PoS repair has no service evidence, entrants or voluntary departures.
+        if (!service && (mode != Mode.Routine || (c.healthy | c.poor | c.unmeasured) != 0)) {
+            return false;
+        }
         if (
             (c.healthy | c.poor | c.unmeasured) >> old.length != 0
                 || c.poor != (c.poorVotes | c.poorRoot | c.poorEvm) || c.silent & ~c.poor != 0
@@ -286,6 +291,7 @@ library Limits {
             ) {
                 return false;
             }
+            if (!service && why[i] > uint8(Departure.GovernanceRemoval)) return false;
             if (present) rebind = true;
             if (why[i] == uint8(Departure.PoorService)) {
                 if (!service || c.poor & (1 << i) == 0) return false;

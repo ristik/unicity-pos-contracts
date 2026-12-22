@@ -78,10 +78,20 @@ library QualitySelection {
             if (o.id == 0 || (j != 0 && o.id <= q.offers[j - 1].id)) revert InvalidSnapshot();
             s.units[j] = o.principal / p.bondUnit;
             if (k < s.old.length && o.id == s.old[k].id) {
-                Seat memory prior=s.old[k];
-                if (o.generation!=prior.generation || o.bindingRef!=keccak256(abi.encode(
-                  prior.rootNodeWord,prior.rootKeyHash,prior.evmNodeWord,prior.evmKeyHash,prior.payee
-                ))) revert InvalidSnapshot();
+                Seat memory prior = s.old[k];
+                if (
+                    o.generation != prior.generation
+                        || o.bindingRef
+                            != keccak256(
+                                abi.encode(
+                                    prior.rootNodeWord,
+                                    prior.rootKeyHash,
+                                    prior.evmNodeWord,
+                                    prior.evmKeyHash,
+                                    prior.payee
+                                )
+                            )
+                ) revert InvalidSnapshot();
                 uint256 bit = 1 << k;
                 s.index[k] = j;
                 s.oldBit[j] = bit;
@@ -307,10 +317,11 @@ library QualitySelection {
         uint256 index = 0;
         for (uint256 j = 0; j < s.q.offers.length; ++j) {
             if (s.members & (1 << j) == 0) continue;
-            s.result.primary[index] =
             // At most 20 offers and convert enforces a uint64 sum.
-            // forge-lint: disable-next-line(unsafe-typecast)
-            Pick(uint8(j), uint64(s.trial.raw[index]), uint64(s.trial.votes[index]));
+            // forge-lint: disable-start(unsafe-typecast)
+            s.result.primary[index] =
+                Pick(uint8(j), uint64(s.trial.raw[index]), uint64(s.trial.votes[index]));
+            // forge-lint: disable-end(unsafe-typecast)
             ++index;
         }
         s.result.reason = Reason.Reserved;
@@ -320,21 +331,23 @@ library QualitySelection {
         PolicySpec memory p,
         Seat[] memory old,
         Queue memory q,
-        Clock memory nowClock,
+        Gate memory gate,
+        bytes32 origin,
         QualityEvidence memory e
     ) internal pure returns (Decision memory result, uint256 trials) {
         Service.validate(p);
+        result.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), p));
+        Service.checkGate(gate, origin, e, result.policyDigest);
         State memory s;
         s.old = old;
         s.q = q;
         Limits.load(old, p, s.trial);
         (result.classes, result.mode) = Service.classify(old, e, p);
-        result.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), p));
         result.queueDigest = keccak256(abi.encode(keccak256("unicity.vr.queue.v1"), q));
         result.evidenceDigest = keccak256(abi.encode(keccak256("unicity.vr.evidence.v1"), e));
         result.departures = new uint8[](old.length);
         s.result = result;
-        _prepare(s, p, nowClock);
+        _prepare(s, p, gate.nowClock);
         if (result.mode == Mode.Hold) {
             result.reason = Reason.Hold;
             return (result, 0);
@@ -357,12 +370,11 @@ contract QualitySelectionEngine {
         QualityEvidence calldata e
     ) external pure returns (Decision memory result, uint256 trials) {
         // At most 54 head words, 177 for O, 346 for the queue and 174 for evidence.
-        if (msg.data.length>4+751*32) revert InvalidSnapshot();
+        if (msg.data.length > 4 + 751 * 32) revert InvalidSnapshot();
         if (old.length > 16 || q.offers.length > 20 || q.removals.length > 4 || e.rows.length > 16) revert InvalidSnapshot();
         if (keccak256(msg.data[4:]) != keccak256(abi.encode(p, old, q, gate, origin, e))) {
             revert InvalidSnapshot();
         }
-        (result, trials) = QualitySelection.select(p, old, q, gate.nowClock, e);
-        Service.checkGate(gate, origin, e, result.policyDigest);
+        return QualitySelection.select(p, old, q, gate, origin, e);
     }
 }

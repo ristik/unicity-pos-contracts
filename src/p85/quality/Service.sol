@@ -67,20 +67,28 @@ library Service {
     /// @dev The caller supplies the certified transaction position. A renewed
     /// application after a cancellation must not inherit the previous priority.
     function completedAt(Offer memory prior, Offer memory current, Position memory txPosition)
-        internal pure returns (Position memory)
+        internal
+        pure
+        returns (Position memory)
     {
-        if (!current.eligible) return Position(0,0);
-        if (!prior.eligible || prior.id != current.id || prior.generation != current.generation
-            || prior.bindingRef != current.bindingRef || prior.consentDigest != current.consentDigest
-            || prior.principal != current.principal || prior.lotsDigest != current.lotsDigest)
+        if (!current.eligible) return Position(0, 0);
+        if (
+            !prior.eligible || prior.id != current.id || prior.generation != current.generation
+                || prior.bindingRef != current.bindingRef
+                || prior.consentDigest != current.consentDigest
+                || prior.principal != current.principal || prior.lotsDigest != current.lotsDigest
+        ) {
             return txPosition;
+        }
         return prior.completeAt;
     }
 
     /// @dev Apply after a completed evaluation (including Hold) or a certified
     /// readiness timeout. Skipped gates do not consume the one-evaluation deferral.
     function deferral(bool pending, bool completed, bool readinessTimeout, bool newcomer)
-        internal pure returns (bool)
+        internal
+        pure
+        returns (bool)
     {
         return (readinessTimeout && newcomer) || (pending && !completed);
     }
@@ -171,7 +179,9 @@ library Service {
             w += old[i].weight;
             if (old[i].weight < mu) mu = old[i].weight;
         }
-        if (e.collectorWeight > w || w == 0 || (e.observationRound==0 && m!=0)) revert InvalidEvidence();
+        if (e.collectorWeight > w || w == 0 || (e.observationRound == 0 && m != 0)) {
+            revert InvalidEvidence();
+        }
         uint256 f = (w - 1) / 3;
         bool full = m == n * p.turns;
         bool majority = 2 * uint256(e.collectorWeight) > w;
@@ -181,7 +191,9 @@ library Service {
         for (uint256 i = 0; i < n; ++i) {
             QualityRow memory r = e.rows[i];
             _check(r, m, w, p.turns, majority);
-            if (e.observationRound==0 && (r.rootTurns!=0 || r.evmTurns!=0)) revert InvalidEvidence();
+            if (e.observationRound == 0 && (r.rootTurns != 0 || r.evmTurns != 0)) {
+                revert InvalidEvidence();
+            }
             uint256 v = old[i].weight;
             included += v * r.inclusions;
             // n <= 16.

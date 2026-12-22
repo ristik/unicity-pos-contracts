@@ -37,7 +37,7 @@ abstract contract QualityBase is Test {
         p.gapFactor = 4;
         p.gapOffset = 4;
         p.regular = main ? Interval(302400, 604800) : Interval(600, 1200);
-        p.emergencyMin = p.regular;
+        p.emergencyMin = Interval(p.regular.rounds, p.regular.ucSeconds);
         p.minSeats = 4;
         p.maxSeats = 16;
         p.maxOffers = 20;
@@ -100,7 +100,9 @@ abstract contract QualityBase is Test {
             o.completeAt = Position(10, uint32(i));
             if (i >= n) continue;
             Seat memory a = x.old[i];
-            o.bindingRef=keccak256(abi.encode(a.rootNodeWord,a.rootKeyHash,a.evmNodeWord,a.evmKeyHash,a.payee));
+            o.bindingRef = keccak256(
+                abi.encode(a.rootNodeWord, a.rootKeyHash, a.evmNodeWord, a.evmKeyHash, a.payee)
+            );
             a.id = o.id;
             a.generation = 1;
             a.weight = 1;
@@ -119,4 +121,3 @@ abstract contract QualityBase is Test {
         (d,) = callEngine(x);
     }
 }
-
