@@ -5,7 +5,7 @@ import {QualityBase} from "../../p85/quality/QualityBase.sol";
 import {Decision} from "../../../src/p85/quality/QualityTypes.sol";
 
 /// A newcomer with few votes shrinks the total, so the remaining members' share grows.
-/// The per-member shrink limit is only checked when the number of seats falls.
+/// Keep the voluntary exit pending if existing members would exceed the new F.
 contract CappedR2 is QualityBase {
     function _run(uint256 bid) internal returns (uint256 mal, uint256 fault) {
         uint8[7] memory v = [100, 100, 90, 90, 87, 116, 117];
@@ -24,7 +24,7 @@ contract CappedR2 is QualityBase {
         );
         (Decision memory d,) =
             engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, true, uint16(0), uint16(0), 0);
-        assertTrue(d.departures[0] != 0, "premise: honest member leaves");
+        assertEq(d.departures[0] != 0, bid == 100);
         uint256 w;
         for (uint256 i; i < d.primary.length; ++i) {
             w += d.primary[i].weight;
@@ -51,13 +51,15 @@ contract CappedR2 is QualityBase {
     /// Public genesis plus one 100 UCT entrant. The honest 200 UCT member leaves, one 100 UCT bid waits.
     function test_k2_publicSizes() public {
         Input memory x = sample(9, 10, false);
+        x.p.maxVotingStake = 2;
+        x.gate.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), x.p));
         x.old[0].principal = x.q.offers[0].principal = 2;
         x.old[0].rawWeight = x.old[0].weight = 2;
         x.e.collectorWeight = 10;
         x.q.offers[0].exitPending = true;
         (Decision memory d,) =
             engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, true, uint16(0), uint16(0), 0);
-        assertTrue(d.departures[0] != 0, "premise: honest member leaves");
+        assertEq(d.departures[0], 0);
         uint256 w;
         for (uint256 i; i < d.primary.length; ++i) {
             w += d.primary[i].weight;

@@ -63,6 +63,9 @@ abstract contract R2 is QualityRegistryBase {
         lastH = 150 + progress;
         pushRecord(RecordKind.Ack, ackData(rid, lastH, 160 + progress, 161 + progress));
         _boundaryRecord(rid, false);
+        // Deliver the predecessor closure as in PosSixteen. Without it
+        // the mock leaks every term's lot references across elections.
+        pushRecord(RecordKind.Closure, closureData(custody.lastAckedAssignment(), lastH, "prev"));
         while (vr.recordCursor() != roots.recordCount()) _vrApply(1);
         assertEq(_state(rid), VRC.OUT_ACKNOWLEDGED);
         (, uint64 root, uint64 shard,,) = quality.qualityAssignment();
@@ -355,6 +358,8 @@ contract RebindR2 is QualityBase {
 
     function _heavy(uint256 n) internal pure returns (Input memory x) {
         x = sample(n, n, false);
+        x.p.maxVotingStake = 2;
+        x.gate.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), x.p));
         x.old[0].principal = x.q.offers[0].principal = 2;
         x.old[0].rawWeight = x.old[0].weight = 2;
         x.e.collectorWeight = uint64(n + 1);
@@ -363,6 +368,8 @@ contract RebindR2 is QualityBase {
     function test_b1_heavyRebind() public {
         for (uint256 n = 7; n < 12; ++n) {
             Decision memory d = _rebind(_heavy(n), 0);
+            assertEq(d.departures[0], 7);
+            assertEq(d.primary[0].weight, n < 9 ? 1 : 2);
             emit log_named_uint(string.concat("heavy, seats ", vm.toString(n)), d.departures[0]);
             d = _rebind(_heavy(n), 1);
             emit log_named_uint("  light", d.departures[1]);

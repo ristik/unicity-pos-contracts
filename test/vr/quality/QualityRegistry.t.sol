@@ -762,8 +762,8 @@ contract UnequalGovernedGenesisTest is QualityRegistryBase {
     function test_governedUnequalGenesis() public view {
         assertEq(address(custody).balance, 80000 * 100 * UCT);
         for (uint256 i = 0; i < 5; ++i) {
-            assertEq(vr.committee()[i].weight, 1);
-            assertEq(vr.committee()[i].rawWeight, 1);
+            assertEq(vr.committee()[i].weight, 2);
+            assertEq(vr.committee()[i].rawWeight, 2);
         }
     }
 }
@@ -791,8 +791,8 @@ contract ClippedGovernedGenesisTest is QualityRegistryBase {
             assertEq(seat.id, i + 1);
             assertEq(seat.principal, _initialBond(i));
             assertEq(custody.assignmentPrincipal(initial, seat.id), _initialBond(i));
-            assertEq(seat.rawWeight, 1);
-            assertEq(seat.weight, 1);
+            assertEq(seat.rawWeight, 2);
+            assertEq(seat.weight, 2);
         }
 
         // A minimum-weight replacement fits the routine risk budget.

@@ -38,6 +38,9 @@ library QualitySelection {
         uint256[20] rank;
         uint256 applicants;
         uint256 capped;
+        uint256[20] maximum;
+        bool resized;
+        bool bounded;
         uint256 members; // offer bits
         uint256 departed; // O bits
         uint256 governance;
@@ -81,6 +84,7 @@ library QualitySelection {
             Offer memory o = q.offers[j];
             if (o.id == 0 || (j != 0 && o.id <= q.offers[j - 1].id)) revert InvalidSnapshot();
             s.units[j] = Limits.votingUnits(p, o.principal);
+            s.maximum[j] = s.units[j];
             if (o.principal > p.maxVotingStake) s.capped |= 1 << j;
             if (k < s.old.length && o.id == s.old[k].id) {
                 Seat memory prior = s.old[k];
@@ -102,6 +106,7 @@ library QualitySelection {
                 s.index[k] = j;
                 s.oldBit[j] = bit;
                 s.oldVote[j] = s.old[k].weight;
+                if (s.units[j] > prior.rawWeight) s.units[j] = prior.rawWeight;
                 s.members |= 1 << j;
                 if (o.exitPending) s.exits |= bit;
                 // A withdrawn offer can only carry the installed authority.
@@ -161,7 +166,7 @@ library QualitySelection {
         for (uint256 j = 0; members != 0; ++j) {
             if (members & 1 != 0) {
                 t.units[n] = s.units[j];
-                if (s.capped & (1 << j) != 0) t.capped |= 1 << n;
+                if (s.capped & (1 << j) != 0 || s.units[j] < s.maximum[j]) t.capped |= 1 << n;
                 t.bit[n] = s.oldBit[j];
                 t.prior[n] = s.oldVote[j];
                 ++n;
@@ -170,6 +175,53 @@ library QualitySelection {
         }
         t.n = n;
         return Limits.feasible(s.base, t, departed, d, a, swap);
+    }
+
+    /// Start with the largest award. A failed trial must leave the entire
+    /// previous allocation intact. Only proven double signers may be cut.
+    function _fit(
+        State memory s,
+        uint256 members,
+        uint256 departed,
+        uint256 d,
+        uint256 a,
+        bool swap,
+        uint256 j
+    ) private pure returns (bool) {
+        if (!Limits.counts(s.base, s.old.length - d + a, d, a)) {
+            ++s.trials;
+            return false;
+        }
+        uint256 old = s.units[j];
+        uint256 award = s.maximum[j];
+        bool adding = a > s.arrivals;
+        if (!adding) award = old;
+        while (true) {
+            s.units[j] = award;
+            if (_test(s, members, departed, d, a, swap)) return true;
+            if (s.base.proven & ~departed != 0) {
+                uint256[20] memory saved;
+                bool cut = false;
+                for (uint256 i = 0; i < s.old.length; ++i) {
+                    if (s.base.proven & ~departed & (1 << i) == 0) continue;
+                    uint256 k = s.index[i];
+                    if (s.units[k] <= 1) continue;
+                    saved[k] = s.units[k];
+                    s.units[k] = 1;
+                    cut = true;
+                }
+                if (cut && _test(s, members, departed, d, a, swap)) return true;
+                for (uint256 k = 0; k < 20; ++k) {
+                    if (saved[k] != 0) s.units[k] = saved[k];
+                }
+            }
+            // Only the fixed-cap policy enumerates units. The legacy
+            // unbounded profile can have 128-bit principal amounts.
+            if (!adding || award <= 1 || !s.bounded) break;
+            --award;
+        }
+        s.units[j] = old;
+        return false;
     }
 
     /// @dev The sentinel old.length means growth, offers.length means removal alone.
@@ -194,7 +246,9 @@ library QualitySelection {
             members |= 1 << j;
             ++a;
         }
-        if (!_test(s, members, departed, d, a, why == Departure.PoorService)) return false;
+        if (!_fit(s, members, departed, d, a, why == Departure.PoorService, add ? j : 0)) {
+            return false;
+        }
         s.members = members;
         s.departed = departed;
         s.departures = d;
@@ -260,7 +314,15 @@ library QualitySelection {
             if ((s.rebound & ~s.departed) & bit == 0) continue;
             s.requested = true;
             s.oldBit[s.index[i]] = 0;
-            if (!_test(s, s.members, s.departed | bit, s.departures + 1, s.arrivals + 1, false)) {
+            if (!_fit(
+                    s,
+                    s.members,
+                    s.departed | bit,
+                    s.departures + 1,
+                    s.arrivals + 1,
+                    false,
+                    s.index[i]
+                )) {
                 s.oldBit[s.index[i]] = bit;
                 continue;
             }
@@ -317,7 +379,31 @@ library QualitySelection {
             }
         }
         _ordered(s, s.result.classes.silent & ~s.departed & ~bars, Departure.PoorService);
-        if (routine) _routine(s);
+        if (routine) {
+            _routine(s);
+            // Recheck each optional weight change against the complete accepted prefix.
+            for (uint256 i = 0; i < s.old.length; ++i) {
+                uint256 bit = 1 << i;
+                if (s.departed & bit != 0) continue;
+                uint256 j = s.index[i];
+                uint256 before = s.units[j];
+                if (s.base.proven & bit != 0) {
+                    s.units[j] = 1;
+                } else if (s.result.classes.healthy & ~s.base.carryMask & bit != 0) {
+                    s.units[j] = s.maximum[j];
+                }
+                if (s.units[j] == before) continue;
+                if (_test(s, s.members, s.departed, s.departures, s.arrivals, false)) {
+                    if (s.departures + s.arrivals != 0 || s.trial.raw[i] != s.old[i].rawWeight) {
+                        s.resized = true;
+                    } else {
+                        s.units[j] = before;
+                    }
+                } else {
+                    s.units[j] = before;
+                }
+            }
+        }
         if (s.q.underbonded & ~s.departed != 0) {
             s.result.reason = Reason.Infeasible;
             s.result.departures = new uint8[](s.old.length);
@@ -326,7 +412,7 @@ library QualitySelection {
         // A failed optional request stays pending. Independent scheduled work
         // can still bind in Routine, subject to all final eligibility and limits checks.
         if (
-            s.departures + s.arrivals == 0
+            !s.resized && s.departures + s.arrivals == 0
                 && !(s.result.mode == Mode.Routine
                     && (boundary || (s.changed != 0 && !s.requested)))
         ) {
@@ -374,11 +460,12 @@ library QualitySelection {
         result.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), p));
         Service.checkGate(gate, origin, e, result.policyDigest);
         State memory s;
+        s.bounded = p.maxVotingStake != type(uint128).max;
         s.changed = changed;
         s.rebound = rebound;
         s.old = old;
         s.q = q;
-        Limits.load(old, p, s.trial);
+        Limits.load(old, p, s.trial, false);
         (result.classes, result.mode) = Service.classify(old, e, p);
         result.queueDigest = keccak256(abi.encode(keccak256("unicity.vr.queue.v1"), q));
         result.evidenceDigest = keccak256(abi.encode(keccak256("unicity.vr.evidence.v1"), e));
@@ -391,7 +478,7 @@ library QualitySelection {
         }
         s.base = Limits.base(old, p, result.classes, result.mode, true);
         s.base.excluded = q.excluded;
-        s.base.proven = proven;
+        s.base.proven = proven & q.excluded;
         s.base.doubleSignPoor = proven & q.excluded & result.classes.poor;
         _run(s, boundary);
         return (s.result, s.trials);
@@ -403,12 +490,12 @@ library QualitySelection {
 contract QualitySelectionEngine {
     /// @dev The registry independently authenticates the scheduled boundary.
     function select(
-        PolicySpec calldata p,
-        Seat[] calldata old,
-        Queue calldata q,
-        Gate calldata gate,
+        PolicySpec memory p,
+        Seat[] memory old,
+        Queue memory q,
+        Gate memory gate,
         bytes32 origin,
-        QualityEvidence calldata e,
+        QualityEvidence memory e,
         bool boundary,
         uint16 changed,
         uint16 rebound,

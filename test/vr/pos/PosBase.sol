@@ -142,7 +142,9 @@ abstract contract PosBase is P85Flow {
                 payee: vm.addr(payeePk(i)),
                 nonce: 0
             });
-            g.identities[i].rawWeight = g.vMax > 8 ? 1 : uint64(_initialBond(i) / (100 * UCT));
+            g.identities[i].rawWeight = g.vMax > 8 && _initialBond(i) >= 200 * UCT
+                ? 2
+                : uint64(_initialBond(i) / (100 * UCT));
         }
     }
 

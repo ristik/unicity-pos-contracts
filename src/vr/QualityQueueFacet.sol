@@ -54,20 +54,6 @@ contract QualityQueueFacet is VRShared {
         Quality.forward(2);
     }
 
-    function sameAuthority(uint64 id, bytes32 ref) external view returns (bool) {
-        VRLayout.VRStorage storage v = VRLayout.load();
-        VRLayout.Identity storage identity = v.identities[id];
-        require(ref != 0 && ref == identity.stagedRef);
-        VRLayout.BindingRecord storage a = v.bindings[identity.currentRef];
-        VRLayout.BindingRecord storage b = v.bindings[ref];
-        return a.rootNodeWord == b.rootNodeWord && a.rootKeyHash == b.rootKeyHash
-            && a.evmNodeWord == b.evmNodeWord && a.evmKeyHash == b.evmKeyHash;
-    }
-
-    function scheduledBoundary() external view returns (bool) {
-        return _hasBoundaryWork();
-    }
-
     struct NativePlan {
         Seat[] old;
         uint256[] units;
@@ -110,10 +96,9 @@ contract QualityQueueFacet is VRShared {
             uint256 stake = QualityRoster.stake(IStakeCustody(s.custody), a.id, a.generation);
             if (stake != a.principal) plan.samePrincipal = false;
             plan.units[i] = Limits.votingUnits(p, stake);
+            if (plan.units[i] > a.rawWeight) plan.units[i] = a.rawWeight;
             if (IEvidence(s.evidence).excluded(a.id)) {
                 plan.reasons[i] = 1;
-                plan.base.excluded |= 1 << i;
-                if (IEvidence(s.evidence).doubleSigned(a.id)) plan.base.proven |= 1 << i;
             } else if (stake < p.minBond || plan.units[i] == 0) {
                 plan.reasons[i] = 2;
             }
@@ -263,28 +248,6 @@ contract QualityQueueFacet is VRShared {
             r.authority == 1,
             r.doubleSigned,
             r.excluded
-        );
-    }
-
-    function qualityAssignment()
-        external
-        view
-        returns (
-            bytes32 assignmentId,
-            uint64 rootEpoch,
-            uint64 shardEpoch,
-            bytes32 assignmentDigest,
-            Seat[] memory seats
-        )
-    {
-        Quality.State storage s = Quality.state();
-        VRLayout.VRStorage storage v = VRLayout.load();
-        return (
-            s.assignmentId,
-            v.status.knownRootEpoch,
-            s.shardEpoch,
-            v.acknowledgedDigest,
-            QualityRoster.seats()
         );
     }
 

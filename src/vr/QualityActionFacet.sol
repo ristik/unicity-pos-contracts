@@ -189,5 +189,66 @@ contract QualityActionFacet is VRShared {
         }
         _tstore(RESULT_SLOT, a.outcome);
     }
+
+    function qualityPolicy() external view returns (PolicySpec memory policy) {
+        return Quality.state().spec;
+    }
+
+    function qualityAssignment()
+        external
+        view
+        returns (
+            bytes32 assignmentId,
+            uint64 rootEpoch,
+            uint64 shardEpoch,
+            bytes32 assignmentDigest,
+            Seat[] memory seats
+        )
+    {
+        Quality.State storage s = Quality.state();
+        VRLayout.VRStorage storage v = VRLayout.load();
+        return (
+            s.assignmentId,
+            v.status.knownRootEpoch,
+            s.shardEpoch,
+            v.acknowledgedDigest,
+            QualityRoster.seats()
+        );
+    }
+
+    function sameAuthority(uint64 id, bytes32 ref) external view returns (bool) {
+        VRLayout.VRStorage storage v = VRLayout.load();
+        VRLayout.Identity storage identity = v.identities[id];
+        require(ref != 0 && ref == identity.stagedRef);
+        VRLayout.BindingRecord storage a = v.bindings[identity.currentRef];
+        VRLayout.BindingRecord storage b = v.bindings[ref];
+        return a.rootNodeWord == b.rootNodeWord && a.rootKeyHash == b.rootKeyHash
+            && a.evmNodeWord == b.evmNodeWord && a.evmKeyHash == b.evmKeyHash;
+    }
+
+    function prepared() external view returns (Gate memory gate) {
+        Quality.State storage s = Quality.state();
+        require(s.blockNumber == block.number && s.pending);
+        return s.gate;
+    }
+
+    function consumeOrdinary(bytes32 origin) external onlySelf returns (uint8) {
+        Quality.State storage s = Quality.state();
+        require(
+            s.blockNumber == block.number && s.pending && s.origin == origin && !s.gate.required
+        );
+        s.pending = false;
+        IQualitySeal(VRC.SEAL_REGISTRY).recordQualityEntry(origin);
+        return s.gate.path;
+    }
+
+    function consumed(bytes32 origin) external view returns (bool) {
+        Quality.State storage s = Quality.state();
+        return s.blockNumber == block.number && !s.pending && s.origin == origin;
+    }
+
+    function scheduledBoundary() external view returns (bool) {
+        return _hasBoundaryWork();
+    }
 }
 // forge-lint: disable-end(calls-loop, unsafe-typecast, reentrancy-no-eth)

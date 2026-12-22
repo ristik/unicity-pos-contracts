@@ -81,7 +81,7 @@ contract QualityGateFacet is VRShared {
                     keccak256(abi.encode(a.generation, principal, a.bindingRef, consent, lots));
             }
             Limits.Trial memory trial;
-            Limits.load(QualityRoster.seats(), s.spec, trial);
+            Limits.load(QualityRoster.seats(), s.spec, trial, true);
         }
         v.acknowledgedDigest = QualityRoster.digest();
     }
@@ -117,7 +117,7 @@ contract QualityGateFacet is VRShared {
             p.bondUnit = IStakeCustody(s.custody).bondUnit();
             p.minBond = IStakeCustody(s.custody).minBond();
             // Only compact governed custody uses the regen13 stake ceiling.
-            p.maxVotingStake = v.hookLimits.vMax > 8 ? p.minBond : type(uint128).max;
+            p.maxVotingStake = v.hookLimits.vMax > 8 ? 2 * p.minBond : type(uint128).max;
             p.maxVotes = 65536;
             p.shareCap = Rate(1, 4);
             p.poorRate = Rate(1, 2);
@@ -136,10 +136,6 @@ contract QualityGateFacet is VRShared {
 
     function changedModule() external onlySelf {
         _module();
-    }
-
-    function qualityPolicy() external view returns (PolicySpec memory policy) {
-        return Quality.state().spec;
     }
 
     function _installed(uint64 root, uint64 shard) private view returns (bool) {
@@ -290,27 +286,6 @@ contract QualityGateFacet is VRShared {
         s.origin = origin;
         s.pending = true;
         s.gate = gate;
-    }
-
-    function prepared() external view returns (Gate memory gate) {
-        Quality.State storage s = Quality.state();
-        require(s.blockNumber == block.number && s.pending);
-        return s.gate;
-    }
-
-    function consumeOrdinary(bytes32 origin) external onlySelf returns (uint8) {
-        Quality.State storage s = Quality.state();
-        require(
-            s.blockNumber == block.number && s.pending && s.origin == origin && !s.gate.required
-        );
-        s.pending = false;
-        IQualitySeal(VRC.SEAL_REGISTRY).recordQualityEntry(origin);
-        return s.gate.path;
-    }
-
-    function consumed(bytes32 origin) external view returns (bool) {
-        Quality.State storage s = Quality.state();
-        return s.blockNumber == block.number && !s.pending && s.origin == origin;
     }
 }
 // forge-lint: disable-end(calls-loop, unsafe-typecast, reentrancy-no-eth)

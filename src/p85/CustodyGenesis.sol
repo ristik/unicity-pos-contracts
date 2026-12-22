@@ -106,7 +106,10 @@ contract CustodyGenesis is CustodyStorage {
         if (msg.sender != FACTORY) revert NotFactory();
         if (!genesisStarted || initialized) revert NotInitialized();
         // Only voting units are capped. Preserve the full funded lot.
-        uint256 weight = (_compact() && msg.value > minBond ? minBond : msg.value) / bondUnit;
+        uint256 weight = msg.value / bondUnit;
+        if (_compact() && weight > 2 * uint256(minBond) / bondUnit) {
+            weight = 2 * uint256(minBond) / bondUnit;
+        }
         if (
             owner == address(0) || withdrawal == address(0) || operatorPayee == address(0)
                 || weight == 0 || weight > (_compact() ? type(uint64).max : WEIGHT_CAP_B)
