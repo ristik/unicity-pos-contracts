@@ -115,7 +115,7 @@ abstract contract QualityBase is Test {
     }
 
     function callEngine(Input memory x) internal view returns (Decision memory d, uint256 trials) {
-        return engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 0, 0, x.q.excluded);
+        return engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 0, 0, x.q.excluded, 0);
     }
 
     function choose(Input memory x) internal view returns (Decision memory d) {

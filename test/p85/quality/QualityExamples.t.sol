@@ -77,7 +77,7 @@ contract QualityExamplesTest is QualityBase {
         x.q.offers[5].principal = 10002;
         // An exclusion alone (e.g. post-term signing) cannot enable this swap.
         (Decision memory d,) =
-            engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 0, 0, 0);
+            engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 0, 0, 0, 0);
         assertEq(d.primary.length, 0);
         d = choose(x);
         assertEq(d.primary.length, 5);
@@ -114,7 +114,7 @@ contract QualityExamplesTest is QualityBase {
         x.q.excluded = 1;
         x.q.offers[1].bindingRef = bytes32("staged");
         (Decision memory d,) =
-            engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 2, 2, 1);
+            engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 2, 2, 1, 0);
         assertEq(d.primary.length, 7);
         assertEq(d.departures[0], 1);
         assertEq(d.departures[1], 0);

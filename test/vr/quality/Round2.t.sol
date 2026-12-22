@@ -352,7 +352,7 @@ contract RebindR2 is QualityBase {
     function _rebind(Input memory x, uint256 i) internal view returns (Decision memory d) {
         x.q.offers[i].bindingRef = bytes32("staged");
         (d,) = engine.select(
-            x.p, x.old, x.q, x.gate, x.e.origin, x.e, true, uint16(1 << i), uint16(1 << i), 0
+            x.p, x.old, x.q, x.gate, x.e.origin, x.e, true, uint16(1 << i), uint16(1 << i), 0, 0
         );
     }
 

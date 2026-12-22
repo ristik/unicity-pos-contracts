@@ -196,6 +196,7 @@ struct Decision {
     bytes32 evidenceDigest;
     bytes32 queueDigest;
     bytes32 policyDigest;
+    uint128 resume; // local policy progress, never part of a quality assessment
 }
 error InvalidPolicy();
 error InvalidEvidence();

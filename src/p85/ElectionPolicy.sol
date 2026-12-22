@@ -230,6 +230,7 @@ abstract contract ElectionStorage {
     uint64 public attemptProgress;
     uint64 public attemptTime;
     uint64 public attemptCursor;
+    uint128 internal _selectionWork;
     bytes32 public openResult; // the one unresolved result, zero when none
 
     mapping(bytes32 => Result) internal _results;
@@ -587,7 +588,9 @@ contract ElectionPolicy is ElectionStorage {
         IQuality vr = IQuality(registry);
         Clock memory nowClock = vr.prepared().nowClock;
         bytes32 predecessor = custody.lastAckedAssignment();
-        (Decision memory d, Offer[] memory offers) = reader.choose(vr, selection, origin, e);
+        (Decision memory d, Offer[] memory offers) =
+            reader.choose(vr, selection, origin, e, _selectionWork);
+        _selectionWork = d.resume;
         bytes32 digest = _snapshotSeed(origin, nowClock.progress, nowClock.ucTime, predecessor);
         Cand[] memory chosen;
         (chosen, digest) = _chosen(d.primary, offers, digest);
@@ -640,18 +643,17 @@ contract ElectionPolicy is ElectionStorage {
                 (bytes32 binding, bytes32 root, bytes32 evm, address payee) = reader.carriedBinding(
                     IQuality(registry), a.id, a.generation, carry.weight, a.bindingRef
                 );
-                chosen[k++] = Cand(
-                    a.id,
-                    a.generation,
-                    carry.weight,
-                    carry.rawWeight,
-                    binding,
-                    root,
-                    evm,
-                    payee,
-                    lots,
-                    a.consentDigest
-                );
+                Cand memory retained = chosen[k++];
+                retained.id = a.id;
+                retained.generation = a.generation;
+                retained.weight = carry.weight;
+                retained.rawWeight = carry.rawWeight;
+                retained.bindingHash = binding;
+                retained.rootKeyHash = root;
+                retained.evmKeyHash = evm;
+                retained.payee = payee;
+                retained.lots = lots;
+                retained.consentDigest = a.consentDigest;
                 digest = keccak256(
                     abi.encode(
                         digest,

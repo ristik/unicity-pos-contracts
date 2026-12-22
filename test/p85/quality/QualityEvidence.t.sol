@@ -125,7 +125,7 @@ contract QualityEvidenceTest is QualityBase {
     function test_rejectGateMismatchAndTrailingABI() public {
         Input memory x = sample(4, 4, false);
         bytes memory valid = abi.encodeCall(
-            engine.select, (x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 0, 0, x.q.excluded)
+            engine.select, (x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 0, 0, x.q.excluded, 0)
         );
         (bool ok,) = address(engine).staticcall(bytes.concat(valid, hex"00"));
         assertFalse(ok);

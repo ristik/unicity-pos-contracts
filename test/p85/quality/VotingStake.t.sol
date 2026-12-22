@@ -18,7 +18,7 @@ contract VotingStakeTest is QualityBase {
         x.e.collectorWeight = 8;
         x.q.excluded = 1;
         (Decision memory noProof,) =
-            engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 0, 0, 0);
+            engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 0, 0, 0, 0);
         assertEq(noProof.primary.length, 0);
         Decision memory d = choose(x);
         assertEq(d.primary.length, 7);

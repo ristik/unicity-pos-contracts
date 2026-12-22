@@ -22,8 +22,9 @@ contract CappedR2 is QualityBase {
         assertLe(
             uint256(v[5]) + v[6], (total - 1) / 3, "premise: two members within the tolerated share"
         );
-        (Decision memory d,) =
-            engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, true, uint16(0), uint16(0), 0);
+        (Decision memory d,) = engine.select(
+            x.p, x.old, x.q, x.gate, x.e.origin, x.e, true, uint16(0), uint16(0), 0, 0
+        );
         assertEq(d.departures[0] != 0, bid == 100);
         uint256 w;
         for (uint256 i; i < d.primary.length; ++i) {
@@ -57,8 +58,9 @@ contract CappedR2 is QualityBase {
         x.old[0].rawWeight = x.old[0].weight = 2;
         x.e.collectorWeight = 10;
         x.q.offers[0].exitPending = true;
-        (Decision memory d,) =
-            engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, true, uint16(0), uint16(0), 0);
+        (Decision memory d,) = engine.select(
+            x.p, x.old, x.q, x.gate, x.e.origin, x.e, true, uint16(0), uint16(0), 0, 0
+        );
         assertEq(d.departures[0], 0);
         uint256 w;
         for (uint256 i; i < d.primary.length; ++i) {

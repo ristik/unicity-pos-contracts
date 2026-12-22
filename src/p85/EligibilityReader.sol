@@ -88,7 +88,8 @@ contract EligibilityReader {
         IQuality vr,
         QualitySelectionEngine engine,
         bytes32 origin,
-        QualityEvidence calldata e
+        QualityEvidence calldata e,
+        uint128 resume
     ) external view returns (Decision memory d, Offer[] memory offers) {
         // forge-lint: disable-next-line(unused-return)
         (,,,, Seat[] memory old) = vr.qualityAssignment();
@@ -139,7 +140,8 @@ contract EligibilityReader {
             vr.scheduledBoundary(),
             changed,
             rebound,
-            proven
+            proven,
+            resume
         );
         // forge-lint: disable-end(unused-return)
         // Preserve the digest of the original queue. For custody only,
