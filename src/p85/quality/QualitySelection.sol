@@ -39,6 +39,9 @@ library QualitySelection {
         uint256 applicants;
         uint256 capped;
         uint256[20] maximum;
+        // Scope the service-swap exception to the current attempt. Keeping it in
+        // memory lets the optimizer share _fit and _test across both paths.
+        bool swap;
         bool resized;
         bool bounded;
         uint256 members; // offer bits
@@ -219,14 +222,11 @@ library QualitySelection {
         return true;
     }
 
-    function _test(
-        State memory s,
-        uint256 members,
-        uint256 departed,
-        uint256 d,
-        uint256 a,
-        bool swap
-    ) private pure returns (bool) {
+    function _test(State memory s, uint256 members, uint256 departed, uint256 d, uint256 a)
+        private
+        pure
+        returns (bool)
+    {
         if (s.bounded && s.trials == 32) {
             s.stopped = true;
             s.result.resume = s.done & ~s.current;
@@ -248,7 +248,7 @@ library QualitySelection {
             members >>= 1;
         }
         t.n = n;
-        return Limits.feasible(s.base, t, departed, d, a, swap);
+        return Limits.feasible(s.base, t, departed, d, a, s.swap);
     }
 
     /// Start with the largest award. A failed trial must leave the entire
@@ -259,11 +259,10 @@ library QualitySelection {
         uint256 departed,
         uint256 d,
         uint256 a,
-        bool swap,
         uint256 j
     ) private pure returns (bool) {
         if (!Limits.counts(s.base, s.old.length - d + a, d, a)) {
-            return _test(s, members, departed, d, a, swap);
+            return _test(s, members, departed, d, a);
         }
         uint256 old = s.units[j];
         uint256 award = s.maximum[j];
@@ -271,7 +270,7 @@ library QualitySelection {
         if (!adding) award = old;
         while (true) {
             s.units[j] = award;
-            if (_test(s, members, departed, d, a, swap)) return true;
+            if (_test(s, members, departed, d, a)) return true;
             if (!s.stopped && s.base.proven & ~departed != 0) {
                 uint256[20] memory saved;
                 bool cut = false;
@@ -283,7 +282,7 @@ library QualitySelection {
                     s.units[k] = 1;
                     cut = true;
                 }
-                if (cut && _test(s, members, departed, d, a, swap)) return true;
+                if (cut && _test(s, members, departed, d, a)) return true;
                 for (uint256 k = 0; k < 20; ++k) {
                     if (saved[k] != 0) s.units[k] = saved[k];
                 }
@@ -319,9 +318,10 @@ library QualitySelection {
             members |= 1 << j;
             ++a;
         }
-        if (!_fit(s, members, departed, d, a, why == Departure.PoorService, add ? j : 0)) {
-            return false;
-        }
+        s.swap = why == Departure.PoorService;
+        bool accepted = _fit(s, members, departed, d, a, add ? j : 0);
+        s.swap = false;
+        if (!accepted) return false;
         s.failed = 0;
         s.members = members;
         s.departed = departed;
@@ -431,15 +431,8 @@ library QualitySelection {
             s.requested = true;
             if (!_enter(s, 48 + i)) continue;
             s.oldBit[s.index[i]] = 0;
-            if (!_fit(
-                    s,
-                    s.members,
-                    s.departed | bit,
-                    s.departures + 1,
-                    s.arrivals + 1,
-                    false,
-                    s.index[i]
-                )) {
+            if (!_fit(s, s.members, s.departed | bit, s.departures + 1, s.arrivals + 1, s.index[i]))
+            {
                 s.oldBit[s.index[i]] = bit;
                 continue;
             }
@@ -506,7 +499,7 @@ library QualitySelection {
                     s.units[j] = s.maximum[j];
                 }
                 if (s.units[j] == before) continue;
-                if (_test(s, s.members, s.departed, s.departures, s.arrivals, false)) {
+                if (_test(s, s.members, s.departed, s.departures, s.arrivals)) {
                     if (s.departures + s.arrivals != 0 || s.trial.raw[i] != s.old[i].rawWeight) {
                         s.resized = true;
                     } else {
@@ -534,13 +527,12 @@ library QualitySelection {
         }
         // The accepted prefix has its own final check outside the page.
         s.bounded = false;
-        bool swap = false;
         if (s.departures == 1) {
             for (uint256 i = 0; i < s.old.length; ++i) {
-                if (s.result.departures[i] == uint8(Departure.PoorService)) swap = true;
+                if (s.result.departures[i] == uint8(Departure.PoorService)) s.swap = true;
             }
         }
-        if (!_test(s, s.members, s.departed, s.departures, s.arrivals, swap)) {
+        if (!_test(s, s.members, s.departed, s.departures, s.arrivals)) {
             s.result.departures = new uint8[](s.old.length);
             s.result.reason = Reason.Infeasible;
             return;
