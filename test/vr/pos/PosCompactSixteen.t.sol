@@ -62,12 +62,7 @@ contract PosCompactSixteenTest is PosLimitBase {
         election.submitAssignmentPoPs(r, _popsFor2(r));
         election.finalizeCandidate(r);
         _coolAll();
-        uint256 beforeCallback = gasleft();
-        (bool ready, bytes memory output) =
-            address(adapter).staticcall{gas: 1_200_000}(abi.encodeCall(adapter.outputOf, (r)));
-        emit log_named_uint("16 seats, cold outputOf callback", beforeCallback - gasleft());
-        assertTrue(ready);
-        assertGt(output.length, 32);
+        _measureOutputOf(r);
         _coolAll();
         g = gasleft();
         assertEq(vr.publish(r), VRC.PUB_PUBLISHED);
@@ -76,6 +71,15 @@ contract PosCompactSixteenTest is PosLimitBase {
         assertEq(vr.health(), VRC.HEALTHY);
         vm.expectRevert(ElectionStorage.IndexFull.selector);
         this.joinExtra();
+    }
+
+    function _measureOutputOf(bytes32 r) private {
+        uint256 beforeCallback = gasleft();
+        (bool ready, bytes memory output) =
+            address(adapter).staticcall{gas: 1_200_000}(abi.encodeCall(adapter.outputOf, (r)));
+        emit log_named_uint("16 seats, cold outputOf callback", beforeCallback - gasleft());
+        assertTrue(ready);
+        assertGt(output.length, 32);
     }
 
     function test_savedClosureRecoveryAtSixteenWithFullIndex() public {
