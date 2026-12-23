@@ -1,6 +1,6 @@
 # Certified registry elections
 
-This generation needs a fresh allocation. The module, its custody, and the registry are one deployment. Use the addresses and code hashes emitted by the genesis scripts, including the read facet and the four quality facets. Custody delegates identity operations to the immutable implementation created at deployment. The two principal mappings follow the old custody slots.
+This generation needs a fresh allocation. The module, its custody, and the registry are one deployment. Use the addresses and code hashes emitted by the genesis scripts, including the read facet and the four quality facets. Take runtime pins only from the genesis script because a normal build can produce different bytecode for `Evidence`. Custody delegates identity operations to the immutable implementation created at deployment. The two principal mappings follow the old custody slots.
 
 ## Execution
 
