@@ -37,6 +37,7 @@ struct PolicySpec {
     uint8 maxLots;
     uint128 bondUnit;
     uint128 minBond;
+    uint128 maxVotingStake;
     uint64 maxVotes;
     Rate shareCap;
     Rate poorRate;
@@ -120,7 +121,7 @@ struct Seat {
 
 struct Position {
     uint64 blockNumber;
-    uint32 transactionIndex;
+    uint64 counter;
 }
 
 struct Offer {
@@ -195,6 +196,7 @@ struct Decision {
     bytes32 evidenceDigest;
     bytes32 queueDigest;
     bytes32 policyDigest;
+    uint128 resume; // local policy progress, never part of a quality assessment
 }
 error InvalidPolicy();
 error InvalidEvidence();

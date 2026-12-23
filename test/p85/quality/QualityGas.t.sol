@@ -43,10 +43,10 @@ contract QualityGasTest is QualityBase {
         emit log_named_uint("runtime bytes", address(engine).code.length);
         assertLe(address(engine).code.length, 24576);
         assertEq(uint8(d.reason), uint8(Reason.Infeasible));
-        assertEq(count, (4 + n) * (21 - n) + (n == 16 ? 0 : 20 - n));
+        assertEq(count, n * (21 - n) + (n == 16 ? 0 : 20 - n));
     }
 
-    // A final shrink opens a vacancy after 99 rejected trials. All four
+    // A final shrink opens a vacancy after skipping equivalent trials. All four
     // entrants fail again against that smaller roster before the final check.
     function test_lastShrinkThenFailedGrowth() public {
         Input memory x = sample(16, 20, true);
@@ -75,7 +75,7 @@ contract QualityGasTest is QualityBase {
         uint256 spent = start - gasleft();
         emit log_named_uint("including final recheck", count);
         emit log_named_uint("gas including cold call and ABI", spent);
-        assertEq(count, 105);
+        assertEq(count, 30);
         assertEq(d.primary.length, 15);
         assertEq(d.departures[15], 5);
     }

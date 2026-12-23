@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
+import {VRGovernanceFacet} from "../../src/vr/VRGovernanceFacet.sol";
 
 import {PoaBase} from "./poa/PoaBase.sol";
 import {console2} from "forge-std/console2.sol";
@@ -26,7 +27,7 @@ import {PoaComposerEngine} from "../../src/vr/poa/PoaComposer.sol";
 ///     VR_WRITE_HOOK_STATE=test/vr/fixtures/vr-hook-raw forge test --match-contract VRHookStateTest
 ///     python3 tools/vr_hook_state.py test/vr/fixtures/vr-hook-raw test/vr/fixtures/vr-hook.json
 ///
-/// The PoS-capable build (VT-04b; caps 5.0/1.5/2.5 M, H = 16) is the same generator under VR_BUILD=pos, into its own fixture:
+/// The PoS-capable build (VT-04b; caps 10.0/1.5/2.5 M, H = 16) is the same generator under VR_BUILD=pos, into its own fixture:
 ///
 ///     rm -rf test/vr/fixtures/vr-hook-pos-raw && mkdir -p test/vr/fixtures/vr-hook-pos-raw
 ///     VR_BUILD=pos VR_WRITE_HOOK_STATE=test/vr/fixtures/vr-hook-pos-raw forge test --match-contract VRHookStateTest
@@ -152,7 +153,7 @@ contract VRHookStateTest is PoaBase {
         H = uint32(vm.envOr("VR_HOOK_H", isPos ? uint256(16) : uint256(32)));
         require(H >= 3 && H <= 32, "H is 3..32");
         if (isPos) {
-            CAP_ELECT = 7_000_000;
+            CAP_ELECT = 10_000_000;
             CAP_OUTPUT = 1_500_000;
             CAP_RECORD = 2_500_000;
         } else {
@@ -503,6 +504,7 @@ contract VRHookStateTest is PoaBase {
 
     function _meta(string memory dir, uint8 outcome, uint64 applied) internal {
         string memory m = "meta";
+        vm.serializeAddress(m, "views", VRGovernanceFacet(GOV_FACET_ADDR).VIEWS());
         vm.serializeString(m, "scenario", _name);
         vm.serializeUint(m, "chainId", block.chainid);
         vm.serializeBytes32(m, "origin", ORIGIN);

@@ -29,6 +29,7 @@ contract QualityDifferentialTest is QualityBase {
         x = sample(n, count, _read(c, 1) != 0);
         x.p.bondUnit = 100;
         x.p.minBond = 100;
+        x.p.maxVotingStake = 200;
         x.gate.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), x.p));
         x.q.excluded = uint16(_read(c, 2));
         x.e.samples = uint16(_read(c, 2));
@@ -58,7 +59,7 @@ contract QualityDifferentialTest is QualityBase {
             Offer memory o = x.q.offers[i];
             o.principal = _read(c, 8);
             o.completeAt.blockNumber = uint64(_read(c, 1));
-            o.completeAt.transactionIndex = uint32(_read(c, 1));
+            o.completeAt.counter = uint32(_read(c, 1));
             o.eligible = _read(c, 1) != 0;
         }
         x.q.removals = new ChangeRef[](_read(c, 1));
@@ -100,7 +101,19 @@ contract QualityDifferentialTest is QualityBase {
         assertEq(cursor.offset, one.length);
         if (next.length != 0) {
             assertTrue(
-                Limits.check(x.p, x.old, next, x.old, c, d.mode, d.departures, true), "exact return"
+                Limits.checkProven(
+                    x.p,
+                    x.old,
+                    next,
+                    x.old,
+                    c,
+                    d.mode,
+                    d.departures,
+                    true,
+                    x.q.excluded,
+                    x.q.excluded
+                ),
+                "exact return"
             );
         }
     }

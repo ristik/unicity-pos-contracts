@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
+import {ReservationFlow} from "./ReservationFixture.sol";
 
 import {P85Flow} from "./P85Flow.sol";
 import {ElectionPolicy, ElectionStorage} from "../../src/p85/ElectionPolicy.sol";
@@ -9,7 +10,7 @@ import {ElectionParams, Delegation, DelegationRequest} from "../../src/p85/P85Ty
 /// records and possession proofs (bft-core evmassign.VerifyPrimary): the fixture bft-core must reproduce. Generated here, never
 /// written by hand; the test fails when the committed fixture differs from what the contracts produce now. Regenerate with
 /// P85_WRITE_FIXTURES=true.
-contract PublicationFixtureTest is P85Flow {
+contract PublicationFixtureTest is ReservationFlow {
     string internal constant FIXTURE = "/test/p85/fixtures/publication.json";
     address internal constant SYS = address(0xff00000000000000000000000000000000000001);
     bytes32 internal constant ORIGIN = keccak256("origin/1");
@@ -334,7 +335,7 @@ contract PublicationFixtureTest is P85Flow {
     function test_publicationIsTheSharedFixture() public {
         clock(100_000, 604_800);
         vm.prank(SYS);
-        election.elect(ORIGIN);
+        _reserveFixture(ORIGIN);
         bytes32 resultID = election.openResult();
         ElectionStorage.Result memory r = election.result(resultID);
 

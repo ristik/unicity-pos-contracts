@@ -8,7 +8,7 @@ import {CustodyStorage} from "../../src/p85/CustodyStorage.sol";
 import {CustodyGenesis} from "../../src/p85/CustodyGenesis.sol";
 import {ElectionPolicy, ElectionStorage} from "../../src/p85/ElectionPolicy.sol";
 import {Evidence} from "../../src/p85/Evidence.sol";
-import {SelectionEngine} from "../../src/p85/SelectionEngine.sol";
+import {QualitySelectionEngine} from "../../src/p85/quality/QualitySelection.sol";
 import {EligibilityReader} from "../../src/p85/EligibilityReader.sol";
 import {FixedPolicy} from "../../src/p85/FixedPolicy.sol";
 import {GovernanceParams} from "../../src/p85/GovernanceParams.sol";
@@ -44,7 +44,7 @@ contract Deployer {
         m.custody = address(new StakeCustody(f, address(new CustodyGenesis(f))));
         m.election = address(new ElectionPolicy(f));
         m.evidence = address(new Evidence(f));
-        m.selection = address(new SelectionEngine());
+        m.selection = address(new QualitySelectionEngine());
         m.reader = address(new EligibilityReader(m.custody, m.evidence));
         nonce += 7; // the genesis implementation, three modules, the engine, the reader, the factory
         return address(new PosFactory{value: msg.value}(m));
@@ -178,7 +178,7 @@ contract GenesisTest is P85Base {
         m.custody = address(custody);
         m.evidence = address(evidence);
         m.roots = address(roots);
-        m.selection = address(new SelectionEngine());
+        m.selection = address(new QualitySelectionEngine());
         m.electionParams = _electionParams();
         m.limits = Limits({vMax: 128, lMax: 8, rMax: 4, maxBatch: 32});
         m.reader = address(new EligibilityReader(address(evidence), address(custody))); // swapped
@@ -204,7 +204,7 @@ contract GenesisTest is P85Base {
         m.custody = address(custody);
         m.evidence = address(evidence);
         m.roots = address(roots);
-        m.selection = address(new SelectionEngine());
+        m.selection = address(new QualitySelectionEngine());
         m.limits = Limits({vMax: 128, lMax: 8, rMax: 4, maxBatch: 32});
         m.reader = address(new EligibilityReader(address(custody), address(evidence)));
         m.electionParams = _electionParams();

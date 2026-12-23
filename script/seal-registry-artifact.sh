@@ -25,7 +25,7 @@ operational=(
 	certified.blockHash phase outcomes.round outcomes.commitment transition.cursor inbox.consumed
 	transition.bodyID transition.genesisID transition.frozenID transition.commitID
 	transition.frozenParent transition.successorTR
-	records.count records.tip records.progress records.ucTime records.targetCount records.targetTip records.importedRound
+	records.count records.tip records.progress records.ucTime records.targetCount records.targetTip records.importedRound quality.receipt
 )
 b1fixed=(b1.network b1.format b1.profileHash b1.initialized b1.genesisEpoch b1.importedTipEpoch b1.originReady)
 b1prefixes=(b1.entry b1.member records.entry records.closure records.retirement records.retirement.v2)

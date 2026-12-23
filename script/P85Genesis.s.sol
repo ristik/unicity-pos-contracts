@@ -9,7 +9,7 @@ import {StakeCustody} from "../src/p85/StakeCustody.sol";
 import {CustodyGenesis} from "../src/p85/CustodyGenesis.sol";
 import {ElectionPolicy} from "../src/p85/ElectionPolicy.sol";
 import {Evidence} from "../src/p85/Evidence.sol";
-import {SelectionEngine} from "../src/p85/SelectionEngine.sol";
+import {QualitySelectionEngine} from "../src/p85/quality/QualitySelection.sol";
 import {EligibilityReader} from "../src/p85/EligibilityReader.sol";
 import {
     Policy,
@@ -150,7 +150,7 @@ contract P85Genesis is Script {
         c.custody = address(new StakeCustody(f, genesisImpl));
         c.election = address(new ElectionPolicy(f));
         c.evidence = address(new Evidence(f));
-        c.selection = address(new SelectionEngine());
+        c.selection = address(new QualitySelectionEngine());
         c.reader = address(new EligibilityReader(c.custody, c.evidence));
         PosFactory factory = new PosFactory{value: total + c.rewardFunding}(c);
         vm.stopPrank();
@@ -159,6 +159,9 @@ contract P85Genesis is Script {
         string memory d = "deployment";
         vm.serializeAddress(d, "factory", address(factory));
         vm.serializeAddress(d, "custody", address(factory.CUSTODY()));
+        address identityImpl = StakeCustody(c.custody).IDENTITY_IMPL();
+        vm.serializeAddress(d, "identityImpl", identityImpl);
+        vm.serializeBytes32(d, "identityImplCodeHash", identityImpl.codehash);
         vm.serializeAddress(d, "genesisImpl", genesisImpl);
         vm.serializeAddress(d, "election", address(factory.ELECTION()));
         // the publication implementation the election's constructor creates and delegatecalls (PoPs, finalization): part of the alloc

@@ -227,6 +227,8 @@ abstract contract CustodyStorage is ReentrancyGuard {
 
     address public immutable FACTORY;
     bool internal genesisStarted;
+    // CustodyGenesis initializes the shared layout through delegatecall.
+    // forge-lint: disable-start(uninitialized-state)
     bool public initialized;
     bytes32 internal genesisAssignmentID;
     bytes32 public manifestHash;
@@ -243,6 +245,7 @@ abstract contract CustodyStorage is ReentrancyGuard {
     uint64 public nextStakingID;
     uint256 public nextLotID;
     bytes32 public lastAckedAssignment;
+    // forge-lint: disable-end(uninitialized-state)
     // forge-lint: disable-next-line(uninitialized-state)
     uint64 public recordCursor;
     // forge-lint: disable-next-line(uninitialized-state)
@@ -278,6 +281,8 @@ abstract contract CustodyStorage is ReentrancyGuard {
     bytes32 internal pendingAssignment;
     /// @dev The deployment-domain address of the exposure ids (design 3.8 change 3): the VR address on a validator-registry generation,
     /// zero (custody itself) otherwise. Appended last: no slot moves.
+    // Initialized by CustodyGenesis.
+    // forge-lint: disable-next-line(uninitialized-state)
     address internal deploymentDomain;
     /// @dev The member-level digest an exposure carries into an output and into the assignment digest, where it is not the lot list's
     /// (VT-04): a genesis exposure on a VR generation carries the VR genesis seat's digest, a recovery copy keeps its incumbent's. Zero: the
@@ -309,6 +314,20 @@ abstract contract CustodyStorage is ReentrancyGuard {
     }
 
     mapping(bytes32 => TermAnchor) public termAnchors;
+
+    // Frozen stake is independent of both voting weights. A recovery keeps the
+    // old assignment's snapshot, even after a later debit to a referenced lot.
+    mapping(bytes32 => mapping(uint64 => uint256)) internal _principal;
+    mapping(bytes32 => bytes32) internal _principalSource;
+
+    // Appended. An exclusion known at reservation is distinct from a new loss.
+    mapping(bytes32 => bool) public carriedExclusion;
+    bytes32 internal pendingPrimary;
+
+    function assignmentPrincipal(bytes32 assignment, uint64 id) public view returns (uint256) {
+        bytes32 source = _principalSource[assignment];
+        return _principal[source == 0 ? assignment : source][id];
+    }
 
     function _compact() internal view returns (bool) {
         return limits.lMax == 1 && limits.vMax > 8 && deploymentDomain != address(this);

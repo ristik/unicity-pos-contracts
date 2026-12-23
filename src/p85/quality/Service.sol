@@ -31,12 +31,19 @@ library Service {
     }
 
     function validate(PolicySpec memory p) internal pure {
+        // The legacy, unpaged prototype has no ceiling. A finite limit must
+        // let even the most expensive single action finish in 32 trials.
+        require(
+            p.maxVotingStake == type(uint128).max || p.maxVotingStake <= 4 * uint256(p.bondUnit),
+            "voting stake exceeds four bond units"
+        );
         uint256 l = p.profile == 1 ? 8 : 64;
         if (
             (p.profile != 1 && p.profile != 2) || p.turns != l || p.collectorMin != l / 2
                 || p.horizonFactor != 2 || p.gapFactor != 4 || p.gapOffset != 4 || p.turnMin == 0
                 || p.turnMin > l || p.minSeats < 4 || p.maxSeats > 16 || p.minSeats > p.maxSeats
                 || p.maxOffers != 20 || p.maxLots != 1 || p.bondUnit == 0 || p.minBond == 0
+                || p.maxVotingStake < p.minBond || p.maxVotingStake < p.bondUnit
                 || p.maxVotes != 65536 || !_rate(p.shareCap, 1, 4) || !_rate(p.turnover, 1, 4)
                 || !_rate(p.routineDistance, 1, 2) || !_rate(p.repairDistance, 2, 3)
         ) revert InvalidPolicy();
@@ -64,7 +71,7 @@ library Service {
         );
     }
 
-    /// @dev The caller supplies the certified transaction position. A renewed
+    /// @dev The caller supplies the certified execution position. A renewed
     /// application after a cancellation must not inherit the previous priority.
     function completedAt(Offer memory prior, Offer memory current, Position memory txPosition)
         internal
@@ -106,7 +113,7 @@ library Service {
         a.eligible = false;
         a.consentDigest = 0;
         a.completeAt.blockNumber = 0;
-        a.completeAt.transactionIndex = 0;
+        a.completeAt.counter = 0;
     }
 
     function eligible(Offer memory a, Clock memory nowClock, PolicySpec memory p)

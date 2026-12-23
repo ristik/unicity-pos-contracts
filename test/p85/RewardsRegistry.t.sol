@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
+import {ReservationFlow} from "./ReservationFixture.sol";
 
 import {P85Flow} from "./P85Flow.sol";
 import {RegistryDriver} from "./RegistryDriver.sol";
@@ -13,7 +14,7 @@ import {ElectionParams, RootRecord, RecordKind, AckData} from "../../src/p85/P85
 /// system call of one registry round, applied by custody verbatim, then read by the pool from the registry; the credits are
 /// compared with an independent model over the same boundaries. The pool reads the registry's progress and records exactly as
 /// the live deployment does.
-contract RewardsRegistryTest is P85Flow {
+contract RewardsRegistryTest is ReservationFlow {
     string internal constant GO_RETIREMENT = "/test/p85/fixtures/xrepo-go-retirement.json";
     bytes32 internal constant ORIGIN = keccak256("origin/1");
 
@@ -98,7 +99,7 @@ contract RewardsRegistryTest is P85Flow {
     function _publish() internal returns (bytes32 resultID) {
         _block(100_000, 604_800, _none());
         vm.prank(sys);
-        election.elect(ORIGIN);
+        _reserveFixture(ORIGIN);
         resultID = election.openResult();
         ElectionStorage.PoPInput[] memory inputs =
             new ElectionStorage.PoPInput[](election.frozenMembers(resultID).length);

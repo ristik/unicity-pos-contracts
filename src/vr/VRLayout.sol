@@ -210,7 +210,9 @@ library VRLayout {
         bytes32 committeeDigest; // V+26: membersDigest of committee()
         ElectionClock clock; // V+27
         mapping(uint64 => uint64) scheduledTime; // V+28, ForceRemove change id -> certified time
-        uint256[3] reservedInternal; // V+29 .. V+31
+        ElectionClock emergency; // V+29, rounds and UC seconds
+        mapping(uint64 => ElectionClock) changeEmergency; // V+30
+        bytes32 acknowledgedDigest; // V+31, SHA-256 of the canonical assignment
         // ---- V+32 .. V+37: proven mappings ----
         mapping(bytes32 => Output) outputs; // V+32
         mapping(uint64 => Change) changes; // V+33

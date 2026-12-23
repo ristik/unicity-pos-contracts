@@ -33,6 +33,8 @@ import {IVRStanding, VRStandingView} from "../vr/VRStandingView.sol";
 import {VRNativeCustody} from "../vr/VRNativeCustody.sol";
 import {Member} from "../vr/VRTypes.sol";
 
+import {IQuality} from "../vr/Quality.sol";
+import {CustodyIdentity} from "./CustodyIdentity.sol";
 import {CustodyGenesis} from "./CustodyGenesis.sol";
 import {CustodyStorage} from "./CustodyStorage.sol";
 
@@ -54,6 +56,8 @@ contract StakeCustody is CustodyStorage {
     uint8 public constant HOLDER_INDEX = 0;
     /// @notice The fixed implementation for genesis, election reservations and identity updates.
     address public immutable GENESIS_IMPL;
+    address public immutable IDENTITY_IMPL;
+    bytes32 private immutable IDENTITY_IMPL_CODE_HASH;
     bytes32 private immutable GENESIS_IMPL_CODE_HASH;
 
     // A policy failure in a standing deployment does not undo certified custody records.
@@ -69,6 +73,8 @@ contract StakeCustody is CustodyStorage {
     // forge-lint: disable-next-line(missing-zero-check)
     constructor(address factory_, address genesisImpl_) CustodyStorage(factory_) {
         if (genesisImpl_.code.length == 0) revert InvalidGenesis();
+        IDENTITY_IMPL = address(new CustodyIdentity(factory_));
+        IDENTITY_IMPL_CODE_HASH = IDENTITY_IMPL.codehash;
         GENESIS_IMPL = genesisImpl_;
         GENESIS_IMPL_CODE_HASH = genesisImpl_.codehash;
     }
@@ -109,7 +115,15 @@ contract StakeCustody is CustodyStorage {
     }
 
     function _delegate() private {
-        address impl = _implementation();
+        _forward(_implementation());
+    }
+
+    function _identity() private {
+        if (IDENTITY_IMPL.codehash != IDENTITY_IMPL_CODE_HASH) revert InvalidGenesis();
+        _forward(IDENTITY_IMPL);
+    }
+
+    function _forward(address impl) private {
         // The fixed implementation validates each entry point's caller and state.
         // forge-lint: disable-next-line(controlled-delegatecall)
         assembly ("memory-safe") {
@@ -134,19 +148,12 @@ contract StakeCustody is CustodyStorage {
     // --- registration, keys, roles ------------------------------------------------------------
 
     /// @notice Register a new identity with a root-key possession proof in the fixed implementation.
-    function register(bytes calldata rootKey, bytes calldata pop, address withdrawal)
-        external
-        whenInitialized
-        returns (uint64 id)
-    {
-        id = abi.decode(
-            _callIdentity(abi.encodeCall(CustodyGenesis.register, (rootKey, pop, withdrawal))),
-            (uint64)
-        );
+    function register(bytes calldata, bytes calldata, address) external returns (uint64) {
+        _identity();
     }
 
     function registerStanding(uint64, bytes calldata, address) external {
-        _delegate();
+        _identity();
     }
 
     /// @notice Create a lot for the value actually received. A new generation opens only when
@@ -154,6 +161,13 @@ contract StakeCustody is CustodyStorage {
     function bond(uint64 id) external payable whenInitialized returns (uint256 lotID) {
         Position storage p = _owned(id);
         if (msg.value == 0) revert ZeroValue();
+        if (deploymentDomain != address(this) && IEvidence(evidence).excluded(id)) {
+            revert IdentityExcluded();
+        }
+        if (deploymentDomain != address(this) && assignmentPrincipal(lastAckedAssignment, id) != 0)
+        {
+            revert LotCapacity();
+        }
         if (p.retirementRequested) {
             if (p.openLots != 0) revert GenerationClosing();
             p.generation++;
@@ -163,67 +177,30 @@ contract StakeCustody is CustodyStorage {
         if (p.lotCount >= limits.lMax) revert LotCapacity();
         bool first = p.openLots == 0;
         lotID = _newLot(id, msg.value);
-        if (first) IElectionPolicy(election).syncLiveIndex(id);
+        if (deploymentDomain != address(this)) IQuality(deploymentDomain).refreshOffer(id);
+        else if (first) IElectionPolicy(election).syncLiveIndex(id);
         emit Bonded(id, p.generation, lotID, msg.value);
     }
 
     /// @notice Stage a root key through the fixed implementation until committed membership activates it.
-    function proposeRootKey(uint64 id, bytes calldata key, bytes calldata pop)
-        external
-        whenInitialized
-    {
-        _callIdentity(abi.encodeCall(CustodyGenesis.proposeRootKey, (id, key, pop)));
+    function proposeRootKey(uint64, bytes calldata, bytes calldata) external {
+        _identity();
     }
 
-    function _callIdentity(bytes memory data) private returns (bytes memory) {
-        address impl = _implementation();
-        // forge-lint: disable-next-line(controlled-delegatecall)
-        (bool ok, bytes memory result) = impl.delegatecall(data);
-        if (!ok) {
-            assembly ("memory-safe") { revert(add(result, 32), mload(result)) }
-        }
-        return result;
-    }
-
-    /// @notice Role changes (CustodyGenesis.proposeRoles / acceptRoles, run in this storage): the owner proposes a role tuple at the
-    /// exact current role nonce; every nominated holder and, for a withdrawal change, the current withdrawal authority accept it.
     function proposeRoles(uint64, address, address, uint64) external {
-        _delegate();
+        _identity();
     }
 
     function acceptRoles(uint64, uint64, address, address) external {
-        _delegate();
+        _identity();
     }
 
-    /// @notice Request full-generation retirement. It stops new lots and future primary
-    /// eligibility; it releases nothing.
-    function requestRetirement(uint64 id) external whenInitialized {
-        Position storage p = _owned(id);
-        if (p.retirementRequested) revert RetirementAlreadyRequested();
-        if (p.openLots == 0) revert NoOpenLots();
-        p.retirementRequested = true;
-        if (deploymentDomain != address(this) && VRStandingView.enabled(deploymentDomain)) {
-            IVRStanding(deploymentDomain).cancelStandingLifetime(id);
-        }
-        VRLiability.load().facts[id][p.generation].requested = true; // sticky (design 3.9.2)
-        uint256[] storage ids = _generationLots[id][p.generation];
-        for (uint256 i = 0; i < ids.length; ++i) {
-            Lot storage l = _lots[ids[i]];
-            if (l.category == CAT_FREE) _move(l, CAT_DRAINING);
-        }
-        emit RetirementRequested(id, p.generation);
+    function requestRetirement(uint64) external {
+        _identity();
     }
 
-    /// @notice Cross-role key uniqueness for the EVM key bound through admitDelegation.
-    function registerEvmKey(uint64 id, bytes32 evmKeyHash) external whenInitialized {
-        if (msg.sender != election) revert NotElection();
-        KeyRecord storage k = _keys[evmKeyHash];
-        if (k.id != 0) {
-            if (k.id == id && k.role == ROLE_EVM) return;
-            revert KeyAlreadyUsed();
-        }
-        k.id = id;
-        k.role = ROLE_EVM;
+    function registerEvmKey(uint64, bytes32) external {
+        _identity();
     }
 
     function internSeatBinding(SeatBinding calldata) external {
@@ -418,6 +395,9 @@ contract StakeCustody is CustodyStorage {
         k.offset = d.kOffset;
         k.firstRound = d.kFirstRound;
         k.offsetSet = true;
+        bytes32 original = _principalSource[s.incumbentAssignmentID];
+        _principalSource[d.recoveryAssignmentID] =
+            original == 0 ? s.incumbentAssignmentID : original;
         k.policyID = incumbent.policyID; // captured policies of the incumbent slate
         if (_compact()) {
             _slateState[d.recoveryAssignmentID].source = _source(s.incumbentAssignmentID);
@@ -605,6 +585,8 @@ contract StakeCustody is CustodyStorage {
 
     // --- evidence penalty ---------------------------------------------------------------------
 
+    error PenaltyAwaitingDeparture();
+
     /// @notice Apply the capped penalty of an accepted case to one attributable lot. The case,
     /// exposure, remaining budget, remaining lifetime cap and debit marker are all read here; the
     /// caller (the fixed Evidence module) only triggers the transition.
@@ -616,6 +598,15 @@ contract StakeCustody is CustodyStorage {
         if (msg.sender != evidence) revert NotEvidence();
         if (penaltyApplied[caseID][lotID]) revert PenaltyAlreadyApplied();
         CaseView memory c = IEvidence(evidence).caseInfo(caseID);
+        // K remains lastAcked until the session resolves, including on an
+        // exact return. A reserved primary can still be installed by a root Ack.
+        // Revert before touching the cursor, holds, budget, caps or credits.
+        if (
+            deploymentDomain != address(this)
+                && (assignmentPrincipal(lastAckedAssignment, c.id) != 0
+                    || (assignments[pendingPrimary].state == ASSIGN_RESERVED
+                        && assignmentPrincipal(pendingPrimary, c.id) != 0))
+        ) revert PenaltyAwaitingDeparture();
         bytes32 exposureID = c.exposureID;
         bytes32 assignmentID;
         if (_compact()) {
@@ -650,6 +641,9 @@ contract StakeCustody is CustodyStorage {
             credit[c.reporter] += bounty;
             credit[treasury] += treasuryCredit;
             totalCredits += debit;
+        }
+        if (debit != 0 && deploymentDomain != address(this)) {
+            IQuality(deploymentDomain).refreshOffer(l.id);
         }
         emit PenaltyApplied(caseID, lotID, debit, bounty, treasuryCredit);
     }

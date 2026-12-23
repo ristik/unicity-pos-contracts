@@ -2,7 +2,7 @@
 """Folds the raw forge dumps of test/p85/HookState.t.sol into test/p85/fixtures/hook-<scenario>.json.
 
 Usage (from the repository root):
-    P85_WRITE_HOOK_STATE=test/p85/fixtures/hook-raw forge test --match-contract HookStateTest
+    P85_WRITE_HOOK_STATE=test/p85/fixtures/hook-raw forge test --match-path test/p85/HookState.t.sol
     python3 tools/hook_state.py test/p85/fixtures/hook-raw test/p85/fixtures
 
 Each fixture holds the three P85 modules before and after custody applied the scenario's records (code, balance, nonce, storage), the
@@ -49,9 +49,7 @@ def main(raw, dest):
         meta = json.loads(meta_path.read_text())
         pre = {norm(k): v for k, v in json.loads((raw / f"{name}.pre.json").read_text()).items()}
         post = {norm(k): v for k, v in json.loads((raw / f"{name}.post.json").read_text()).items()}
-        modules = {m: norm(meta[m]) for m in ("custody", "election", "evidence", "reader", "selection", "policySource", "genesisImpl") if m in meta}
-        extra_path = raw / f"{name}.extra.json"
-        extra = json.loads(extra_path.read_text()) if extra_path.exists() else None
+        modules = {m: norm(meta[m]) for m in ("custody", "election", "evidence", "reader", "selection", "policySource", "genesisImpl", "identityImpl") if m in meta}
         records = [meta["records"][f"r{i}"] for i in range(meta["recordCount"])]
         fixture = {
             "scenario": name,
@@ -60,7 +58,6 @@ def main(raw, dest):
             "modules": {m: a for m, a in modules.items()},
             "pre": {a: account(pre[a], True) for a in modules.values()},
             "post": {a: account(post[a], False) for a in modules.values()},
-            **({"extra": extra} if extra else {}),
             "records": [
                 {k: (v if isinstance(v, str) or k in ("index", "kind", "progress", "ucTime") else v) for k, v in r.items()} for r in records
             ],

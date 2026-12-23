@@ -43,7 +43,7 @@ The overlaps exchange places, the distance and Routine bounds are symmetric,
 and a shrinking return has ratio one against each acknowledged weight.
 The forward repair authorization and reserve test apply once.
 
-Use `Service.completedAt` with the certified transaction position.
+Use `Service.completedAt` with the certified block number and shared sequence counter.
 `Service.acknowledge` fixes the two deadlines at ordinary acknowledgement
 and cancels a poor-service bid. Keep the counter and deadlines by stable
 identity. A fresh eligible application is required after both deadlines.

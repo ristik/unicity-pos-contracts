@@ -139,7 +139,7 @@ abstract contract VRBase is Test {
 
     /// @dev The genesis plan's alloc: the constructor runs at the pinned address, so every digest it writes uses the VR domain.
     function _deploy(ValidatorRegistry.Genesis memory g) internal {
-        // VR_BUILD=pos runs the whole VR suite against the PoS-capable build (caps 5.0/1.5/2.5 M; VT-04, astra's ruling on option 1)
+        // VR_BUILD=pos runs the whole VR suite against the PoS-capable build (caps 10.0/1.5/2.5 M; VT-04, astra's ruling on option 1)
         bool pos = keccak256(bytes(vm.envOr("VR_BUILD", string("")))) == keccak256("pos");
         if (govFacet == address(0)) {
             govFacet = pos

@@ -5,6 +5,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {PosLimitBase} from "./PosLimit.t.sol";
 import {VRC} from "../../../src/vr/VRConstants.sol";
 import {CustodyStorage} from "../../../src/p85/CustodyStorage.sol";
+import {StakeCustody} from "../../../src/p85/StakeCustody.sol";
 import {Evidence} from "../../../src/p85/Evidence.sol";
 import {
     AssignmentSeat,
@@ -46,17 +47,7 @@ contract PosCompactSixteenTest is PosLimitBase {
     function test_coldElectionAndPublicationAtSixteenWithFullIndex() public {
         _atTheLimit();
         bytes32 incumbent = custody.lastAckedAssignment();
-        _advance(300, 200);
-        bytes memory ctx = _ctx();
-        uint256 snap = vm.snapshotState();
-        _coolAll();
-        vm.prank(VR_ADDR);
-        uint256 beforeCallback = gasleft();
-        (bool ok,) = address(adapter).call{gas: 5_600_000}(abi.encodeCall(adapter.elect, (ctx)));
-        emit log_named_uint("16 seats, V=20, cold elect callback", beforeCallback - gasleft());
-        assertTrue(ok);
-        assertTrue(election.openResult() != bytes32(0));
-        vm.revertToState(snap);
+        _advance(300, 500);
         _coolAll();
         uint256 g = gasleft();
         assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
@@ -71,7 +62,7 @@ contract PosCompactSixteenTest is PosLimitBase {
         election.submitAssignmentPoPs(r, _popsFor2(r));
         election.finalizeCandidate(r);
         _coolAll();
-        beforeCallback = gasleft();
+        uint256 beforeCallback = gasleft();
         (bool ready, bytes memory output) =
             address(adapter).staticcall{gas: 1_200_000}(abi.encodeCall(adapter.outputOf, (r)));
         emit log_named_uint("16 seats, cold outputOf callback", beforeCallback - gasleft());
@@ -85,60 +76,6 @@ contract PosCompactSixteenTest is PosLimitBase {
         assertEq(vr.health(), VRC.HEALTHY);
         vm.expectRevert(ElectionStorage.IndexFull.selector);
         this.joinExtra();
-    }
-
-    /// @dev bft-core#1303 review P3-1: the worst-case park. A published 16-seat result expires with every bit clear, so `parkExpired`
-    /// walks 16 frozen members against 16 incumbents and parks every joiner. The cold two-record segment (OutputRejected, SessionClosed)
-    /// fits the stipend VR gives it (2 x the per-record stipend), and the park is not skipped.
-    function test_aSixteenSeatExpiryParksWithinTheRecordStipend() public {
-        _atTheLimit();
-        bytes32 incumbent = custody.lastAckedAssignment();
-        _advance(300, 200);
-        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
-        bytes32 r = vr.openOutput();
-        bytes32 next = election.result(r).assignmentID;
-        assertEq(custody.assignmentSeatCount(next), 16);
-        election.submitAssignmentPoPs(r, _popsFor2(r));
-        election.finalizeCandidate(r);
-        assertEq(vr.publish(r), VRC.PUB_PUBLISHED);
-        _advance(10, 10);
-        uint64 from = roots.recordCount();
-        uint64 p = progress;
-        pushRecord(RecordKind.OutputRejected, abi.encode(OutputRejectedData(r, 1, 0, 0)));
-        _closedRecord(r);
-        _coolAll();
-        vm.recordLogs();
-        vm.prank(VR_ADDR);
-        uint256 g = gasleft();
-        (bool ok,) = address(adapter).call{gas: 2 * _recordCap()}(
-            abi.encodeCall(adapter.onRecords, (from, 2))
-        );
-        uint256 used = g - gasleft();
-        emit log_named_uint("16 seats, cold Expired + SessionClosed onRecords callback", used);
-        assertTrue(ok);
-        assertLe(used, 2 * _recordStipend(), "within the two-record stipend");
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-        for (uint256 i; i < logs.length; ++i) {
-            assertTrue(
-                logs[i].topics[0] != keccak256("ParkSkipped(bytes32)"), "the park is not skipped"
-            );
-        }
-        uint256 joiners;
-        for (uint256 i; i < 16; ++i) {
-            uint64 id = custody.assignmentSeat(next, i).binding.id;
-            bool kept;
-            for (uint256 k; k < 16; ++k) {
-                if (custody.assignmentSeat(incumbent, k).binding.id == id) kept = true;
-            }
-            if (kept) {
-                assertEq(election.parkedUntil(id), 0, "an incumbent is never parked");
-            } else {
-                ++joiners;
-                assertEq(election.parkedUntil(id), p + 2 * VRC.LIFETIME, "a joiner is parked");
-            }
-        }
-        assertGt(joiners, 0);
-        assertEq(custody.recordCursor(), roots.recordCount(), "the records reached custody");
     }
 
     function test_savedClosureRecoveryAtSixteenWithFullIndex() public {
@@ -223,6 +160,20 @@ contract PosCompactSixteenTest is PosLimitBase {
         assertEq(keyDigest, keys);
     }
 
+    function _settleAfterDeparture(bytes32 caseID, uint256[] memory ids) private {
+        vm.expectRevert(StakeCustody.PenaltyAwaitingDeparture.selector);
+        evidence.settleEvidence(caseID, ids);
+        assertEq(evidence.pendingHolds(ids[0]), 1);
+        Joiner memory replacement = _joinPos(GENESIS_BOND);
+        evmPkOf[replacement.id] = replacement.evmPk;
+        bytes32 rid = _elect2();
+        // The outgoing member can still return until Ack.
+        vm.expectRevert(StakeCustody.PenaltyAwaitingDeparture.selector);
+        evidence.settleEvidence(caseID, ids);
+        _ackNext(rid);
+        assertEq(evidence.settleEvidence(caseID, ids), 10 * UCT);
+    }
+
     function test_evidenceFindsOnlyTheHistoricalSeatLot() public {
         AssignmentSeat memory member = custody.assignmentSeat(GENESIS_ASSIGNMENT, 0);
         uint256 key = rootPk(0);
@@ -240,7 +191,7 @@ contract PosCompactSixteenTest is PosLimitBase {
         vm.expectRevert(Evidence.NotNextLot.selector);
         evidence.settleEvidence(caseID, ids);
         ids[0] = member.lotID;
-        assertEq(evidence.settleEvidence(caseID, ids), 10 * UCT);
+        _settleAfterDeparture(caseID, ids);
         assertEq(evidence.pendingHolds(member.lotID), 0);
         assertConserved();
     }
@@ -265,7 +216,7 @@ contract PosCompactSixteenTest is PosLimitBase {
         uint64[] memory weights = new uint64[](N_GENESIS);
         for (uint256 i; i < N_GENESIS; ++i) {
             keys[i] = compressed(rootPk(i));
-            weights[i] = 10;
+            weights[i] = vr.committee()[i].weight;
         }
         roots.setStrictEpochs(true);
         roots.installEpoch(1, 1, true, aStar, 2, bytes32(0), keys, weights);
@@ -301,7 +252,7 @@ contract PosCompactSixteenTest is PosLimitBase {
         assertEq(ordinal, 1);
         uint256[] memory ids = new uint256[](1);
         ids[0] = member.lotID;
-        assertEq(evidence.settleEvidence(caseID, ids), 10 * UCT);
+        _settleAfterDeparture(caseID, ids);
         assertEq(evidence.pendingHolds(member.lotID), 0);
         assertConserved();
     }

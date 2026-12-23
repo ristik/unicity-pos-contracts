@@ -17,16 +17,20 @@ contract ElectionClocksTest is PosBase {
         (bool ok, bytes memory data) =
             ADAPTER.staticcall(abi.encodeWithSignature("maxElectionInterval()"));
         assertTrue(ok);
-        assertEq(data, abi.encode(uint64(200), uint64(100)));
+        assertEq(data, abi.encode(uint64(200), uint64(400)));
     }
 
     function test_watchdogWaitsForCertifiedTime() public {
         _work();
-        _advance(vr.activeModule().stallDeadline + 1, 99);
-        _vrElect(ORIGIN);
+        // Compare both sides of the deadline from the same scheduled state.
+        // The early Service reservation would otherwise leave an open output.
+        uint256 snap = vm.snapshotState();
+        _advance(vr.activeModule().stallDeadline + 1, 399);
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
         assertEq(vr.health(), VRC.HEALTHY);
-        _advance(0, 1);
-        _vrElect(ORIGIN);
+        assertTrue(vm.revertToState(snap));
+        _advance(vr.activeModule().stallDeadline + 1, 400);
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
         assertEq(vr.health(), VRC.STALLED);
     }
 
@@ -42,7 +46,7 @@ contract ElectionClocksTest is PosBase {
 
     function test_nativeProgressLeads() public {
         _faultWithClosedAttempt();
-        _advance(200, 99);
+        _advance(200, 399);
         assertEq(_vrElect(ORIGIN), VRC.ELECT_NOT_DUE);
         _advance(0, 1);
         assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
@@ -62,10 +66,12 @@ contract ElectionClocksTest is PosBase {
         assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
         bytes32 rid = vr.openOutput();
         _closedRecord(rid);
+        _advance(0, 0);
         assertEq(_vrElect(ORIGIN), VRC.ELECT_DISABLED);
         _vrApply(32);
+        _advance(0, 0);
         assertEq(_vrElect(ORIGIN), VRC.ELECT_NOT_DUE);
-        _advance(200, 100);
+        _advance(200, 400);
         assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
     }
 }

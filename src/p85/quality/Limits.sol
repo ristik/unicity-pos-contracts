@@ -7,7 +7,15 @@ import {Service} from "./Service.sol";
 /// @notice Exact integer conversion and the joint O -> S -> O authorization.
 /// @dev Reuse the scratch arrays across rejected trials. No accepted state aliases them.
 library Limits {
+    /// Immutable governed genesis parameter in base units, independent of the bond floor.
+    uint128 internal constant MAX_VOTING_STAKE = 200 ether;
+
+    function votingUnits(PolicySpec memory p, uint256 principal) internal pure returns (uint256) {
+        return (principal > p.maxVotingStake ? p.maxVotingStake : principal) / p.bondUnit;
+    }
+
     struct Trial {
+        uint256 capped;
         uint256 n;
         uint256[16] units;
         uint256[16] raw;
@@ -24,6 +32,10 @@ library Limits {
         uint256 silent;
         uint256 riskMask;
         uint256 silentMask;
+        uint256 carryMask;
+        uint256 doubleSignPoor;
+        uint256 excluded;
+        uint256 proven;
         uint256 minSeats;
         uint256 maxSeats;
         Mode mode;
@@ -113,7 +125,7 @@ library Limits {
         }
     }
 
-    function load(Seat[] memory roster, PolicySpec memory p, Trial memory t)
+    function load(Seat[] memory roster, PolicySpec memory p, Trial memory t, bool genesis)
         internal
         pure
         returns (uint256 w)
@@ -125,7 +137,10 @@ library Limits {
         for (uint256 i = 0; i < t.n; ++i) {
             Seat memory a = roster[i];
             if (a.id <= last || a.principal < p.minBond) revert InvalidSnapshot();
-            t.units[i] = a.principal / p.bondUnit;
+            uint256 backed = votingUnits(p, a.principal);
+            if (a.rawWeight > backed) revert InvalidSnapshot();
+            if (a.rawWeight < backed || a.principal > p.maxVotingStake) t.capped |= 1 << i;
+            t.units[i] = genesis ? backed : a.rawWeight;
             last = a.id;
         }
         w = convert(t);
@@ -159,6 +174,26 @@ library Limits {
         if (b.silent > b.fault) revert InvalidSnapshot();
     }
 
+    /// Largest new vote sum over subsets costing at most the old F.
+    /// Descending capacities use each surviving identity once, including
+    /// a changed key. An entrant has no prior votes. K itself is frozen O.
+    function _groups(Trial memory t, uint256 budget, uint256 limit) private pure returns (bool) {
+        uint256[] memory best = new uint256[](budget + 1);
+        unchecked {
+            for (uint256 i = 0; i < t.n; ++i) {
+                uint256 cost = t.prior[i];
+                if (cost == 0) continue;
+                uint256 value = t.votes[i];
+                for (uint256 k = budget; k >= cost; --k) {
+                    uint256 gain = best[k - cost] + value;
+                    if (gain > limit) return false;
+                    if (gain > best[k]) best[k] = gain;
+                }
+            }
+        }
+        return true;
+    }
+
     function _distance(Base memory b, uint256 n) private pure returns (uint256) {
         if (n < b.minSeats) return b.minSeats - n;
         if (n > b.maxSeats) return n - b.maxSeats;
@@ -183,6 +218,8 @@ library Limits {
         uint256 risk;
         uint256 silent;
         uint256 min;
+        uint256 barred;
+        bool gains;
     }
 
     /// @dev Widen before products. The sums fit uint256 because W and W_S <= 65536.
@@ -211,12 +248,21 @@ library Limits {
             for (uint256 i = 0; i < t.n; ++i) {
                 uint256 vote = t.votes[i];
                 uint256 bit = t.bit[i];
-                if (vote < v.min) v.min = vote;
+                if (
+                    vote < v.min
+                        && (bit != 0 || (t.capped & (1 << i) == 0 && t.raw[i] == t.units[i]))
+                ) v.min = vote;
+                if (b.excluded & bit != 0) {
+                    if (vote > t.prior[i]) return false;
+                    if (b.riskMask & bit == 0) v.barred += vote;
+                }
                 if (bit == 0 || b.riskMask & bit != 0) v.risk += vote;
-                if (bit == 0) continue;
                 uint256 prior = t.prior[i];
+                if (prior != 0 && vote > prior) v.gains = true;
+                if (bit == 0) continue;
+                if (b.carryMask & bit != 0 && vote > prior) return false;
                 if (b.mode == Mode.Hold && vote != prior) return false;
-                if (t.n < b.n && b.fault * vote / prior > f) return false;
+
                 if (b.silentMask & bit != 0) v.silent += vote;
                 v.oldOverlap += prior;
                 v.newOverlap += vote;
@@ -224,6 +270,7 @@ library Limits {
                 uint256 y = vote * b.total;
                 v.distance += x > y ? x - y : y - x;
             }
+            if (a != 0 && v.risk + v.barred > f) return false;
             // With exact K=O the two overlaps exchange places, T is symmetric,
             // and a shrinking return has floor(F_O*b_i^O/b_i^O) = F_O.
             if (3 * v.oldOverlap <= 2 * b.total || 3 * v.newOverlap <= 2 * w) return false;
@@ -232,14 +279,27 @@ library Limits {
             if (b.mode == Mode.Hold) return v.distance == 0;
             if (b.mode == Mode.EmergencyRepair) {
                 uint256 residual = w * (b.fault - b.silent);
-                return 3 * v.distance < 2 * product && b.total * f > b.total * v.silent + residual
-                    && b.total * f >= b.total * v.risk + residual;
+                if (
+                    3 * v.distance >= 2 * product || b.total * f <= b.total * v.silent + residual
+                        || b.total * f < b.total * v.risk + residual
+                ) return false;
+            } else {
+                if (2 * v.distance > product) return false;
+                if (
+                    b.service && (d != 0 || a != 0 || v.distance != 0) && v.risk > v.min
+                        && v.risk + v.min > f
+                ) {
+                    if (!(d == 1 && a == 1
+                                && ((swap && b.uncertain >= b.fault)
+                                    || removed & b.doubleSignPoor != 0) && v.risk <= f
+                                && b.total * f + w * b.uncertain >= b.total * v.risk + w * b.fault))
+                    {
+                        return false;
+                    }
+                }
             }
-            if (2 * v.distance > product) return false;
-            if (!b.service || (d == 0 && a == 0 && v.distance == 0)) return true;
-            if (v.risk <= v.min || v.risk + v.min <= f) return true;
-            return swap && d == 1 && a == 1 && b.uncertain >= b.fault && v.risk <= f
-                && b.total * f + w * b.uncertain >= b.total * v.risk + w * b.fault;
+            // No survivor gains and a nondecreasing F imply the group rule.
+            return (!v.gains && f >= b.fault) || _groups(t, b.fault, f);
         }
     }
 
@@ -262,6 +322,21 @@ library Limits {
         uint8[] memory why,
         bool service
     ) internal pure returns (bool) {
+        return checkProven(p, old, next, recovery, c, mode, why, service, 0, 0);
+    }
+
+    function checkProven(
+        PolicySpec memory p,
+        Seat[] memory old,
+        Seat[] memory next,
+        Seat[] memory recovery,
+        Classes memory c,
+        Mode mode,
+        uint8[] memory why,
+        bool service,
+        uint16 proven,
+        uint16 excluded
+    ) internal pure returns (bool) {
         Service.validate(p);
         if (
             keccak256(abi.encode(old)) != keccak256(abi.encode(recovery))
@@ -277,9 +352,13 @@ library Limits {
                 || c.poor & c.unmeasured != 0 || c.healthy & (c.poor | c.unmeasured) != 0
         ) return false;
         Trial memory t;
-        load(old, p, t);
-        load(next, p, t);
+        load(old, p, t, false);
+        t.capped = 0;
+        load(next, p, t, false);
         Base memory b = base(old, p, c, mode, service);
+        b.proven = proven;
+        b.excluded = excluded;
+
         uint256 mask = 0;
         uint256 d = 0;
         uint256 servicePoor = 0;
@@ -291,6 +370,13 @@ library Limits {
             bool present = j < next.length && next[j].id == old[i].id;
             if (present && same(old[i], next[j])) {
                 if (why[i] != 0) return false;
+                // Only proof permits a discretionary reduction of an
+                // installed seat. Restore other inputs before recomputing
+                // the quarter cap so incidental clipping is still allowed.
+                if (next[j].rawWeight < old[i].rawWeight && proven & excluded & (1 << i) == 0) {
+                    uint256 backed = votingUnits(p, next[j].principal);
+                    t.units[j] = old[i].rawWeight < backed ? old[i].rawWeight : backed;
+                }
                 t.bit[j] = 1 << i;
                 t.prior[j] = old[i].weight;
                 continue;
@@ -302,7 +388,18 @@ library Limits {
                 return false;
             }
             if (!service && why[i] > uint8(Departure.GovernanceRemoval)) return false;
-            if (present) rebind = true;
+            if (present) {
+                rebind = true;
+                t.prior[j] = old[i].weight;
+            }
+            // The higher-priority evidence reason cannot erase certified poor
+            // service. The same sole-swap margin and uncertainty tests apply.
+            if ((excluded & (1 << i) != 0) != (why[i] == uint8(Departure.EvidenceExclusion))) {
+                return false;
+            }
+            if (why[i] == uint8(Departure.EvidenceExclusion)) {
+                b.doubleSignPoor |= proven & c.poor & (1 << i);
+            }
             if (why[i] == uint8(Departure.PoorService)) {
                 if (!service || c.poor & (1 << i) == 0) return false;
                 if (c.silent & (1 << i) == 0 && ++servicePoor > p.otherPoorMax) return false;
@@ -318,6 +415,10 @@ library Limits {
         }
         uint256 a = next.length + d - old.length;
         if (!service && a != 0) return false;
-        return feasible(b, t, mask, d, a, swap && !rebind);
+        if (!feasible(b, t, mask, d, a, swap && !rebind)) return false;
+        for (uint256 i = 0; i < next.length; ++i) {
+            if (t.raw[i] != next[i].rawWeight) return false;
+        }
+        return true;
     }
 }

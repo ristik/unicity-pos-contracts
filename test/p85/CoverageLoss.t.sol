@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
+import {ReservationFlow} from "./ReservationFixture.sol";
 
 import {P85Flow} from "./P85Flow.sol";
 import {Evidence} from "../../src/p85/Evidence.sol";
@@ -9,7 +10,7 @@ import {ElectionParams, RecordKind} from "../../src/p85/P85Types.sol";
 
 /// @notice A primary that was published must not pass Prepare after a member lost its coverage: the election marks the open result lost,
 /// event-driven from Evidence (exclusion, settled penalties) and on demand through `reconcileCandidate`.
-contract CoverageLossTest is P85Flow {
+contract CoverageLossTest is ReservationFlow {
     address internal constant SYS = address(0xff00000000000000000000000000000000000001);
     uint256 internal constant CUSTODY_LOTS = 27;
     bytes32 internal resultID;
@@ -31,7 +32,7 @@ contract CoverageLossTest is P85Flow {
         super.setUp();
         clock(100_000, 604_800);
         vm.prank(SYS);
-        election.elect(keccak256("origin"));
+        _reserveFixture(keccak256("origin"));
         resultID = election.openResult();
     }
 

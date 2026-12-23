@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
+import {ReservationFlow} from "./ReservationFixture.sol";
 
 import {P85Flow} from "./P85Flow.sol";
 import {Evidence} from "../../src/p85/Evidence.sol";
@@ -10,7 +11,7 @@ import {ElectionParams} from "../../src/p85/P85Types.sol";
 /// before the election is due is excluded from the primary, and the election answers with an ordered NoCandidate (here the strict
 /// continuity bound) instead of electing around the offender or failing. Nothing is reserved, the incumbent authority continues, and the
 /// offender stays in the exact K, so recovery of the incumbent slate is still possible.
-contract SlashBeforeElectionTest is P85Flow {
+contract SlashBeforeElectionTest is ReservationFlow {
     address internal constant SYS = address(0xff00000000000000000000000000000000000001);
     bytes32 internal constant ORIGIN = keccak256("origin/slash");
     uint64 internal constant CAD_P = 100_000;
@@ -46,7 +47,7 @@ contract SlashBeforeElectionTest is P85Flow {
 
     function _elect() internal returns (ElectionStorage.Outcome) {
         vm.prank(SYS);
-        return election.elect(ORIGIN);
+        return _reserveFixture(ORIGIN);
     }
 
     function test_anIncumbentExcludedBeforeTheElectionIsNotElectedAround() public {

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
 
+import {IEvidence} from "../p85/IP85.sol";
 import {KeyLib} from "../p85/KeyLib.sol";
 import {StandingConsent} from "./StandingConsent.sol";
+import {IQuality, Quality} from "./Quality.sol";
 import {VRLayout} from "./VRLayout.sol";
 import {VRShared} from "./VRShared.sol";
 import {Registration} from "./VRTypes.sol";
@@ -57,6 +59,8 @@ contract VRStandingFacet is VRShared {
         VRLayout.Identity storage identity = $.identities[id];
         VRLayout.ConsentState storage state = $.consent[id];
         if (identity.owner != msg.sender) revert NotOwner();
+        address evidence = Quality.state().evidence;
+        if (evidence != address(0) && IEvidence(evidence).excluded(id)) revert WrongOfferVersion();
         if ((custodyGeneration == 0) != ($.standing.custody == address(0))) {
             revert WrongCustodyGeneration();
         }
@@ -98,6 +102,7 @@ contract VRStandingFacet is VRShared {
         state.version = version;
         state.nonce = r.nonce + 1;
         $.offers[id][version] = VRLayout.ConsentOffer(ref, digest, custodyGeneration);
+        if (Quality.state().policy != address(0)) IQuality(address(this)).refreshOffer(id);
         emit StandingBindingOffered(id, version, digest);
     }
 
@@ -148,6 +153,7 @@ contract VRStandingFacet is VRShared {
             state.staged = 0;
             identity.stagedRef = 0;
         }
+        if (Quality.state().policy != address(0)) IQuality(address(this)).refreshOffer(id);
         emit StandingBindingPaused(id, version);
     }
 
@@ -198,6 +204,7 @@ contract VRStandingFacet is VRShared {
         address caller = $.standing.custody == address(0) ? $.activeModule : $.standing.custody;
         if (msg.sender != caller) revert NotSource();
         _cancelStanding(id);
+        if (Quality.state().policy != address(0)) IQuality(address(this)).refreshOffer(id);
     }
 
     function transferStandingOwner(uint64 id, address currentOwner, address newOwner)
@@ -209,6 +216,7 @@ contract VRStandingFacet is VRShared {
         if (msg.sender != $.standing.custody) revert NotSource();
         if ($.identities[id].owner != currentOwner || newOwner == address(0)) revert NotOwner();
         _cancelStanding(id);
+        if (Quality.state().policy != address(0)) IQuality(address(this)).refreshOffer(id);
         $.identities[id].owner = newOwner;
     }
 }

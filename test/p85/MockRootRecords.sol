@@ -18,6 +18,38 @@ contract MockRootRecords is IRootRecords, ISealHistory {
     mapping(uint64 => bytes[]) internal _memberKeys;
     mapping(uint64 => uint64[]) internal _memberWeights;
 
+    bytes32 private openedOrigin;
+    uint64 private openedRoot;
+    uint64 private openedShard;
+
+    function prepareQuality(bytes32 origin, uint64 root, uint64 shard) external {
+        openedOrigin = origin;
+        openedRoot = root;
+        openedShard = shard;
+    }
+
+    bytes32 public qualityReceipt;
+
+    function recordQualityEntry(bytes32 origin) external {
+        require(origin == openedOrigin);
+        qualityReceipt = keccak256(abi.encode(block.number, origin));
+    }
+
+    function qualityContext()
+        external
+        view
+        returns (bool, bytes32, bytes32, uint64, uint64, uint64)
+    {
+        return (
+            openedOrigin != 0,
+            openedOrigin,
+            keccak256(abi.encode(openedOrigin)),
+            uint64(block.number),
+            openedRoot,
+            openedShard
+        );
+    }
+
     function setStrictEpochs(bool strict) external {
         strictEpochs = strict;
     }

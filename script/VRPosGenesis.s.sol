@@ -14,7 +14,7 @@ import {StakeCustody} from "../src/p85/StakeCustody.sol";
 import {CustodyGenesis} from "../src/p85/CustodyGenesis.sol";
 import {ElectionPolicy} from "../src/p85/ElectionPolicy.sol";
 import {Evidence} from "../src/p85/Evidence.sol";
-import {SelectionEngine} from "../src/p85/SelectionEngine.sol";
+import {QualitySelectionEngine} from "../src/p85/quality/QualitySelection.sol";
 import {EligibilityReader} from "../src/p85/EligibilityReader.sol";
 import {
     Policy,
@@ -32,7 +32,7 @@ import {
 /// domain of its exposure digests; the multisig is `GovernanceParams.AUTHORITY`. There is no composer: the PoA module's account is the
 /// adapter's. `script/vr-pos-genesis.sh` runs it and folds the state into an alloc.
 ///
-/// `pos` object: `bondUnit` (decimal base units of one weight unit; each identity bonds rawWeight x bondUnit), `treasury`, `rootNetwork`,
+/// `pos` object: `bondUnit` (decimal base units of one weight unit; governed identities supply full decimal principal), `treasury`, `rootNetwork`,
 /// `rootGenesis` (the root consensus identity the Evidence module verifies votes under), `assignmentId` (the genesis assignment id of the
 /// FULL shard configuration, which the roots close), `rewardFunding`, `rewardRate` (decimal base units), `cadenceRounds`, `cadenceSeconds`,
 /// and `genesisUcTime` from the B1 profile (Unix seconds).
@@ -59,7 +59,7 @@ contract VRPosGenesis is VRGenesis {
         ValidatorRegistry.Genesis memory g = _genesis(json);
         require(g.rMax <= 4, "VR PoS genesis: custody's reference ceiling");
         // The measured deployment limit of the prototype (test/vr/pos/PosLimit.t.sol; astra's ruling and the coordinator's
-        // decision): the PoS-capable VR build's caps (CAP_ELECT 7.0 M, CAP_OUTPUT 1.5 M, CAP_RECORD 2.5 M) carry the P85 election, outputOf and
+        // decision): the PoS-capable VR build's caps (CAP_ELECT 10 M, CAP_OUTPUT 1.5 M, CAP_RECORD 2.5 M) carry the P85 election, outputOf and
         // The bounded compact profile is selected with a live index above the legacy ceiling.
         require(
             g.nMax <= 5 || g.vMax > 8, "VR PoS genesis: large committee requires compact custody"
@@ -104,6 +104,7 @@ contract VRPosGenesis is VRGenesis {
         );
         g.module = ADAPTER;
         g.moduleCodeHash = ADAPTER.codehash;
+        _qualityGenesis(g, json);
         g.governanceFacet = GOV_FACET;
         g.repairFacet = REPAIR_FACET;
         g.recordsFacet = RECORDS_FACET;
@@ -167,9 +168,18 @@ contract VRPosGenesis is VRGenesis {
         vm.serializeBytes32(
             d, "rewardPoolCodeHash", address(PosFactoryRef(factory).REWARDS()).codehash
         );
+        address identityImpl = StakeCustody(custody).IDENTITY_IMPL();
+        vm.serializeAddress(d, "identityImpl", identityImpl);
+        vm.serializeBytes32(d, "identityImplCodeHash", identityImpl.codehash);
         vm.serializeAddress(d, "genesisImpl", genesisImpl);
         vm.serializeBytes32(d, "genesisImplCodeHash", genesisImpl.codehash);
         vm.serializeAddress(d, "factory", factory);
+        vm.serializeBytes32(d, "factoryCodeHash", factory.codehash);
+        vm.serializeBytes32(
+            d, "evidenceCodeHash", address(PosFactoryRef(factory).EVIDENCE()).codehash
+        );
+        vm.serializeBytes32(d, "selectionCodeHash", address(e.selection()).codehash);
+        vm.serializeBytes32(d, "readerCodeHash", address(e.reader()).codehash);
         vm.serializeBytes32(d, "manifestHash", PosFactoryRef(factory).MANIFEST_HASH());
         vm.serializeBytes32(d, "posAssignmentId", genesisAssignment);
         string memory dep = vm.serializeBool(d, "pos", true);
@@ -207,7 +217,7 @@ contract VRPosGenesis is VRGenesis {
         c.custody = address(new StakeCustody(f, genesisImpl));
         c.election = address(new ElectionPolicy(f));
         c.evidence = address(new Evidence(f));
-        c.selection = address(new SelectionEngine());
+        c.selection = address(new QualitySelectionEngine());
         c.reader = address(new EligibilityReader(c.custody, c.evidence));
         PosFactory pf = new PosFactory{value: total + c.rewardFunding}(c);
         vm.stopPrank();
@@ -241,7 +251,9 @@ contract VRPosGenesis is VRGenesis {
             assignmentID: vm.parseJsonBytes32(json, ".pos.assignmentId"),
             lineage: keccak256("p85/lane/lineage"),
             rootEpoch: 1,
-            evmEpoch: 1,
+            // The first native EVM PDR and its TR use epoch zero. Boundary
+            // subsequently carries the installed shard epoch verbatim.
+            evmEpoch: vm.keyExistsJson(json, ".qualityProfile") ? 0 : 1,
             firstRound: 1
         });
         c.electionParams = ElectionParams({
@@ -271,6 +283,16 @@ contract VRPosGenesis is VRGenesis {
         c.rewardFunding = vm.parseJsonUint(json, ".pos.rewardFunding");
         c.hookCaller = ADAPTER;
         c.deployment = VR_ADDR;
+        bool governed = vm.keyExistsJson(json, ".qualityProfile");
+        if (governed) {
+            require(g.vMax > 8 && g.lMax == 1, "governed custody");
+            require(
+                vm.parseJsonUint(json, ".pos.emergencyRounds") == c.electionParams.cadenceRounds
+                    && vm.parseJsonUint(json, ".pos.emergencySeconds")
+                        == c.electionParams.cadenceSeconds,
+                "governed clocks"
+            );
+        }
         c.identities = new GenesisIdentity[](g.identities.length);
         for (uint256 i; i < g.identities.length; ++i) {
             ValidatorRegistry.GenesisIdentity memory gi = g.identities[i];
@@ -282,7 +304,11 @@ contract VRPosGenesis is VRGenesis {
                 rootNodeID: keccak256(bytes(gi.binding.rootNodeID)),
                 evmNodeID: keccak256(bytes(gi.binding.evmNodeID)),
                 operatorPayee: gi.binding.payee,
-                bond: uint256(gi.rawWeight) * unit
+                bond: governed
+                    ? vm.parseJsonUint(
+                        json, string.concat(".identities[", vm.toString(i), "].principal")
+                    )
+                    : uint256(gi.rawWeight) * unit
             });
         }
     }

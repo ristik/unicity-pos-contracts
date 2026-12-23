@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
+import {Limits} from "../../../src/p85/P85Types.sol";
 
 import {PosBase} from "./PosBase.sol";
 import {VRC} from "../../../src/vr/VRConstants.sol";
@@ -18,6 +19,10 @@ import {
 /// 1,500,000 per record) cannot carry them: the gas is measured and reported (owner-questions.md, "VT-04: PoS gas against VR's caps").
 /// `test_throughVRTheElectionExceedsTheCapFromSixMembers` pins the through-VR boundary.
 contract PosSixteenTest is PosBase {
+    function _manifestLimits() internal pure override returns (Limits memory) {
+        return Limits(20, 1, 4, 32);
+    }
+
     function _electionParams() internal pure override returns (ElectionParams memory) {
         return ElectionParams({
             nMin: 4,
@@ -27,12 +32,12 @@ contract PosSixteenTest is PosBase {
             distNum: 1,
             distDen: 1,
             cadenceRounds: 200,
-            cadenceSeconds: 100
+            cadenceSeconds: 400
         });
     }
 
     function _members() internal view returns (uint256) {
-        return custody.assignmentExposures(custody.lastAckedAssignment()).length;
+        return vr.committee().length;
     }
 
     /// @dev One election (the continuity rule admits a bounded change), published and acknowledged; the replaced assignment closes.
@@ -43,28 +48,25 @@ contract PosSixteenTest is PosBase {
         _advance(10, 10);
         lastH = 150 + progress;
         pushRecord(RecordKind.Ack, ackData(rid, lastH, 160 + progress, 161 + progress));
+        _boundaryRecord(rid, false);
         // the replaced assignment closes, so references do not pile up past rMax
         pushRecord(RecordKind.Closure, closureData(previous, lastH, "prev"));
-        applyAll();
+        _vrApplyAll();
         assertEq(custody.lastAckedAssignment(), election.result(rid).assignmentID);
     }
 
     uint256 internal lastElectGas;
 
-    /// @dev The adapter's call: ElectionPolicy.elect from the hook caller, once the cadence has passed.
     function _p85Elect() internal returns (bytes32 rid) {
-        _advance(300, 200);
-        vm.prank(ADAPTER);
         uint256 g = gasleft();
-        ElectionStorage.Outcome o = election.elect(ORIGIN);
+        rid = _electFromStake();
         lastElectGas = g - gasleft();
-        assertEq(uint8(o), uint8(ElectionStorage.Outcome.Reserved));
-        rid = election.openResult();
     }
 
     function _p85Publish(bytes32 rid) internal {
         election.submitAssignmentPoPs(rid, _popsFor(rid));
         election.finalizeCandidate(rid);
+        assertEq(vr.publish(rid), VRC.PUB_PUBLISHED);
     }
 
     function _popsFor(bytes32 rid) internal returns (ElectionStorage.PoPInput[] memory pops) {
@@ -140,7 +142,7 @@ contract PosSixteenTest is PosBase {
             g - gasleft()
         );
         assertEq(custody.lastAckedAssignment(), recovery);
-        assertEq(custody.assignmentExposures(recovery).length, 16, "K re-derived");
+        assertEq(custody.assignmentSeatCount(recovery), 16, "K re-derived");
         // retirement of a K member is refused until closure: its recovery exposure is live
         assertEq(custody.liveExposures(1, 1), 3, "the old K exposure, J's and the derived one");
         vm.prank(vm.addr(ownerPk(0)));

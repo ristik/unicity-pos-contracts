@@ -5,14 +5,39 @@ import {VRBase} from "./VRBase.sol";
 import {MockModule} from "./VRMocks.sol";
 import {VRC} from "../../src/vr/VRConstants.sol";
 
-contract TiedRemovalClockTest is VRBase {
-    function test_firstOverdueFeasibleBeatsEarlierIdAtEqualProgress() public {
+import {IQualityAdapter} from "../../src/vr/Quality.sol";
+
+abstract contract RepairClockBase is VRBase {
+    function _mockClocks(uint64 rounds, uint64 seconds_) internal {
         module = new MockModule(POA_TAG);
         vm.mockCall(
             address(module),
             abi.encodeWithSelector(module.maxElectionInterval.selector),
             abi.encode(uint64(600), uint64(1200))
         );
+        vm.mockCall(
+            address(module),
+            abi.encodeWithSelector(IQualityAdapter.minEmergencyInterval.selector),
+            abi.encode(rounds, seconds_)
+        );
+    }
+}
+
+contract TiedRemovalClockTest is RepairClockBase {
+    function deployWithClocks(uint64 rounds, uint64 seconds_) external {
+        _mockClocks(rounds, seconds_);
+        _setUpVR(7, 1, 7, 16);
+    }
+
+    function test_refuseMismatchedEmergencyClocks() public {
+        vm.expectRevert();
+        this.deployWithClocks(599, 1200);
+        vm.expectRevert();
+        this.deployWithClocks(600, 1201);
+    }
+
+    function test_firstOverdueFeasibleBeatsEarlierIdAtEqualProgress() public {
+        _mockClocks(600, 1200);
         _setUpVR(7, 1, 7, 16);
         vm.clearMockedCalls();
         uint64 later = _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(3)));
@@ -30,14 +55,9 @@ contract TiedRemovalClockTest is VRBase {
     }
 }
 
-contract VRRepairClocksTest is VRBase {
+contract VRRepairClocksTest is RepairClockBase {
     function setUp() public {
-        module = new MockModule(POA_TAG);
-        vm.mockCall(
-            address(module),
-            abi.encodeWithSelector(module.maxElectionInterval.selector),
-            abi.encode(uint64(600), uint64(1200))
-        );
+        _mockClocks(600, 1200);
         _setUpVR(5, 1, 5, 16);
         vm.clearMockedCalls();
     }

@@ -19,10 +19,10 @@ import json, sys
 work, out = sys.argv[1], sys.argv[2]
 state = json.load(open(f"{work}/state.json"))
 dep = json.load(open(f"{work}/deployment.json"))
-keep = {dep[k].lower() for k in ("registry", "governanceFacet", "repairFacet", "recordsFacet", "module", "composer", "governor")}
+keep = {dep[k].lower() for k in ("views", "qualityFacet0", "qualityFacet1", "qualityFacet2", "qualityFacet3", "registry", "governanceFacet", "repairFacet", "recordsFacet", "module", "composer", "governor")}
 if "standingFacet" in dep:
     keep.add(dep["standingFacet"].lower())
-if len(keep) != 7:
+if len(keep) != 12 + int("standingFacet" in dep):
     sys.exit("the deployment names fewer than seven distinct accounts")
 alloc = {}
 for addr, acct in state.items():

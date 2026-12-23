@@ -102,6 +102,7 @@ interface IStakeCustody {
             bool referencesReleased,
             uint32 sessionLocks
         );
+    function carriedExclusion(bytes32 exposure) external view returns (bool);
     function assignmentSeatCount(bytes32 assignmentID) external view returns (uint256);
     function assignmentSeat(bytes32 assignmentID, uint256 ordinal)
         external
@@ -193,6 +194,7 @@ interface IEvidence {
         view
         returns (bytes32 assignmentID, uint256 ordinal);
     function pendingHolds(uint256 lotID) external view returns (uint32);
+    function doubleSigned(uint64 id) external view returns (bool);
     function excluded(uint64 id) external view returns (bool);
 }
 

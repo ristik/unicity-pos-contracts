@@ -7,6 +7,7 @@ pragma solidity 0.8.37;
 
 import {VRC} from "./VRConstants.sol";
 import {VRCodec} from "./VRCodec.sol";
+import {IQuality, Quality} from "./Quality.sol";
 import {VRLayout} from "./VRLayout.sol";
 import {VRShared} from "./VRShared.sol";
 import {IVRNativeCustody} from "./VRNativeCustody.sol";
@@ -42,17 +43,6 @@ contract VRRepairFacet is VRShared {
         return _electNative(origin, p);
     }
 
-    /// @dev LIFETIME is measured only in qualified progress. UC time independently
-    /// protects the full election interval, even if progress races ahead.
-    function _overdue(uint64 p, uint64 t, uint64 start, uint64 startTime)
-        private
-        view
-        returns (bool)
-    {
-        return uint256(p) > uint256(start) + _deadline()
-            && uint256(t) >= uint256(startTime) + VRLayout.load().module.maxElectionSeconds;
-    }
-
     /// @dev Work deadline and ForceRemove age, evaluated from both SealRegistry clocks. Only a Healthy module can become Stalled; the
     /// deadlines are reset only by the Boundary of an output from the active module or a successful SetModule activation, never by a
     /// reservation, an expiry or a withdrawal.
@@ -67,6 +57,11 @@ contract VRRepairFacet is VRShared {
         } else {
             _noteWork(p, t);
             if (_overdue(p, t, w.workSince, $.clock.workSinceTime)) {
+                if (Quality.enabled() && _standingCustody() != address(0)) {
+                    // forge-lint: disable-next-line(unused-return)
+                    (Member[] memory ms,,) = IQuality(address(this)).nativeTrial();
+                    if (ms.length == 0) return;
+                }
                 $.status.health = VRC.STALLED;
                 emit ModuleStalled($.activeModule, 1);
                 return;
@@ -80,6 +75,14 @@ contract VRRepairFacet is VRShared {
             VRLayout.Change storage ch = $.changes[id];
             if (ch.kind != VRC.K_FORCE_REMOVE || ch.state != VRC.CH_SCHEDULED) continue;
             if (!_overdue(p, t, ch.scheduledAt, $.scheduledTime[id])) continue;
+            // The governed trial evaluates all overdue targets from fresh custody
+            // data in one pass. Keep the legacy snapshot for other modules only.
+            if (Quality.enabled() && _standingCustody() != address(0)) {
+                if (!IQuality(address(this)).overdueFeasible()) return;
+                $.status.health = VRC.STALLED;
+                emit ModuleStalled($.activeModule, 2);
+                return;
+            }
             if (!read) {
                 snap = _snap();
                 read = true;
@@ -113,20 +116,30 @@ contract VRRepairFacet is VRShared {
                 && (uint256(p) < uint256($.clock.progress) + m.maxElectionInterval
                     || uint256(t) < uint256($.clock.ucTime) + m.maxElectionSeconds)
         ) return VRC.ELECT_NOT_DUE;
-        Snap memory snap = _snap();
-        (FrCandidate[] memory cands, uint256 nc, uint256 dueWork) = _frCandidates(snap);
-        if (dueWork == 0 && nc == 0) return VRC.ELECT_NOT_DUE; // NoScheduledWork
-        if (uint256(p) < uint256($.watch.epochStartProgress) + VRC.MIN_EPOCH_GAP) {
-            return VRC.ELECT_NOT_DUE; // EpochGap
+        Member[] memory ms;
+        uint64[] memory removed;
+        uint8[] memory reasons;
+        address custody = _standingCustody();
+        bool governed = Quality.enabled() && custody != address(0);
+        if (governed) {
+            (ms, removed, reasons) = IQuality(address(this)).nativeTrial();
+            if (ms.length == 0) return VRC.ELECT_NO_CANDIDATE;
+        } else {
+            Snap memory snap = _snap();
+            (FrCandidate[] memory cands, uint256 nc, uint256 dueWork) = _frCandidates(snap);
+            if (dueWork == 0 && nc == 0) return VRC.ELECT_NOT_DUE; // NoScheduledWork
+            if (uint256(p) < uint256($.watch.epochStartProgress) + VRC.MIN_EPOCH_GAP) {
+                return VRC.ELECT_NOT_DUE; // EpochGap
+            }
+            (bool found, uint256 mask) = _trialSearch(snap, cands, nc, dueWork, p, t);
+            if (!found) return VRC.ELECT_NO_CANDIDATE;
+            removed = new uint64[](_popcount(mask));
+            uint256 r = 0;
+            for (uint256 i = 0; i < nc; ++i) {
+                if (mask & (1 << i) != 0) removed[r++] = cands[i].id;
+            }
+            _sortIds(removed);
         }
-        (bool found, uint256 mask) = _trialSearch(snap, cands, nc, dueWork, p, t);
-        if (!found) return VRC.ELECT_NO_CANDIDATE;
-        uint64[] memory removed = new uint64[](_popcount(mask));
-        uint256 r = 0;
-        for (uint256 i = 0; i < nc; ++i) {
-            if (mask & (1 << i) != 0) removed[r++] = cands[i].id;
-        }
-        _sortIds(removed);
         uint64 attempt = $.counters.nativeAttempt;
         bytes32 rid = VRCodec.nativeResultId($.network, address(this), $.lastAcked, attempt, origin);
         if ($.outputs[rid].state != VRC.OUT_NONE) return VRC.ELECT_NO_CANDIDATE;
@@ -138,10 +151,10 @@ contract VRRepairFacet is VRShared {
             delete $.outputs[rid];
             $.openOutput = 0;
             $.counters.nativeAttempt = attempt;
-            return VRC.ELECT_NOT_DUE;
+            return governed ? VRC.ELECT_NO_CANDIDATE : VRC.ELECT_NOT_DUE;
         }
-        Member[] memory ms = _nativeMembers(rid, removed);
-        address custody = $.standing.custody;
+        if (governed) Quality.state().nativeReasons[rid] = reasons;
+        else ms = _nativeMembers(rid, removed);
         if (custody != address(0) && $.holders[0].module == $.activeModule) {
             if ($.holders[0].holder != custody || custody.codehash != $.holders[0].holderCodeHash) {
                 revert StepFailed();

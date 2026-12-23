@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
+import {QualityHook} from "./PosBase.sol";
 
 import {MockRootRecords} from "../../p85/MockRootRecords.sol";
 import {Test} from "forge-std/Test.sol";
@@ -118,15 +119,17 @@ contract PosGenesisTest is Test {
 
     function _electAt(uint64 p, uint64 elapsed) private returns (uint8) {
         MockRootRecords(VRC.SEAL_REGISTRY).setClock(p, START + elapsed);
-        vm.prank(VRC.SYSTEM_CALLER);
-        return IVR(_at(3)).elect(keccak256(abi.encode(p, elapsed)));
+        vm.roll(vm.getBlockNumber() + 1);
+        return QualityHook.run(
+            IVR(_at(3)), MockRootRecords(VRC.SEAL_REGISTRY), keccak256(abi.encode(p, elapsed)), vm
+        );
     }
 
     function test_firstComposedElectionWaitsForGenesisTime() public {
         ElectionPolicy election = _first(_input(), "-first");
         assertEq(_electAt(600, 1199), VRC.ELECT_NOT_DUE);
         assertEq(election.anchorTime(), START);
-        assertEq(_electAt(600, 1200), VRC.ELECT_RESERVED);
+        assertEq(_electAt(600, 1200), VRC.ELECT_NO_CANDIDATE);
     }
 
     function test_firstComposedNativeRepairWaitsForGenesisTime() public {
@@ -143,11 +146,21 @@ contract PosGenesisTest is Test {
             vr.queue(VRC.K_FEE_PARAMS, abi.encode(uint64(2000000), uint64(8), address(0xFEE)));
         MockRootRecords(VRC.SEAL_REGISTRY).setClock(VRC.DELAY_ROUNDS, START + VRC.DELAY_SECONDS);
         vr.execute(id);
+        // A fault in the due service attempt cannot be retried in that block.
+        assertEq(_electAt(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS), VRC.ELECT_NOT_DUE);
         vm.etch(_at(7), hex"60006000fd");
-        assertEq(_electAt(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS), VRC.ELECT_NO_CANDIDATE);
-        assertEq(vr.health(), VRC.FAULTED);
         assertEq(_electAt(302400, 604799), VRC.ELECT_NOT_DUE);
-        assertEq(_electAt(302400, 604800), VRC.ELECT_RESERVED);
+        uint8 first = _electAt(302400, 604800);
+        if (first == VRC.ELECT_RESERVED) {
+            assertEq(vr.health(), VRC.STALLED);
+            return;
+        }
+        assertEq(first, VRC.ELECT_NO_CANDIDATE);
+        assertEq(vr.health(), VRC.FAULTED);
+        // The funded failure advances both clocks, also across blocks.
+        assertEq(_electAt(302400, 604800), VRC.ELECT_NOT_DUE);
+        assertEq(_electAt(604800, 1209599), VRC.ELECT_NOT_DUE);
+        assertEq(_electAt(604800, 1209600), VRC.ELECT_RESERVED);
     }
 
     function test_theProductionPlanSetsRetirementTerms() public {

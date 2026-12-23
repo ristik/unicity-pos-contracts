@@ -1,4 +1,4 @@
-"""Pack local differential tests from the unchanged, pinned BFT Python model.
+"""Pack local differential tests from the pinned BFT Python model.
 
 Usage: python3 script/quality-crosscheck.py /path/to/bft-core [--check]
 This is a test-only stream, separate from the shared protocol wire corpus.
@@ -12,9 +12,9 @@ import types
 from collections import Counter
 from pathlib import Path
 
-REV = 'fa1c9977cebd02b7808c8e6211d339aa11da2205'
+REV = '2918c780059aca95382d7efac5708745f9555228'
 SOURCE = 'core/continuity/testdata/validator_quality_reference.py'
-HASH = '23256f776ef431f02193c3a007502e179f258380b389f4f7612ca7f47b2196a5'
+HASH = 'dc0bd247c205b74542d607b3dd86cbfc2465c5f7729e17c8f4ebc1d0f437096f'
 OUT = Path(__file__).resolve().parents[1] / 'test/p85/fixtures/quality-crosscheck.bin'
 REASONS = {'excluded': 1, 'governance': 3, 'service': 4, 'exit': 5, 'displacement': 6}
 
@@ -69,10 +69,10 @@ def run(ref):
         classes = ref.classify(old, ev, p)
         offers = tuple(ref.Offer(ref.Seat(i+1, stakes[i]), (rng.randrange(4), rng.randrange(4)),
                                  bool(rng.randrange(5))) for i in range(n, count))
-        barred = frozenset(order[-1:]) if scenario % 7 == 4 else frozenset()
+        barred = frozenset(order[-2:]) if scenario % 7 == 4 else frozenset()
         scheduled = tuple((1+k//2, k+1, i) for k, i in enumerate(order[:scenario % 3]))
         exits = tuple((rng.randint(1, 4), i) for i in order[-(scenario % 4):]) if scenario % 4 else ()
-        decision = ref.select(old, classes, offers, p, barred, scheduled, exits)
+        decision = ref.select(old, classes, offers, p, barred, scheduled, exits, double_signed=barred)
         counts[decision.mode.value] += 1
         counts['changed'] += decision.seats != old
 
@@ -100,7 +100,7 @@ def run(ref):
         changed = decision.seats != old
         put('B', len(decision.seats) if changed else 0)
         if changed:
-            raw, _ = ref.effective(tuple(s.principal // p.bond_unit for s in decision.seats), p)
+            raw, _ = ref.effective(tuple(s.allocation or s.principal // p.bond_unit for s in decision.seats), p)
             for s, y in zip(decision.seats, raw):
                 put('BQI', s.identity, y, s.weight)
 

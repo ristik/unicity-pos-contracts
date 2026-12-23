@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
+import {ReservationFlow} from "./ReservationFixture.sol";
 
 import {P85Flow} from "./P85Flow.sol";
 import {ElectionPolicy, ElectionStorage} from "../../src/p85/ElectionPolicy.sol";
@@ -15,9 +16,9 @@ import {
     SessionClosedData
 } from "../../src/p85/P85Types.sol";
 
-/// @notice PR3 slice 3: the threshold, the snapshot, the attempt cursor and `elect(origin)`. The hook caller is the system address; a
-/// failure of the election or of the reservation is an ordered NoCandidate, never a revert.
-contract ElectionTest is P85Flow {
+/// @notice Reservation and resolution bookkeeping for standalone publication fixtures.
+/// Registry eligibility, trial order and evidence are covered by the quality suites.
+contract ElectionTest is ReservationFlow {
     address internal constant SYS = address(0xff00000000000000000000000000000000000001);
     bytes32 internal constant ORIGIN = keccak256("origin/1");
     uint64 internal constant CAD_P = 100_000;
@@ -39,7 +40,7 @@ contract ElectionTest is P85Flow {
 
     function _elect() internal returns (ElectionStorage.Outcome) {
         vm.prank(SYS);
-        return election.elect(ORIGIN);
+        return _reserveFixture(ORIGIN);
     }
 
     function _due() internal {
@@ -66,18 +67,21 @@ contract ElectionTest is P85Flow {
 
     // --- the hook gate ---------------------------------------------------------------------------
 
-    function test_onlyTheSystemCallerMayElect() public {
+    function test_directElectionIsRetired() public {
         _due();
-        vm.expectRevert(ElectionStorage.NotSystem.selector);
-        election.elect(ORIGIN);
-        vm.prank(address(custody));
+        vm.prank(SYS);
         vm.expectRevert(ElectionStorage.NotSystem.selector);
         election.elect(ORIGIN);
     }
 
     function test_electNowIsNotCallableFromOutside() public {
-        vm.expectRevert(ElectionStorage.NotSelf.selector);
-        election.electNow(ORIGIN, 1, 1, bytes32(0));
+        (bool ok,) = address(election)
+            .call(
+                abi.encodeWithSignature(
+                    "electNow(bytes32,uint64,uint64,bytes32)", ORIGIN, 1, 1, bytes32(0)
+                )
+            );
+        assertFalse(ok);
     }
 
     function test_nothingIsDueBeforeBothCadences() public {
@@ -99,19 +103,6 @@ contract ElectionTest is P85Flow {
         assertEq(uint8(_elect()), uint8(ElectionStorage.Outcome.Disabled));
         assertEq(election.attemptCursor(), 0, "nothing consumed");
     }
-
-    function test_anUnreadableRegistryOrCustodyDisablesInsteadOfReverting() public {
-        _due();
-        vm.mockCallRevert(address(roots), abi.encodeWithSignature("progress()"), "x");
-        assertEq(uint8(_elect()), uint8(ElectionStorage.Outcome.Disabled));
-        vm.clearMockedCalls();
-        vm.mockCallRevert(address(custody), abi.encodeWithSignature("lastAckedAssignment()"), "x");
-        assertEq(uint8(_elect()), uint8(ElectionStorage.Outcome.Disabled));
-        vm.clearMockedCalls();
-        assertEq(election.attemptCursor(), 0);
-    }
-
-    // --- a successful election ---------------------------------------------------------------------
 
     function test_theUnchangedCommitteeIsElectedAndReserved() public {
         _due();
@@ -160,37 +151,6 @@ contract ElectionTest is P85Flow {
         );
     }
 
-    /// Bonds so large that the raw total exceeds the cap B: the elected committee carries the quantized weights q (summing to at most B,
-    /// each at most its raw weight), the frozen record and the custody exposure keep the raw weight x, and the lots must cover x.
-    function test_heavyBondsAreQuantizedAndTheLotsCoverTheRawWeight() public {
-        uint256 extra = 20_000_000 * UCT;
-        for (uint256 i; i < N_GENESIS; ++i) {
-            bondFor(gid(i), extra);
-        }
-        uint64 raw = uint64((GENESIS_BOND + extra) / (100 * UCT)); // 200,010 each: X = 800,040 > B
-        _due();
-        assertEq(uint8(_elect()), uint8(ElectionStorage.Outcome.Reserved));
-        bytes32 resultID = _resultID(1, ORIGIN);
-        bytes32 assignmentID = _assignmentOf(resultID);
-
-        uint256 s = (uint256(raw) * N_GENESIS + (65_536 - N_GENESIS) - 1) / (65_536 - N_GENESIS);
-        uint64 q = uint64(raw / s);
-        ElectionStorage.Frozen[] memory f = election.frozenMembers(resultID);
-        bytes32[] memory eids = custody.assignmentExposures(assignmentID);
-        uint256 total;
-        for (uint256 i; i < f.length; ++i) {
-            assertEq(f[i].raw, raw, "the frozen record keeps x");
-            assertEq(f[i].weight, q, "and the committed q");
-            Expo memory e = expo(eids[i]);
-            assertEq(e.weight, q);
-            assertEq(e.rawWeight, raw);
-            assertGe(coverage(f[i].id), uint256(raw) * 100 * UCT, "the lots cover x");
-            total += f[i].weight;
-        }
-        assertLe(total, 65_536);
-        assertGt(s, 1, "the rule was in force");
-    }
-
     function test_oneUnresolvedResultAtATime() public {
         _due();
         assertEq(uint8(_elect()), uint8(ElectionStorage.Outcome.Reserved));
@@ -203,11 +163,11 @@ contract ElectionTest is P85Flow {
         _due();
         uint256 snap = vm.snapshotState();
         vm.prank(SYS);
-        election.elect(keccak256("origin/A"));
+        _reserveFixture(keccak256("origin/A"));
         ElectionStorage.Result memory a = election.result(_resultID(1, keccak256("origin/A")));
         vm.revertToState(snap);
         vm.prank(SYS);
-        election.elect(keccak256("origin/B"));
+        _reserveFixture(keccak256("origin/B"));
         ElectionStorage.Result memory b = election.result(_resultID(1, keccak256("origin/B")));
         assertTrue(a.snapshotDigest != bytes32(0) && a.snapshotDigest != b.snapshotDigest);
         assertTrue(a.assignmentID != b.assignmentID);
@@ -334,13 +294,6 @@ contract ElectionTest is P85Flow {
         _assertNoCandidate(ElectionStorage.Reason.MembershipChurn);
     }
 
-    function test_aWeightShiftBeyondTheDistanceBudgetIsWeightChurn() public {
-        bondFor(gid(3), GENESIS_BOND); // weights 10,10,10,20: D = 0.3 > 1/4
-        _due();
-        assertEq(uint8(_elect()), uint8(ElectionStorage.Outcome.NoCandidateRecorded));
-        _assertNoCandidate(ElectionStorage.Reason.WeightChurn);
-    }
-
     function test_aReservationRefusedByCustodyIsRecordedNotRaised() public {
         _due();
         // the assignment the election will name is already taken
@@ -354,115 +307,6 @@ contract ElectionTest is P85Flow {
         assertEq(election.openResult(), bytes32(0));
     }
 
-    function test_aFailureInsideTheElectionIsRecordedAsInternalFailure() public {
-        _due();
-        vm.mockCallRevert(address(custody), abi.encodeCall(IStakeCustody.bondUnit, ()), "boom");
-        assertEq(uint8(_elect()), uint8(ElectionStorage.Outcome.NoCandidateRecorded));
-        vm.clearMockedCalls();
-        bytes32 resultID = _resultID(1, ORIGIN);
-        assertEq(
-            uint8(election.result(resultID).reason), uint8(ElectionStorage.Reason.InternalFailure)
-        );
-        assertEq(election.attemptCursor(), 1);
-        assertEq(election.openResult(), bytes32(0));
-    }
-
-    // --- a changed committee --------------------------------------------------------------------
-
-    function _admit(uint64 id, uint256 ownerKey, uint256 rootKey, uint256 evmKey) internal {
-        DelegationRequest memory r;
-        r.id = id;
-        r.generation = 1;
-        r.binding = Delegation({
-            rootNodeID: keccak256(abi.encode("root", id)),
-            rootKey: compressed(rootKey),
-            evmNodeID: keccak256(abi.encode("evm", id)),
-            evmKey: compressed(evmKey),
-            operatorPayee: vm.addr(payeePk(id))
-        });
-        r.expiry = 1_000_000_000;
-        bytes32 digest = election.delegationDigest(r);
-        election.admitDelegation(r, sign(ownerKey, digest), sign(evmKey, digest));
-    }
-
-    function test_aNewLightIdentityJoinsAndTheRestKeepTheirBindings() public {
-        uint64 id = register(0x5001, 0x5002, vm.addr(0x5003));
-        bondFor(id, 100 * UCT); // weight 1
-        _admit(id, 0x5001, 0x5002, 0x5004);
-        assertTrue(election.isIndexed(id));
-        _due();
-        assertEq(uint8(_elect()), uint8(ElectionStorage.Outcome.Reserved));
-        ElectionStorage.Frozen[] memory f = election.frozenMembers(_resultID(1, ORIGIN));
-        assertEq(f.length, N_GENESIS + 1);
-        assertEq(f[N_GENESIS].id, id);
-        assertEq(f[N_GENESIS].weight, 1);
-    }
-
-    function test_anIdentityWithoutADelegationOfItsGenerationIsNotEligible() public {
-        uint64 id = register(0x5001, 0x5002, vm.addr(0x5003));
-        bondFor(id, 100 * UCT); // indexed, but never admitted
-        _due();
-        assertEq(uint8(_elect()), uint8(ElectionStorage.Outcome.Reserved));
-        assertEq(election.frozenMembers(_resultID(1, ORIGIN)).length, N_GENESIS);
-    }
-
-    function test_anIdentityBelowTheMinimumBondOrWithoutAWholeUnitIsNotEligible() public {
-        uint64 id = register(0x5001, 0x5002, vm.addr(0x5003));
-        bondFor(id, 99 * UCT); // below B_min = U_bond = 100
-        _admit(id, 0x5001, 0x5002, 0x5004);
-        _due();
-        assertEq(uint8(_elect()), uint8(ElectionStorage.Outcome.Reserved));
-        assertEq(election.frozenMembers(_resultID(1, ORIGIN)).length, N_GENESIS);
-    }
-
-    function test_aRetiringIdentityIsNotAPrimaryCandidate() public {
-        // the churn rule tolerates no loss at four members, so drop to the identity set with a spare first
-        uint64 id = register(0x5001, 0x5002, vm.addr(0x5003));
-        bondFor(id, 100 * UCT);
-        _admit(id, 0x5001, 0x5002, 0x5004);
-        vm.prank(vm.addr(0x5001));
-        custody.requestRetirement(id);
-        _due();
-        assertEq(uint8(_elect()), uint8(ElectionStorage.Outcome.Reserved));
-        assertEq(election.frozenMembers(_resultID(1, ORIGIN)).length, N_GENESIS);
-    }
-
-    function test_anExcludedIdentityIsNotAPrimaryCandidate() public {
-        uint64 id = register(0x5001, 0x5002, vm.addr(0x5003));
-        bondFor(id, 100 * UCT);
-        _admit(id, 0x5001, 0x5002, 0x5004);
-        vm.mockCall(
-            address(evidence), abi.encodeWithSignature("excluded(uint64)", id), abi.encode(true)
-        );
-        _due();
-        assertEq(uint8(_elect()), uint8(ElectionStorage.Outcome.Reserved));
-        assertEq(election.frozenMembers(_resultID(1, ORIGIN)).length, N_GENESIS);
-    }
-
-    function test_aMinimumBondAboveTheUnitExcludesAnIdentityBelowIt() public {
-        manualMinBond = uint128(300 * UCT); // B_min three units; the 1,000 UCT genesis lots are far above
-        _deployManual(
-            address(new FixedPolicy(_defaultPolicy(), 1_800, 1_800)),
-            Limits({vMax: 128, lMax: 8, rMax: 4, maxBatch: 32})
-        );
-        // a joiner holding 250 UCT: weight two, below B_min
-        uint64 id = register(0x5001, 0x5002, vm.addr(0x5003));
-        vm.deal(vm.addr(0x5001), 300 * UCT);
-        vm.prank(vm.addr(0x5001));
-        // custody itself refuses lots under B_min, so the identity is brought under it by a penalty-sized debit of its only lot
-        custody.bond{value: 300 * UCT}(id);
-        _admit(id, 0x5001, 0x5002, 0x5004);
-        bytes32 slot = bytes32(uint256(keccak256(abi.encode(lotOf(id), uint256(27)))) + 1);
-        vm.store(address(custody), slot, bytes32(uint256(250 * UCT))); // remaining: 250 UCT
-        _due();
-        assertEq(uint8(_elect()), uint8(ElectionStorage.Outcome.Reserved));
-        assertEq(
-            election.frozenMembers(_resultID(1, ORIGIN)).length,
-            N_GENESIS,
-            "below B_min: not eligible"
-        );
-    }
-
     function test_reservationEpochsAreTheIncumbentsOwnEpochsPlusOne() public {
         genesisRootEpoch = 7;
         genesisEvmEpoch = 3;
@@ -472,31 +316,6 @@ contract ElectionTest is P85Flow {
         Asg memory a = asg(election.result(election.openResult()).assignmentID);
         assertEq(a.rootEpoch, 8, "the incumbent's root epoch + 1");
         assertEq(a.evmEpoch, 4, "the incumbent's EVM epoch + 1");
-    }
-
-    function _joinerWithKeyOwner(uint64 owner, uint8 role) internal {
-        uint64 id = register(0x5001, 0x5002, vm.addr(0x5003));
-        bondFor(id, 100 * UCT);
-        _admit(id, 0x5001, 0x5002, 0x5004);
-        vm.mockCall(
-            address(custody),
-            abi.encodeCall(IStakeCustody.keyOwner, (keccak256(compressed(0x5004)))),
-            abi.encode(owner, role)
-        );
-    }
-
-    function test_anEvmKeyRegisteredToAnotherIdentityDoesNotQualify() public {
-        _joinerWithKeyOwner(gid(0), 2);
-        _due();
-        assertEq(uint8(_elect()), uint8(ElectionStorage.Outcome.Reserved));
-        assertEq(election.frozenMembers(_resultID(1, ORIGIN)).length, N_GENESIS);
-    }
-
-    function test_anEvmKeyRegisteredInAnotherRoleDoesNotQualify() public {
-        _joinerWithKeyOwner(5, 1); // the joiner's own id, but registered as a root key
-        _due();
-        assertEq(uint8(_elect()), uint8(ElectionStorage.Outcome.Reserved));
-        assertEq(election.frozenMembers(_resultID(1, ORIGIN)).length, N_GENESIS);
     }
 
     // --- reference capacity ------------------------------------------------------------------------

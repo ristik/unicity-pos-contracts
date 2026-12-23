@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
+import {ReservationFlow} from "./ReservationFixture.sol";
 
 import {P85Flow} from "./P85Flow.sol";
 import {ElectionPolicy, ElectionStorage} from "../../src/p85/ElectionPolicy.sol";
@@ -20,7 +21,7 @@ import {ElectionParams, RootRecord, RecordKind, ClosureData} from "../../src/p85
 /// file says the root holds. What custody then reports is written to `fixtures/xrepo-custody-view.json`, which bft-core compares
 /// with its own model; the test fails when the committed view differs from what custody produces now (regenerate with
 /// P85_WRITE_FIXTURES=true).
-contract XRepoRecordsTest is P85Flow {
+contract XRepoRecordsTest is ReservationFlow {
     string internal constant GO_RECORDS = "/test/p85/fixtures/xrepo-go-records.json";
     string internal constant PUBLICATION = "/test/p85/fixtures/publication.json";
     string internal constant VIEW = "/test/p85/fixtures/xrepo-custody-view.json";
@@ -54,7 +55,7 @@ contract XRepoRecordsTest is P85Flow {
     function _publish() internal returns (bytes32 resultID) {
         clock(100_000, 604_800);
         vm.prank(SYS);
-        election.elect(ORIGIN);
+        _reserveFixture(ORIGIN);
         resultID = election.openResult();
         ElectionStorage.PoPInput[] memory inputs =
             new ElectionStorage.PoPInput[](election.frozenMembers(resultID).length);

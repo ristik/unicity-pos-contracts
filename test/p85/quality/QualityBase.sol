@@ -44,6 +44,7 @@ abstract contract QualityBase is Test {
         p.maxLots = 1;
         p.bondUnit = 1;
         p.minBond = 1;
+        p.maxVotingStake = type(uint128).max;
         p.maxVotes = 65536;
         p.shareCap = Rate(1, 4);
         p.poorRate = Rate(1, 2);
@@ -114,7 +115,7 @@ abstract contract QualityBase is Test {
     }
 
     function callEngine(Input memory x) internal view returns (Decision memory d, uint256 trials) {
-        return engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e);
+        return engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 0, 0, x.q.excluded, 0);
     }
 
     function choose(Input memory x) internal view returns (Decision memory d) {

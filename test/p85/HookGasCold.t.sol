@@ -2,10 +2,7 @@
 pragma solidity 0.8.37;
 
 import {P85Flow} from "./P85Flow.sol";
-import {MockRootRecords} from "./MockRootRecords.sol";
-import {ElectionPolicy} from "../../src/p85/ElectionPolicy.sol";
 import {Quantize} from "../../src/p85/Quantize.sol";
-import {GovernanceParams} from "../../src/p85/GovernanceParams.sol";
 import {
     ElectionParams,
     Limits,
@@ -14,11 +11,10 @@ import {
     ReserveInput,
     ReserveMember,
     RecordKind,
-    RecoveryAckData,
-    Policy
+    RecoveryAckData
 } from "../../src/p85/P85Types.sol";
 
-/// @notice COLD gas of the records the mandatory hook applies and of the election, at the deployment's own caps (limits.vMax, limits.lMax, election
+/// @notice COLD gas of the records the mandatory hook applies, at the deployment's own caps (limits.vMax, limits.lMax, election
 /// nMax), for the worst committee those caps admit: the committee has nMax members of lMax lots each. A scenario is chosen by the environment
 /// (P85_GAS_KIND, P85_GAS_V/L/C) and built entirely in `setUp`, so the measured call is the first touch of every account and slot it reads, as
 /// the system call meets them in a fresh transaction (a measurement inside the transaction that built the state is warm and a lower bound).
@@ -27,16 +23,12 @@ import {
 ///   stage     the closure of the Reserved J, staged (pending-J path)
 ///   closure   the closure of an Active J (every member's every lot)
 ///   recovery  the RecoveryAck of J whose closure is pending: activates J, derives K (an exposure per incumbent member) and applies the saved closure
-///   elect-gov the election's hook step that also activates a scheduled governance snapshot (governance plus election, T8);
-///   elect     the election's hook step; elect-heavy: the same with the raw total above the weight cap (every trial quantized and measured)
+/// Registry elections are measured separately in QualityRegistryTest.
 contract HookGasColdTest is P85Flow {
-    address internal constant SYS = address(0xff00000000000000000000000000000000000001);
-
     string internal kind;
     uint256 internal V;
     uint256 internal L;
     uint256 internal C;
-    uint256 internal F = 1; // the heavy election scale: every identity bonds F times as much, so the raw total exceeds the weight cap
 
     function _env() internal view returns (string memory k, uint256 v, uint256 l, uint256 c) {
         k = vm.envOr("P85_GAS_KIND", string(""));
@@ -67,11 +59,6 @@ contract HookGasColdTest is P85Flow {
     function setUp() public virtual override {
         (kind, V, L, C) = _env();
         if (bytes(kind).length == 0) return;
-        if (keccak256(bytes(kind)) == keccak256("elect-heavy")) {
-            F = L == 1
-                ? (2 * Quantize.WEIGHT_CAP_B) / 10 + 1
-                : (2 * Quantize.WEIGHT_CAP_B) / (10 * C) + 1;
-        }
         super.setUp();
         _populate();
         bytes32 k = keccak256(bytes(kind));
@@ -105,26 +92,6 @@ contract HookGasColdTest is P85Flow {
                 RecordKind.RecoveryAck,
                 abi.encode(RecoveryAckData(RES_J2, ASG_K, 100, 101, 130, 130, 131, 3, 3))
             );
-        } else if (
-            k == keccak256("elect") || k == keccak256("elect-heavy") || k == keccak256("elect-gov")
-        ) {
-            _reserve(RES_J, ASG_J, 0, 1);
-            clock(120, 1_000);
-            pushRecord(RecordKind.Ack, ackData(RES_J, H_ROUND, 100, 101));
-            applyAll();
-            if (k == keccak256("elect-gov")) {
-                // a scheduled governance snapshot that the election activates: the worst case of governance plus election
-                GovernanceParams gov = factory.POLICY();
-                bytes32 h = gov.currentPolicyHash();
-                Policy memory p = gov.policy();
-                p.penaltyBps = 150;
-                p.timeFloor = 7_200;
-                vm.prank(governanceAuthority);
-                uint64 n = gov.queue(p, 3 ether, h, 1);
-                clock(2_200, 5_000);
-                gov.execute(n);
-            }
-            clock(1_000_000, 10_000_000);
         } else {
             revert("unknown P85_GAS_KIND");
         }
@@ -132,32 +99,9 @@ contract HookGasColdTest is P85Flow {
 
     function test_measureCold() public virtual {
         if (bytes(kind).length == 0) return; // not a measurement run
-        uint256 used;
-        if (
-            keccak256(bytes(kind)) == keccak256("elect")
-                || keccak256(bytes(kind)) == keccak256("elect-heavy")
-                || keccak256(bytes(kind)) == keccak256("elect-gov")
-        ) {
-            vm.prank(SYS);
-            uint256 b = gasleft();
-            election.elect(keccak256("origin"));
-            used = b - gasleft();
-            if (keccak256(bytes(kind)) == keccak256("elect-gov")) {
-                // the scheduled snapshot must really have been activated and captured by the election: elect swallows an activation failure, and a
-                // measurement without it would silently lower the price pinned from this number
-                GovernanceParams gov = factory.POLICY();
-                assertEq(gov.currentPolicyID(), 2, "the governance snapshot was not activated");
-                assertEq(
-                    election.result(election.openResult()).policyID,
-                    2,
-                    "the election did not capture it"
-                );
-            }
-        } else {
-            uint256 b = gasleft();
-            custody.applyRootRecords(1);
-            used = b - gasleft();
-        }
+        uint256 b = gasleft();
+        custody.applyRootRecords(1);
+        uint256 used = b - gasleft();
         emit log_string(string.concat(
                 "HOOK-GAS {\"kind\":\"",
                 kind,
@@ -173,7 +117,7 @@ contract HookGasColdTest is P85Flow {
             ));
     }
 
-    // --- scenario builders (as in ElectionGasTest) ------------------------------------------------------------------------------------
+    // --- scenario builders ------------------------------------------------------------------------------------
 
     function _admit(uint256 i) internal {
         uint64 id = gid(i);
@@ -197,12 +141,12 @@ contract HookGasColdTest is P85Flow {
         vm.pauseGasMetering();
         for (uint256 i; i < N_GENESIS && i < V; ++i) {
             for (uint256 k = 1; k < L; ++k) {
-                bondFor(gid(i), 1_000 * F * UCT / L);
+                bondFor(gid(i), 1_000 * UCT / L);
             }
         }
         for (uint256 i = N_GENESIS; i < V; ++i) {
             uint64 id = register(ownerPk(i), rootPk(i), vm.addr(wdPk(i)));
-            uint256 perLot = (i < C ? 1_000 : 1_200) * F / L;
+            uint256 perLot = (i < C ? 1_000 : 1_200) / L;
             for (uint256 k; k < L; ++k) {
                 bondFor(id, perLot * UCT);
             }
