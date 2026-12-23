@@ -615,12 +615,9 @@ contract Evidence {
         offenceSeen[offenceID] = true;
         caseID =
             keccak256(abi.encode(CASE_DOMAIN, network, block.chainid, address(this), offenceID));
-        uint256 total = 0;
+        // A later deposit can raise the lot's lifetime cap, but never this assignment's budget.
+        uint256 total = custody.assignmentPrincipal(assignmentID, identity);
         for (uint256 i = 0; i < lotIDs.length; ++i) {
-            // forge-lint: disable-start(unused-return)
-            (,, uint128 initialPrincipal,,,,,,,,,,) = custody.lots(lotIDs[i]);
-            // forge-lint: disable-end(unused-return)
-            total += initialPrincipal;
             _holds[lotIDs[i]]++;
         }
         uint256 budget = (total * terms.penaltyBps) / 10_000;

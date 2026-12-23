@@ -139,6 +139,7 @@ interface IStakeCustody {
         returns (bytes32 terminalRoot, bytes32 hRecordID, uint64 p0, uint64 t0, bool anchored);
     function assignmentExposures(bytes32 assignmentID) external view returns (bytes32[] memory);
     function policyTerms(bytes32 assignmentID) external view returns (Policy memory);
+    function assignmentPrincipal(bytes32 assignmentID, uint64 id) external view returns (uint256);
     function lots(uint256 lotID)
         external
         view
