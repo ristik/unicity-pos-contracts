@@ -48,10 +48,7 @@ contract PosCompactSixteenTest is PosLimitBase {
         _atTheLimit();
         bytes32 incumbent = custody.lastAckedAssignment();
         _advance(300, 500);
-        _coolAll();
-        uint256 g = gasleft();
-        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
-        emit log_named_uint("16 seats, V=20, cold VR.elect", g - gasleft());
+        _measureElection();
         bytes32 r = vr.openOutput();
         bytes32 next = election.result(r).assignmentID;
         assertEq(custody.assignmentSeatCount(next), 16);
@@ -64,13 +61,20 @@ contract PosCompactSixteenTest is PosLimitBase {
         _coolAll();
         _measureOutputOf(r);
         _coolAll();
-        g = gasleft();
+        uint256 g = gasleft();
         assertEq(vr.publish(r), VRC.PUB_PUBLISHED);
         emit log_named_uint("16 seats, cold VR.publish", g - gasleft());
         assertEq(vr.output(r).members.length, 16);
         assertEq(vr.health(), VRC.HEALTHY);
         vm.expectRevert(ElectionStorage.IndexFull.selector);
         this.joinExtra();
+    }
+
+    function _measureElection() private {
+        _coolAll();
+        uint256 g = gasleft();
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
+        emit log_named_uint("16 seats, V=20, cold VR.elect", g - gasleft());
     }
 
     function _measureOutputOf(bytes32 r) private {
