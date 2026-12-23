@@ -256,7 +256,7 @@ contract SelectionResumeTest is QualityBase {
     function test_refuseVotingLimitBeyondOneActionBudget() public {
         Input memory x = sample(16, 20, false);
         x.p.maxVotingStake = 16;
-        vm.expectRevert("voting stake exceeds four bond units");
+        vm.expectRevert(InvalidPolicy.selector);
         engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, true, 0, 0, 0, 0);
     }
 

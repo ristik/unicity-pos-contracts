@@ -49,10 +49,34 @@ and cancels a poor-service bid. Keep the counter and deadlines by stable
 identity. A fresh eligible application is required after both deadlines.
 Consume a readiness deferral on the next completed evaluation, including Hold.
 
+## Voting increments and page limits
+
+The fine policy uses a 10 UCT vote unit, a 100 UCT minimum bond and a 200 UCT
+voting ceiling. It applies only to this exact combination. Rank applicants by
+their full principal and try entry awards of 200, 150 and 100 UCT, starting at
+the largest backed level. Keep the cap flag if the award leaves whole units
+unused. The remaining stake can qualify for an increase in a later election.
+
+Routine first completes the roster changes and any proven reductions. It then
+tries the largest outstanding increment for all eligible healthy survivors,
+limiting each to its backed weight. Decrease the common increment one unit at
+a time until it passes. Then try one further unit per raiser in increasing ID
+order, even if no common step passed. Hold and emergency repair skip raises.
+Each trial and the final check use the existing continuity and service limits.
+
+An interrupted action starts over on a fresh page of 32 trials. This is why
+the earlier finite policies stop at four units. With the fine policy a
+departure takes at most 26 trials. Each of three entry levels can occur with
+or without a cap, with at most three, two or one awards respectively. Include
+removal alone and allow a second attempt with proven reductions in every case.
+The common step has its own action at bit 95 and takes at most 20 trials.
+Growth uses bits starting at 80 and cannot reach 95 under the turnover limit.
+Each individual increase uses its existing seat action.
+
 ## Reproduction
 
 Run from the contracts checkout with pinned submodules. The BFT checkout
-must contain commit `fa1c9977cebd02b7808c8e6211d339aa11da2205`.
+must contain commit `2918c780059aca95382d7efac5708745f9555228`.
 
 ```sh
 python3 script/quality-crosscheck.py ../bft-core --check
