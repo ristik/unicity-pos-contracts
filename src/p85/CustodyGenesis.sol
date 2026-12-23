@@ -366,7 +366,8 @@ contract CustodyGenesis is CustodyStorage {
             if (backing < minBond || backing < uint256(m.rawWeight) * bondUnit) {
                 revert InsufficientCoverage();
             }
-            _principal[assignmentID][m.id] = backing;
+            uint256 installed = assignmentPrincipal(lastAckedAssignment, m.id);
+            _principal[assignmentID][m.id] = backing < installed ? backing : installed;
             members[i].exposureDigest = keccak256(abi.encode(uint256(32), uint256(1), lot));
             _seats[assignmentID].push(_packSeat(m.id, handle, m.weight, m.rawWeight));
         }
@@ -401,7 +402,8 @@ contract CustodyGenesis is CustodyStorage {
             if (backing < minBond || backing < uint256(m.rawWeight) * bondUnit) {
                 revert InsufficientCoverage();
             }
-            _principal[assignmentID][m.id] = backing;
+            uint256 installed = assignmentPrincipal(lastAckedAssignment, m.id);
+            _principal[assignmentID][m.id] = backing < installed ? backing : installed;
             members[i].exposureDigest = keccak256(abi.encode(lots));
             a.exposureIDs
                 .push(

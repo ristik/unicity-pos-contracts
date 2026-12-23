@@ -15,16 +15,19 @@ import {VRCodec} from "../../../src/vr/VRCodec.sol";
 import {VRNativeCustody} from "../../../src/vr/VRNativeCustody.sol";
 import {OutputView, Registration} from "../../../src/vr/VRTypes.sol";
 import {ElectionStorage} from "../../../src/p85/ElectionPolicy.sol";
+import {GovernanceParams} from "../../../src/p85/GovernanceParams.sol";
 import {
     Delegation,
     DelegationRequest,
     ElectionParams,
+    Policy,
     Limits,
     RecordKind
 } from "../../../src/p85/P85Types.sol";
 
 abstract contract PosStandingFixture is PosBase {
     address internal standingFacet;
+    address[4] internal qualityFacets;
 
     function _genesisPeers(uint256 i, bool root) private pure returns (string memory) {
         if (root) {
@@ -63,6 +66,7 @@ abstract contract PosStandingFixture is PosBase {
 
     function _vrGenesis() internal override returns (ValidatorRegistry.Genesis memory g) {
         g = super._vrGenesis();
+        qualityFacets = g.qualityFacets;
         standingFacet = address(new VRStandingFacet());
         g.standingFacet = standingFacet;
         g.rootNetwork = _rootNetwork();
@@ -135,7 +139,7 @@ contract PosStandingTest is PosStandingFixture {
         assertLe(state.firstEligible, state.current, "exit keeps incumbent consent");
     }
 
-    function test_seatedStakeCannotIncrease() public {
+    function test_seatedMemberCannotOpenAnotherLot() public {
         vm.deal(vm.addr(ownerPk(0)), 100 * UCT);
         vm.prank(vm.addr(ownerPk(0)));
         vm.expectRevert(abi.encodeWithSignature("LotCapacity()"));
@@ -296,6 +300,12 @@ contract PosStandingCompactTest is PosStandingFixture {
         assertEq(a.removals, 1);
         assertEq(a.eligibleProgress, progress + 400);
         assertEq(a.eligibleTime, ucTime + 800);
+        _topUp(1, GENESIS_BOND, UCT);
+        (, Offer memory raised) = quality.qualityOffer(1);
+        assertEq(raised.principal, GENESIS_BOND + UCT);
+        assertFalse(raised.eligible);
+        assertEq(raised.eligibleProgress, a.eligibleProgress);
+        assertEq(raised.eligibleTime, a.eligibleTime);
         _advance(400, 800);
         (, a) = quality.qualityOffer(1);
         assertFalse(a.eligible);
@@ -407,8 +417,121 @@ contract PosStandingCompactTest is PosStandingFixture {
         assertEq(custody.generationLots(5, 1).length, 1);
     }
 
+    function _topUp(uint64 id, uint256 expected, uint256 amount) private {
+        (address owner,,,,,,,,) = custody.positions(id);
+        vm.deal(owner, amount);
+        vm.prank(owner);
+        custody.topUp{value: amount}(id, 1, expected);
+    }
+
+    function test_fullIndexTopUpRepricesAndRollsBackOnTie() public {
+        _fillIndex();
+        IQuality quality = IQuality(VR_ADDR);
+        (, Offer memory first) = quality.qualityOffer(17);
+        for (uint64 id = 17; id < 20; ++id) {
+            _topUp(id, 1_100 * UCT, 100 * UCT);
+        }
+        (, Offer memory raised) = quality.qualityOffer(17);
+        assertGt(raised.completeAt.counter, first.completeAt.counter);
+        assertNotEq(raised.lotsDigest, first.lotsDigest);
+        assertEq(raised.consentDigest, first.consentDigest);
+        _bondAndDelegate(16, 1_200 * UCT);
+        assertFalse(election.isIndexed(20));
+        uint256 before = address(custody).balance;
+        uint256 free = custody.totalFree();
+        (address owner,,,,,,,,) = custody.positions(20);
+        vm.deal(owner, 101 * UCT);
+        vm.prank(owner);
+        vm.expectRevert(abi.encodeWithSignature("IndexFull()"));
+        custody.topUp{value: 100 * UCT}(20, 1, 1_100 * UCT);
+        assertEq(address(custody).balance, before);
+        assertEq(custody.totalFree(), free);
+        assertEq(coverage(20), 1_100 * UCT);
+        assertFalse(election.isIndexed(20));
+        vm.cool(custody.IDENTITY_IMPL());
+        vm.cool(standingFacet);
+        for (uint256 i; i < qualityFacets.length; ++i) {
+            vm.cool(qualityFacets[i]);
+        }
+        _coolAll();
+        vm.prank(owner);
+        uint256 start = gasleft();
+        custody.topUp{value: 101 * UCT}(20, 1, 1_100 * UCT);
+        emit log_named_uint("top up and re-enter at 16 seats and 20 offers", start - gasleft());
+        assertTrue(election.isIndexed(20));
+        assertFalse(election.isIndexed(21), "latest tied minimum");
+        assertEq(election.liveCount(), 20);
+        assertEq(custody.totalFree(), free + 101 * UCT);
+        assertConserved();
+    }
+
+    function test_reservedApplicantKeepsItsPlaceAndFrozenBid() public {
+        for (uint256 i; i < 16; ++i) {
+            _bondAndDelegate(i, GENESIS_BOND);
+        }
+        bytes32 rid = _electFromStake();
+        IQuality quality = IQuality(VR_ADDR);
+        (, QualityResult memory r) = quality.qualityOutput(rid);
+        assertEq(r.primary[4].id, 5);
+        _topUp(5, GENESIS_BOND, UCT);
+        for (uint64 id = 6; id <= 20; ++id) {
+            _topUp(id, GENESIS_BOND, 2 * UCT);
+        }
+        _bondAndDelegate(16, GENESIS_BOND + 3 * UCT);
+        assertTrue(election.isIndexed(5));
+        assertFalse(election.isIndexed(20));
+        (, Offer memory a) = quality.qualityOffer(5);
+        assertEq(a.principal, GENESIS_BOND + UCT);
+        (, QualityResult memory frozen) = quality.qualityOutput(rid);
+        assertEq(keccak256(abi.encode(frozen)), keccak256(abi.encode(r)));
+        _ackNext(rid);
+        assertEq(custody.assignmentPrincipal(custody.lastAckedAssignment(), 5), GENESIS_BOND);
+    }
+
+    function test_oneWeiAboveInstalledDoesNotBlockScheduledNativeRepair() public {
+        // Use the governed minimum to exercise the exact one-wei difference.
+        GovernanceParams gov = factory.POLICY();
+        Policy memory p = gov.policy();
+        p.minTopUp = 1;
+        vm.startPrank(MULTISIG);
+        uint64 nonce = gov.queue(p, DEFAULT_REWARD_RATE, gov.currentPolicyHash(), gov.nextNonce());
+        vm.stopPrank();
+        _advance(2_000, 3_600);
+        gov.execute(nonce);
+        _queueBoundary(VRC.K_COMMITTEE_LIMITS, abi.encode(uint32(5), uint32(16), uint32(16)));
+        _ackNext(_electFromStake());
+        assertEq(vr.config().nMin, 5);
+        assertEq(vr.committee().length, 4);
+        _topUp(1, GENESIS_BOND, 1);
+        assertEq(coverage(1), GENESIS_BOND + 1);
+        bytes32 installed = custody.lastAckedAssignment();
+        uint64 fee = _queueBoundary(
+            VRC.K_FEE_PARAMS, abi.encode(uint64(2_000_000), uint64(8), address(0xFEE))
+        );
+        vm.etch(ADAPTER, hex"60006000fd");
+        _vrElect(ORIGIN);
+        assertEq(vr.health(), VRC.FAULTED);
+        _advance(200, 400);
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
+        bytes32 rid = _checkNativeReservation(installed, 4);
+        assertEq(vr.output(rid).changes[0], fee);
+        (, QualityResult memory r) = IQuality(VR_ADDR).qualityOutput(rid);
+        assertEq(r.primary[0].principal, GENESIS_BOND);
+        assertEq(r.primary[0].weight, r.recovery[0].weight);
+        _advance(10, 10);
+        pushRecord(RecordKind.Ack, ackData(rid, 150 + progress, 160 + progress, 161 + progress));
+        _boundaryRecord(rid, false);
+        _applyHookPrefix();
+        _checkResolved(rid);
+        assertEq(vr.health(), VRC.FAULTED);
+        assertEq(vr.change(fee).state, VRC.CH_ACTIVE);
+        assertEq(custody.assignmentPrincipal(custody.lastAckedAssignment(), 1), GENESIS_BOND);
+        assertEq(vr.pendingChanges().length, 0);
+    }
+
     function test_coldStandingElectionWithSixteenSeatsAndFullIndex() public {
         _fillIndex();
+        _topUp(1, GENESIS_BOND, UCT);
         _advance(300, 500);
         _coolAll();
         vm.cool(standingFacet);

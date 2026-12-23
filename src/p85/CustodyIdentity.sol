@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
 
-import {Position} from "./P85Types.sol";
+import {Policy, Position} from "./P85Types.sol";
+import {IEvidence, IPolicySource} from "./IP85.sol";
 import {CustodyStorage} from "./CustodyStorage.sol";
 import {KeyLib} from "./KeyLib.sol";
 import {IQuality} from "../vr/Quality.sol";
@@ -71,6 +72,37 @@ contract CustodyIdentity is CustodyStorage {
             retirementRequested: false
         });
         emit Registered(id, msg.sender, keyHash, withdrawal);
+    }
+
+    /// @notice Increase one bond without changing existing assignments or release gates.
+    function topUp(uint64 id, uint64 generation, uint256 expectedRemainingPrincipal)
+        external
+        payable
+    {
+        if (!initialized) revert NotInitialized();
+        Position storage p = _owned(id);
+        if (generation != p.generation) revert StaleGeneration();
+        if (p.retirementRequested) revert GenerationClosing();
+        if (p.openLots == 0) revert NoOpenLots();
+        if (p.lotCount != 1) revert LotCapacity();
+        if (IEvidence(evidence).excluded(id)) revert IdentityExcluded();
+        Lot storage l = _lots[_generationLots[id][generation][0]];
+        if (l.remaining != expectedRemainingPrincipal) revert StalePrincipal();
+        if (msg.value == 0) revert ZeroValue();
+        Policy memory terms = IPolicySource(policySource).policy();
+        if (msg.value < terms.minTopUp) revert TopUpTooSmall();
+        if (msg.value > type(uint128).max - l.initial) revert AmountTooLarge();
+        // forge-lint: disable-next-line(unsafe-typecast)
+        uint128 amount = uint128(msg.value);
+        l.initial += amount;
+        l.remaining += amount;
+        _addCategory(l.category, amount);
+        if (terms.lifetimeCapBps > l.capBps) l.capBps = terms.lifetimeCapBps;
+        if (terms.holdRetirement > l.holdRetirement) l.holdRetirement = terms.holdRetirement;
+        if (terms.timeFloor > l.timeFloor) l.timeFloor = terms.timeFloor;
+
+        if (deploymentDomain != address(this)) IQuality(deploymentDomain).refreshOffer(id);
+        emit ToppedUp(id, generation, msg.sender, amount);
     }
 
     /// @notice Stage a future root key; it activates only with committed membership.

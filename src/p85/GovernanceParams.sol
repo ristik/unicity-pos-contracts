@@ -6,7 +6,7 @@ import {IPolicySource, IRootRecords, IGovernance, GovernanceSnapshot} from "./IP
 import {PolicyBounds} from "./PolicyBounds.sol";
 
 /// @title GovernanceParams
-/// @notice The policy source of a governed deployment (T8 #47 / P7 #54, briefs/t8-p7-design.md): the ten economic and protection policy
+/// @notice The policy source of a governed deployment (T8 #47 / P7 #54, briefs/t8-p7-design.md): the economic and protection policy
 /// fields plus the operator reward rate, changed prospectively and only through one pending proposal.
 ///
 /// A fixed development authority queues a complete proposed snapshot. After BOTH captured delays (progress rounds and UC seconds) anyone

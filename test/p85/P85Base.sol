@@ -97,7 +97,8 @@ abstract contract P85Base is Test {
             holdNormal: 2_000,
             holdSuffix: 2_000,
             holdRetirement: 2_000,
-            timeFloor: 3_600
+            timeFloor: 3_600,
+            minTopUp: 1 ether
         });
     }
 

@@ -41,10 +41,6 @@ import {Limits} from "../p85/quality/Limits.sol";
 
 import {QualityRoster} from "./QualityRoster.sol";
 
-interface IFrozenStake {
-    function assignmentPrincipal(bytes32 assignment, uint64 id) external view returns (uint256);
-}
-
 contract QualityHistoryFacet is VRShared {
     error IndexFull();
 
@@ -177,7 +173,7 @@ contract QualityHistoryFacet is VRShared {
             Member memory m = ms[i];
             uint256 principal = s.custody == address(0)
                 ? 0
-                : IFrozenStake(s.custody).assignmentPrincipal(assignment, m.id);
+                : IStakeCustody(s.custody).assignmentPrincipal(assignment, m.id);
             r.primary[i] = Seat(
                 m.id,
                 m.generation,

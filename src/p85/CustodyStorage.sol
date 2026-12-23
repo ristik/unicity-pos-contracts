@@ -88,6 +88,8 @@ abstract contract CustodyStorage is ReentrancyGuard {
     error ZeroAddress();
     error ZeroValue();
     error AmountTooLarge();
+    error TopUpTooSmall();
+    error StalePrincipal();
     error GenerationClosing();
     error LotCapacity();
     error NoOpenLots();
@@ -156,6 +158,9 @@ abstract contract CustodyStorage is ReentrancyGuard {
         uint64 indexed id, address indexed owner, bytes32 rootKeyHash, address withdrawal
     );
     event Bonded(uint64 indexed id, uint64 generation, uint256 indexed lotID, uint256 amount);
+    event ToppedUp(
+        uint64 indexed id, uint64 indexed generation, address indexed payer, uint256 amount
+    );
     event RolesProposed(uint64 indexed id, address owner, address withdrawal, uint64 nonce);
     event RolesAccepted(uint64 indexed id, address owner, address withdrawal, uint64 nonce);
     /// @dev The generic holder event (design 3.9.2): both words are topics, which is what the generic `posretire` scan reads.
@@ -189,7 +194,7 @@ abstract contract CustodyStorage is ReentrancyGuard {
     struct Lot {
         uint64 id;
         uint64 generation;
-        uint128 initial;
+        uint128 initial; // cumulative deposits, including top-ups
         uint128 remaining;
         uint128 penalized;
         uint8 category;

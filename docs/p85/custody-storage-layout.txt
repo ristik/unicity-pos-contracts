@@ -49,3 +49,5 @@ _slateState slot=45 offset=0 bytes=32
 termAnchors slot=46 offset=0 bytes=32
 _principal slot=47 offset=0 bytes=32
 _principalSource slot=48 offset=0 bytes=32
+carriedExclusion slot=49 offset=0 bytes=32
+pendingPrimary slot=50 offset=0 bytes=32

@@ -119,7 +119,8 @@ contract P85Genesis is Script {
                 holdNormal: 2_000,
                 holdSuffix: 2_000,
                 holdRetirement: 2_000,
-                timeFloor: timeFloor
+                timeFloor: timeFloor,
+                minTopUp: 1 ether
             }),
             reportWindow: reportWindow,
             settlementMargin: settlementMargin,

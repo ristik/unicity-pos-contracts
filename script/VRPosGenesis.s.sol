@@ -276,7 +276,8 @@ contract VRPosGenesis is VRGenesis {
             holdNormal: 2_000,
             holdSuffix: 2_000,
             holdRetirement: 2_000,
-            timeFloor: timeFloor
+            timeFloor: timeFloor,
+            minTopUp: 1 ether
         });
         c.rewardRate = uint128(vm.parseJsonUint(json, ".pos.rewardRate"));
         c.governanceAuthority = multisig;

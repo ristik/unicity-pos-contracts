@@ -22,6 +22,7 @@ contract FixedPolicy is IPolicySource {
     uint64 internal immutable HOLD_SUFFIX;
     uint64 internal immutable HOLD_RETIREMENT;
     uint64 internal immutable TIME_FLOOR;
+    uint128 internal immutable MIN_TOP_UP;
     /// @notice The post-term report window and its settlement margin (UC seconds, deployment immutables, IPolicySource).
     uint64 public immutable reportWindow;
     uint64 public immutable settlementMargin;
@@ -40,6 +41,7 @@ contract FixedPolicy is IPolicySource {
         HOLD_SUFFIX = p.holdSuffix;
         HOLD_RETIREMENT = p.holdRetirement;
         TIME_FLOOR = p.timeFloor;
+        MIN_TOP_UP = p.minTopUp;
     }
 
     function currentPolicyID() external pure returns (uint32) {
@@ -66,7 +68,8 @@ contract FixedPolicy is IPolicySource {
             holdNormal: HOLD_NORMAL,
             holdSuffix: HOLD_SUFFIX,
             holdRetirement: HOLD_RETIREMENT,
-            timeFloor: TIME_FLOOR
+            timeFloor: TIME_FLOOR,
+            minTopUp: MIN_TOP_UP
         });
     }
 }
