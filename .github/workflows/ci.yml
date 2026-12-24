@@ -1,13 +1,20 @@
 name: ci
 
-# Mirrors bft-core's F1 decision: checks run and are visible on every push and PR, and merging
+# Mirrors bft-core's F1 decision: checks run and are visible on every PR and on main, and merging
 # stays a human decision — no branch protection, no required-check rules.
 on:
   push:
+    branches: [main]
   pull_request:
 
+# A new push to a PR cancels its older run. Every main commit gets its own group and runs to the end.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  build-and-test:
+  # Formatting, generated sources, pinned hashes and shared files. No full build.
+  checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,18 +34,6 @@ jobs:
         run: bash script/nb2/build-artifacts.sh --check
       - name: ERC20 issuer template artifact is current
         run: bash script/erc20-issuer/build-artifacts.sh --check
-      - name: VR suite against the PoS-capable build
-        run: VR_BUILD=pos forge test --match-path "test/vr/*" --no-match-path "test/vr/pos/*"
-      - name: forge build
-        run: forge build --sizes
-      - name: SealRegistry artifact is current
-        run: |
-          bash script/seal-registry-artifact.sh
-          git diff --exit-code artifacts/
-      - name: P85 interface manifest is current
-        run: |
-          bash script/p85-interface-manifest.sh
-          git diff --exit-code artifacts/p85-pr2-interface.json
       - name: The forge-shaped evidence corpus is the conversion of bft-core's verbatim one
         run: |
           python3 script/evidence-corpus-convert.py test/p85/fixtures/evidence-digest-corpus-go-v1.json test/p85/fixtures/evidence-digest-corpus-v1.json
@@ -68,16 +63,65 @@ jobs:
           git -C "$RUNNER_TEMP/bft-core" checkout --quiet FETCH_HEAD
           test "$(git -C "$RUNNER_TEMP/bft-core" rev-parse HEAD)" = "$commit"
           python3 "$RUNNER_TEMP/bft-core/xrepo/check.py" --bft-core "$RUNNER_TEMP/bft-core" --contracts .
+
+  # The full build and the committed artifacts. The SealRegistry step runs first: it builds everything from scratch (--force),
+  # and the two steps after it reuse that build.
+  artifacts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          # Pinned: the registry's runtime bytecode and code hash are protocol surface.
+          version: v1.8.1
+      - name: SealRegistry artifact is current
+        run: |
+          bash script/seal-registry-artifact.sh
+          git diff --exit-code artifacts/
+      - name: forge build
+        run: forge build --sizes
+      - name: P85 interface manifest is current
+        run: |
+          bash script/p85-interface-manifest.sh
+          git diff --exit-code artifacts/p85-pr2-interface.json
+
+  # Every forge test, in the normal and the PoS-capable VR build, which share one compilation.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          # Pinned: the registry's runtime bytecode and code hash are protocol surface.
+          version: v1.8.1
       - name: Stage signed NB2 v1.1 vectors
         run: |
+          git init --quiet "$RUNNER_TEMP/bft-core"
           git -C "$RUNNER_TEMP/bft-core" fetch --quiet --depth 1 https://github.com/ristik/bft-core.git 8c1b6ca9ff18648f98f3df588e70d70285e6adc6
           bash script/nb2/stage-flat-vectors.sh "$RUNNER_TEMP/bft-core"
+      - name: VR suite against the PoS-capable build
+        run: VR_BUILD=pos forge test --match-path "test/vr/*" --no-match-path "test/vr/pos/*"
+      - name: Compile the rest of the tree
+        # Its own step, so the time limit of the next one covers the test run and not the compilation.
+        run: forge build
       - name: forge test
-        # Normally 6-9 min. Three runs stalled until the job limit with "The hosted runner lost communication with the
-        # server"; the suite peaks near 400 MB, so the likely cause is forge holding all four vCPUs and starving the
-        # runner agent. Leave it a core and lower forge's priority. The step limit keeps the log if a stall recurs.
+        # Normally 6-9 min. No -vvv on the full run: with it forge peaks at 17.2 GB (0.4 GB without), more than the hosted
+        # runner's 16 GB, and the job dies with "The hosted runner lost communication with the server". When tests fail,
+        # only those run again with -vvv for their traces, and the step stays red. --threads 3 and nice leave the runner
+        # agent a core. The step limit keeps the log if a stall recurs.
         timeout-minutes: 20
-        run: nice -n 10 forge test --threads 3 --no-match-path "test/p85/PublicationFixture.t.sol" -vvv
+        run: |
+          rm -f cache/test-failures
+          if ! nice -n 10 forge test --threads 3 --no-match-path "test/p85/PublicationFixture.t.sol"; then
+            if [ -s cache/test-failures ]; then
+              nice -n 10 forge test --threads 3 --no-match-path "test/p85/PublicationFixture.t.sol" --rerun -vvv || true
+            fi
+            exit 1
+          fi
       - name: The P85 publication fixture matches its focused build
         # The fixture commits to the deployed test graph's bytecode. Use the same compiler inputs
         # for regeneration and replay, with a cache separate from the full build.
@@ -117,3 +161,16 @@ jobs:
         # VR_STANDING=1 without VR_BUILD=pos: the PoA build with a standing custody (the PoA -> hybrid -> PoS path). The native
         # scenarios only (no fixture): the custody is called with its whole CAP_ELECT and the repair still publishes.
         run: VR_STANDING=1 forge test --match-contract VRHookStateTest --match-test "test_standingNative"
+
+  # Keeps the check name `build-and-test`: green only if all three jobs above succeeded.
+  build-and-test:
+    needs: [checks, artifacts, test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          test "$RESULTS" = "success success success"
