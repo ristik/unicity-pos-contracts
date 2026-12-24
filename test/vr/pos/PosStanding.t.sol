@@ -278,6 +278,7 @@ contract PosStandingCompactTest is PosStandingFixture {
             4,
             32,
             8,
+            0,
             new QualityRow[](4)
         );
         for (uint256 i; i < 4; ++i) {

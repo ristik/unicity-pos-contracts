@@ -668,7 +668,7 @@ contract QualitySelectionEngine {
     ) external pure returns (Decision memory result, uint256 trials) {
         if (
             proven & ~q.excluded != 0 || rebound & ~changed != 0
-                || uint256(changed) >> old.length != 0 || msg.data.length > 4 + 757 * 32
+                || uint256(changed) >> old.length != 0 || msg.data.length > 4 + 758 * 32
                 || old.length > 16 || q.offers.length > 20 || q.removals.length > 4
                 || e.rows.length > 16
         ) revert InvalidSnapshot();
