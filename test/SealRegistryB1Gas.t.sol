@@ -220,14 +220,18 @@ contract SealRegistryB1GasModelTest is Test, CancunPrices {
 /// SealRegistryB1GasModelTest. Then
 ///   history  = the exact price of every write to a history slot (these are what the rectangle covers);
 ///   rest     = gross gas - history  (SLOADs, operational writes, finalize and all other work stay in rest);
-///   rest*    = rest with every operational write re-priced at the 22100 worst case (28 writes at most).
+///   rest*    = rest with every operational write re-priced at the 22100 worst case (30 writes at most, and 2 more per imported epoch).
+/// The words of the block-hash history (BlockHistory.sol) are operational here. Every fixture starts at its dearest append, 2^31 - 1
+/// leaves with every frontier word cold: 31 of them are read and hashed and the 32nd is a cold set.
 /// The test asserts a 1.5x margin over rest* for each fixture. The affine allowance is fitted to these measurements, not an instruction-level
 /// proof. Node ID variants: 0 members differ in word 0; 1 all share a 96-byte prefix and differ in word 3; 2 all-zero IDs of increasing length.
 /// Gas under forge's test EVM is a measurement of this runtime, not a claim about the final client: the ureth system-integration PR re-measures.
 abstract contract SealRegistryB1GasBase is SealRegistryB1Helpers, CancunPrices {
     uint256 internal constant WORD_SSTORE_MAX = 22_100;
-    /// open (acknowledgement path) writes at most 26 operational words, finalize 2.
-    uint256 internal constant OPERATIONAL_WRITES_MAX = 28;
+    /// open (acknowledgement path) writes at most 28 operational words, two of them the block-hash history's; finalize 2.
+    uint256 internal constant OPERATIONAL_WRITES_MAX = 30;
+    /// The history root and count stored under each imported epoch.
+    uint256 internal constant RECORD_WRITES_PER_EPOCH = 2;
     uint64 internal constant ORIGIN0 = 1000;
     uint256 internal constant ENTRY_WORDS_MAX = 11 + 8 * 16;
 
@@ -274,6 +278,16 @@ abstract contract SealRegistryB1GasBase is SealRegistryB1Helpers, CancunPrices {
             isOperational[fixedSlot(names[i])] = true;
         }
         isOperational[fixedSlot("transition.successorTR")] = true;
+        isOperational[fixedSlot("history.count")] = true;
+        vm.store(A_SR, fixedSlot("history.count"), bytes32(uint256(2 ** 31 - 1)));
+        for (uint256 h = 0; h < 32; h++) {
+            isOperational[branchSlotOf(h)] = true;
+            if (h < 31) vm.store(A_SR, branchSlotOf(h), keccak256(abi.encode("full subtree", h)));
+        }
+        for (uint256 e = 0; e < TRACK_EPOCHS; e++) {
+            isOperational[historyEpochSlot(e, 0)] = true;
+            isOperational[historyEpochSlot(e, 1)] = true;
+        }
     }
 
     // ---------------------------------------------------------------- fixtures
@@ -414,12 +428,16 @@ abstract contract SealRegistryB1GasBase is SealRegistryB1Helpers, CancunPrices {
     }
 
     /// @dev Everything in the call except the history writes, with every operational write re-priced at its 22100 worst case.
-    function restWorst(Tally memory t) internal pure returns (uint256) {
-        return t.gross - t.histCharge - t.opCharge + WORD_SSTORE_MAX * OPERATIONAL_WRITES_MAX;
+    function restWorst(Tally memory t, uint256 b) internal pure returns (uint256) {
+        return t.gross - t.histCharge - t.opCharge + WORD_SSTORE_MAX * operationalWrites(b);
+    }
+
+    function operationalWrites(uint256 b) internal pure returns (uint256) {
+        return OPERATIONAL_WRITES_MAX + RECORD_WRITES_PER_EPOCH * b;
     }
 
     function check(string memory name, uint256 b, uint8 variant, Tally memory t) internal {
-        uint256 rest = restWorst(t);
+        uint256 rest = restWorst(t, b);
         emit log_named_string("fixture", name);
         emit log_named_uint("  B (epochs imported)", b);
         emit log_named_uint("  nodeID variant", variant);
@@ -438,7 +456,7 @@ abstract contract SealRegistryB1GasBase is SealRegistryB1Helpers, CancunPrices {
         );
         assertLe(t.maxWrite, WORD_SSTORE_MAX, "no history write above 22100");
         assertLe(t.histCharge, allowance(b), "history SSTOREs within the rectangle");
-        assertLe(t.opWrites, OPERATIONAL_WRITES_MAX, "operational writes within 28");
+        assertLe(t.opWrites, operationalWrites(b), "operational writes within 30 + 2B");
         // Preserve the stated 1.5x safety factor, not just coverage of the measured remainder.
         assertLe((3 * rest + 1) / 2, builder.gRestBound(b), "rest* has 1.5x margin for B");
         assertLe(t.gross, allowance(b) + builder.gRestBound(b), "gross within the envelope");

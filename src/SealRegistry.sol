@@ -27,6 +27,7 @@ import {
     OriginAtOrAfterEnd,
     ImportedUsableMismatch
 } from "./B1Layout.sol";
+import {BlockHistory} from "./BlockHistory.sol";
 
 import {IRootRecords, ISealHistory, SealEpoch} from "./p85/IP85.sol";
 import {RootRecord, RecordKind} from "./p85/P85Types.sol";
@@ -49,8 +50,12 @@ import {RootRecord, RecordKind} from "./p85/P85Types.sol";
 /// immutable config.shardConfHash). The old config slot remains immutable after genesis.
 ///
 /// Compiler (foundry.toml): solc 0.8.37 with the IR pipeline for the expanded static open projection.
-/// The only inline assembly is the sload and sstore in _load and _store,
+/// The inline assembly in this file is the sload and sstore in _load and _store,
 /// which read and write whole words at constant keys and touch no memory.
+///
+/// Block history (bft-core docs/design/nb2-fresh-seals-block-history.md, section 3): open appends the
+/// parent's block hash to a Merkle tree (BlockHistory.sol) and stores root and count under every
+/// epoch it installs, so a receipt can be proven against the chain's own past without a certificate.
 ///
 /// What this contract enforces is local: the caller (O1, F1), its own state machine (O2 to O5, F2,
 /// F3) and bounded invariants on its arguments (O6 to O10). It cannot enforce, and does not claim,
@@ -235,7 +240,9 @@ contract SealRegistry is IRootRecords, ISealHistory {
 
     /// @notice The privileged open step (§6.1, §6.2). Arguments are the projection of the verified
     /// rootInput; the contract checks only what §6.2 lists. The ABI decoder refuses any uint64 or bool
-    /// word outside its type's range before this body runs.
+    /// word outside its type's range before this body runs. `parentHash` is the hash of the parent
+    /// block, the value the executing node requires the header's parent hash to equal; the contract
+    /// checks only that it isn't zero.
     function open(
         uint64 n,
         uint64 rootRound,
@@ -261,13 +268,15 @@ contract SealRegistry is IRootRecords, ISealHistory {
         bytes32 successorTR,
         bytes32 activeConfHash,
         AssignmentProjection calldata assignment,
-        B1Update calldata update
+        B1Update calldata update,
+        bytes32 parentHash
     ) external {
         if (msg.sender != A_SYS) revert NotSystemCaller(); // O1
         if (_load(B1Layout.F_INITIALIZED) != 1 || _load(SLOT_GENESIS_COMMITMENT) == 0) {
             revert NotInitialized(); // O2
         }
         if (_load(SLOT_PHASE) != PHASE_FINALIZED) revert PreviousNotFinalized(); // O3
+        BlockHistory.append(parentHash);
         if (n <= _load(SLOT_ROUND_AUTHORIZED)) revert RoundNotAhead(); // O4
         // `config.shardConfHash` is the immutable genesis identity. The active assignment hash is
         // separately checked below and changes only on a privileged acknowledgement.
@@ -340,6 +349,9 @@ contract SealRegistry is IRootRecords, ISealHistory {
         // B1: prune expired intervals, close the former tip and insert the new live ones. Any error
         // above or below reverts the whole call, so no partial deletion or insertion is published.
         _applyB1(update, rootRound, rootEpoch);
+        // The new epochs are consecutive and end at the origin's epoch.
+        uint256 installed = update.newEntries.length;
+        if (installed != 0) BlockHistory.record(rootEpoch + 1 - installed, rootEpoch);
 
         // §6.2 effects, in order.
         _store(SLOT_ORIGIN_ROOT_EPOCH, rootEpoch);
@@ -622,6 +634,27 @@ contract SealRegistry is IRootRecords, ISealHistory {
         );
         // forge-lint: disable-next-line(unsafe-typecast)
         weight = uint64(_load(B1Layout.memberSlot(epoch, index, 7)));
+    }
+
+    /// @notice The block-history root and leaf count stored when `epoch` was installed. A zero count means there is no record (the
+    /// genesis epoch has none). The record covers every block before the one that installed the epoch.
+    function historyOf(uint64 epoch) external view returns (bytes32 root, uint64 count) {
+        uint256 c;
+        (root, c) = BlockHistory.recordOf(epoch);
+        // forge-lint: disable-next-line(unsafe-typecast)
+        count = uint64(c);
+    }
+
+    /// @notice Whether block `number` of this chain has the hash `blockHash`, proven by its path under the record of `epoch`.
+    /// `siblings[h]` is the sibling at height h. False without a record or for a block at or above its count; never reverts.
+    function blockInHistory(
+        uint64 epoch,
+        uint64 number,
+        bytes32 blockHash,
+        bytes32[32] calldata siblings
+    ) external view returns (bool) {
+        (bytes32 root, uint256 count) = BlockHistory.recordOf(epoch);
+        return BlockHistory.contains(root, count, number, blockHash, siblings);
     }
 
     /// @notice Reproducible, domain-separated hash for the acknowledgement projection carried in
