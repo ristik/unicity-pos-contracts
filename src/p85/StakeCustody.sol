@@ -182,6 +182,11 @@ contract StakeCustody is CustodyStorage {
         emit Bonded(id, p.generation, lotID, msg.value);
     }
 
+    /// @notice Increase the current bond, guarded by generation and expected remaining principal.
+    function topUp(uint64, uint64, uint256) external payable {
+        _identity();
+    }
+
     /// @notice Stage a root key through the fixed implementation until committed membership activates it.
     function proposeRootKey(uint64, bytes calldata, bytes calldata) external {
         _identity();

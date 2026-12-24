@@ -97,7 +97,8 @@ abstract contract P85Base is Test {
             holdNormal: 2_000,
             holdSuffix: 2_000,
             holdRetirement: 2_000,
-            timeFloor: 3_600
+            timeFloor: 3_600,
+            minTopUp: 1 ether
         });
     }
 
@@ -136,6 +137,10 @@ abstract contract P85Base is Test {
     /// @dev The compressed root key of genesis identity i; a test with Go-signed votes returns the signing key of its corpus.
     function _rootKey(uint256 i) internal virtual returns (bytes memory) {
         return compressed(rootPk(i));
+    }
+
+    function _bondUnit() internal pure virtual returns (uint128) {
+        return uint128(100 * UCT);
     }
 
     function _minimumBond() internal pure virtual returns (uint128) {
@@ -200,7 +205,7 @@ abstract contract P85Base is Test {
             rootGenesis: _rootGenesis(),
             roots: _recordSource(),
             treasury: treasury,
-            bondUnit: uint128(100 * UCT),
+            bondUnit: _bondUnit(),
             minBond: _minimumBond(),
             limits: _manifestLimits(),
             genesis: GenesisAssignment({

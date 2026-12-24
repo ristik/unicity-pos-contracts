@@ -5,8 +5,8 @@ pragma solidity 0.8.37;
 /// assignment (penalty, evidence windows, holds). DEV-DEFAULT values, design v5 section 6.
 /// Round-valued fields count canonical ordinary progress; `timeFloor` counts UC seconds.
 struct Policy {
-    uint16 penaltyBps; // objective offence penalty, basis points of exposed initial principal
-    uint16 lifetimeCapBps; // aggregate per-lot lifetime penalty cap, basis points of initial
+    uint16 penaltyBps; // objective offence penalty, basis points of frozen assignment principal
+    uint16 lifetimeCapBps; // aggregate per-lot lifetime penalty cap, basis points of cumulative deposits
     uint16 bountyBps; // reporter share of the actual penalty
     uint128 bountyCap; // per-case bounty ceiling in base units
     uint64 evidenceWindow; // ordinary evidence window
@@ -15,6 +15,7 @@ struct Policy {
     uint64 holdSuffix; // round hold after the liability anchor, suffix-capable
     uint64 holdRetirement; // round hold after the imported retirement anchor
     uint64 timeFloor; // UC seconds after closure or retirement
+    uint128 minTopUp; // minimum increase in base units
 }
 
 /// @notice Fixed resource ceilings of the development profile (design v5 section 6).

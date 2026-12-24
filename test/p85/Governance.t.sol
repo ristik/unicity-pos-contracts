@@ -53,7 +53,8 @@ contract GovernanceTest is ReservationFlow {
             holdNormal: 1_500,
             holdSuffix: 1_600,
             holdRetirement: 1_700,
-            timeFloor: 7_200
+            timeFloor: 7_200,
+            minTopUp: 1 ether
         });
     }
 

@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {Script} from "forge-std/Script.sol";
+import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {MockRootRecords} from "../test/p85/MockRootRecords.sol";
 import {PosFactory} from "../src/p85/PosFactory.sol";
 import {P85ReportProfile} from "./P85ReportProfile.sol";
@@ -84,8 +85,12 @@ contract P85Genesis is Script {
             rootGenesis: vm.envBytes32("P85_ROOT_GENESIS"),
             roots: vm.envAddress("P85_ROOTS"),
             treasury: vm.envAddress("P85_TREASURY"),
-            bondUnit: uint128(vm.parseJsonUint(json, ".bondUnit")),
-            minBond: uint128(vm.parseJsonUint(json, ".bondUnit")),
+            bondUnit: SafeCast.toUint128(vm.parseJsonUint(json, ".bondUnit")),
+            minBond: SafeCast.toUint128(
+                vm.parseJsonUint(
+                    json, vm.keyExistsJson(json, ".minBond") ? ".minBond" : ".bondUnit"
+                )
+            ),
             limits: Limits({
                 vMax: uint32(vm.envUint("P85_V_MAX")),
                 lMax: uint32(vm.envUint("P85_L_MAX")),
@@ -119,7 +124,10 @@ contract P85Genesis is Script {
                 holdNormal: 2_000,
                 holdSuffix: 2_000,
                 holdRetirement: 2_000,
-                timeFloor: timeFloor
+                timeFloor: timeFloor,
+                minTopUp: vm.keyExistsJson(json, ".minTopUp")
+                    ? SafeCast.toUint128(vm.parseJsonUint(json, ".minTopUp"))
+                    : 1 ether
             }),
             reportWindow: reportWindow,
             settlementMargin: settlementMargin,

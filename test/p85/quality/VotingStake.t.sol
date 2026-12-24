@@ -9,6 +9,39 @@ contract VotingStakeTest is QualityBase {
         x.gate.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), x.p));
     }
 
+    function test_singleRaiseFromOneUnitAtEveryCommitteeSize() public view {
+        for (uint256 n = 4; n <= 16; ++n) {
+            Input memory x = _roster(n, n);
+            x.q.offers[0].principal = 2;
+            Decision memory d = choose(x);
+            bool promoted = n == 9 || n == 12 || n == 15;
+            if (promoted) {
+                assertEq(d.primary.length, n);
+                assertEq(d.primary[0].weight, 2);
+            } else {
+                assertEq(uint8(d.reason), uint8(Reason.NoChange));
+            }
+        }
+    }
+
+    function test_raiseWaitsInHoldAndEmergencyRepair() public view {
+        Input memory x = _roster(4, 4);
+        x.q.offers[0].principal = 2;
+        x.e.rows[0].evmSuccesses = x.e.rows[1].evmSuccesses = 4;
+        Decision memory d = choose(x);
+        assertEq(uint8(d.mode), uint8(Mode.Hold));
+        assertEq(d.primary.length, 0);
+
+        x = _roster(5, 6);
+        x.q.offers[0].principal = 2;
+        x.e.rows[3] = QualityRow(0, 0, 1, 0, 1, 0, 0, 0, 6, 0);
+        x.e.collectorWeight--;
+        d = choose(x);
+        assertEq(uint8(d.mode), uint8(Mode.EmergencyRepair));
+        assertEq(d.primary[0].offerIndex, 0);
+        assertEq(d.primary[0].weight, 1);
+    }
+
     function test_provenCarryThenDeparture() public view {
         Input memory x = _roster(6, 7);
         for (uint256 i = 0; i < 2; ++i) {

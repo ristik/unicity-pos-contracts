@@ -2,6 +2,7 @@
 pragma solidity 0.8.37;
 
 import {VRGenesis} from "./VRGenesis.s.sol";
+import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {ValidatorRegistry} from "../src/vr/ValidatorRegistry.sol";
 import {PosElectionAdapter, IPosCustody} from "../src/vr/pos/PosElectionAdapter.sol";
 import {VRC} from "../src/vr/VRConstants.sol";
@@ -35,7 +36,8 @@ import {
 /// `pos` object: `bondUnit` (decimal base units of one weight unit; governed identities supply full decimal principal), `treasury`, `rootNetwork`,
 /// `rootGenesis` (the root consensus identity the Evidence module verifies votes under), `assignmentId` (the genesis assignment id of the
 /// FULL shard configuration, which the roots close), `rewardFunding`, `rewardRate` (decimal base units), `cadenceRounds`, `cadenceSeconds`,
-/// and `genesisUcTime` from the B1 profile (Unix seconds).
+/// and `genesisUcTime` from the B1 profile (Unix seconds). The optional `minBond` and `minTopUp`
+/// are decimal base units. Older plans default to one bond unit and 1 UCT respectively.
 contract VRPosGenesis is VRGenesis {
     uint32 internal constant MAX_COMMITTEE = 16;
     uint32 internal constant MAX_POOL = 20;
@@ -59,7 +61,7 @@ contract VRPosGenesis is VRGenesis {
         ValidatorRegistry.Genesis memory g = _genesis(json);
         require(g.rMax <= 4, "VR PoS genesis: custody's reference ceiling");
         // The measured deployment limit of the prototype (test/vr/pos/PosLimit.t.sol; astra's ruling and the coordinator's
-        // decision): the PoS-capable VR build's caps (CAP_ELECT 10 M, CAP_OUTPUT 1.5 M, CAP_RECORD 2.5 M) carry the P85 election, outputOf and
+        // decision): the PoS-capable VR build's caps (CAP_ELECT 16 M, CAP_OUTPUT 1.5 M, CAP_RECORD 2.5 M) carry the P85 election, outputOf and
         // The bounded compact profile is selected with a live index above the legacy ceiling.
         require(
             g.nMax <= 5 || g.vMax > 8, "VR PoS genesis: large committee requires compact custody"
@@ -243,9 +245,11 @@ contract VRPosGenesis is VRGenesis {
         c.rootGenesis = vm.parseJsonBytes32(json, ".pos.rootGenesis");
         c.roots = VRC.SEAL_REGISTRY;
         c.treasury = vm.parseJsonAddress(json, ".pos.treasury");
-        uint128 unit = uint128(vm.parseJsonUint(json, ".pos.bondUnit"));
+        uint128 unit = SafeCast.toUint128(vm.parseJsonUint(json, ".pos.bondUnit"));
         c.bondUnit = unit;
-        c.minBond = unit;
+        c.minBond = vm.keyExistsJson(json, ".pos.minBond")
+            ? SafeCast.toUint128(vm.parseJsonUint(json, ".pos.minBond"))
+            : unit;
         c.limits = Limits({vMax: g.vMax, lMax: g.lMax, rMax: g.rMax, maxBatch: g.maxBatch});
         c.genesis = GenesisAssignment({
             assignmentID: vm.parseJsonBytes32(json, ".pos.assignmentId"),
@@ -276,7 +280,10 @@ contract VRPosGenesis is VRGenesis {
             holdNormal: 2_000,
             holdSuffix: 2_000,
             holdRetirement: 2_000,
-            timeFloor: timeFloor
+            timeFloor: timeFloor,
+            minTopUp: vm.keyExistsJson(json, ".pos.minTopUp")
+                ? SafeCast.toUint128(vm.parseJsonUint(json, ".pos.minTopUp"))
+                : 1 ether
         });
         c.rewardRate = uint128(vm.parseJsonUint(json, ".pos.rewardRate"));
         c.governanceAuthority = multisig;

@@ -95,7 +95,8 @@ contract QualityQueueFacet is VRShared {
         for (uint256 i = 0; i < old.length; ++i) {
             Seat memory a = old[i];
             uint256 stake = QualityRoster.stake(IStakeCustody(s.custody), a.id, a.generation);
-            if (stake != a.principal) plan.samePrincipal = false;
+            // Native repair carries installed stake while it remains covered.
+            if (stake < a.principal) plan.samePrincipal = false;
             plan.units[i] = Limits.votingUnits(p, stake);
             if (plan.units[i] > a.rawWeight) plan.units[i] = a.rawWeight;
             if (IEvidence(s.evidence).excluded(a.id)) {

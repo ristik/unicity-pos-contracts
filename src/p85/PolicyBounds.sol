@@ -49,6 +49,7 @@ library PolicyBounds {
     }
 
     function validate(Policy memory p) internal pure {
+        if (p.minTopUp == 0) revert PolicyOutOfBounds("minTopUp");
         if (p.penaltyBps > MAX_PENALTY_BPS) revert PolicyOutOfBounds("penaltyBps");
         if (p.lifetimeCapBps > MAX_CAP_BPS) revert PolicyOutOfBounds("lifetimeCapBps");
         if (p.bountyBps > MAX_BOUNTY_BPS) revert PolicyOutOfBounds("bountyBps");

@@ -3,6 +3,33 @@ pragma solidity 0.8.37;
 import "./QualityBase.sol";
 
 contract SelectionBudgetTest is QualityBase {
+    function test_fineUnevenRaises() public {
+        Input memory x = sample(16, 20, false);
+        x.p.bondUnit = 10 ether;
+        x.p.minBond = 100 ether;
+        x.p.maxVotingStake = 200 ether;
+        x.gate.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), x.p));
+        uint8[16] memory weights = [14, 18, 18, 14, 18, 15, 18, 16, 18, 18, 14, 17, 18, 15, 17, 10];
+        uint8[4] memory bids = [125, 140, 150, 105];
+        for (uint256 i; i < 16; ++i) {
+            x.old[i].principal = uint256(weights[i]) * x.p.bondUnit;
+            x.old[i].weight = x.old[i].rawWeight = weights[i];
+            x.q.offers[i].principal = 200 ether;
+            x.e.collectorWeight += weights[i] - 1;
+        }
+        for (uint256 i; i < 4; ++i) {
+            x.q.offers[16 + i].principal = uint256(bids[i]) * 1 ether;
+        }
+        vm.cool(address(engine));
+        uint256 before = gasleft();
+        (Decision memory d, uint256 trials) = callEngine(x);
+        uint256 used = before - gasleft();
+        emit log_named_uint("fine selector including ABI", used);
+        assertLt(used, 6_000_000);
+        assertEq(trials, 27);
+        assertEq(d.primary.length, 16);
+    }
+
     function _page(Input memory x, uint128 done) private returns (Decision memory d, uint256 cost) {
         vm.cool(address(engine));
         uint256 before = gasleft();

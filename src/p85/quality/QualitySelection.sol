@@ -39,8 +39,12 @@ library QualitySelection {
         uint256 applicants;
         uint256 capped;
         uint256[20] maximum;
+        // Scope the service-swap exception to the current attempt. Keeping it in
+        // memory lets the optimizer share _fit and _test across both paths.
+        bool swap;
         bool resized;
         bool bounded;
+        bool fine;
         uint256 members; // offer bits
         uint256 departed; // O bits
         uint256 governance;
@@ -124,6 +128,15 @@ library QualitySelection {
                 }
                 s.rank[i] = j;
             }
+            // Entrants and rebindings. Rank by principal, keeping the cap
+            // bit for any whole units left outstanding (Limits.load).
+            if (s.fine && s.oldBit[j] & ~s.rebound == 0) {
+                // Round down to a multiple of five voting units.
+                // forge-lint: disable-next-line(divide-before-multiply)
+                uint256 round = s.maximum[j] / 5 * 5;
+                if (round < s.maximum[j]) s.capped |= 1 << j;
+                s.maximum[j] = round;
+            }
         }
         if (k != s.old.length) revert InvalidSnapshot();
         for (uint256 i = 0; i < q.removals.length; ++i) {
@@ -156,9 +169,11 @@ library QualitySelection {
 
     // One bit per action, independent of price. At 4x, even a departure
     // trying every profile takes <= 2*(4+4+3+2+1+1) trials including cuts
-    // and removal alone. Thus a fresh page always finishes an action.
+    // and removal alone. The fine policy has three entry levels, each
+    // capped or uncapped: <= 2*(2*(3+2+1)+1) = 26 including removal.
     // 0..47 departures, 48..63 rebindings, 64..79 resizes,
-    // 80..95 growth, 96..111 displacements (20 offers minus >=4 incumbents).
+    // 80..94 growth (at most four arrivals), 95 common raise,
+    // 96..111 displacements (20 offers minus >=4 incumbents).
     // Repair has exactly one action per silent seat, regardless of reason.
     uint128 internal constant REPAIR = uint128(type(uint16).max) << 112;
     uint128 internal constant ROUTINE_SEAT = 0x00010001000100010001;
@@ -219,14 +234,11 @@ library QualitySelection {
         return true;
     }
 
-    function _test(
-        State memory s,
-        uint256 members,
-        uint256 departed,
-        uint256 d,
-        uint256 a,
-        bool swap
-    ) private pure returns (bool) {
+    function _test(State memory s, uint256 members, uint256 departed, uint256 d, uint256 a)
+        private
+        pure
+        returns (bool)
+    {
         if (s.bounded && s.trials == 32) {
             s.stopped = true;
             s.result.resume = s.done & ~s.current;
@@ -248,7 +260,7 @@ library QualitySelection {
             members >>= 1;
         }
         t.n = n;
-        return Limits.feasible(s.base, t, departed, d, a, swap);
+        return Limits.feasible(s.base, t, departed, d, a, s.swap);
     }
 
     /// Start with the largest award. A failed trial must leave the entire
@@ -259,11 +271,10 @@ library QualitySelection {
         uint256 departed,
         uint256 d,
         uint256 a,
-        bool swap,
         uint256 j
     ) private pure returns (bool) {
         if (!Limits.counts(s.base, s.old.length - d + a, d, a)) {
-            return _test(s, members, departed, d, a, swap);
+            return _test(s, members, departed, d, a);
         }
         uint256 old = s.units[j];
         uint256 award = s.maximum[j];
@@ -271,7 +282,7 @@ library QualitySelection {
         if (!adding) award = old;
         while (true) {
             s.units[j] = award;
-            if (_test(s, members, departed, d, a, swap)) return true;
+            if (_test(s, members, departed, d, a)) return true;
             if (!s.stopped && s.base.proven & ~departed != 0) {
                 uint256[20] memory saved;
                 bool cut = false;
@@ -283,15 +294,15 @@ library QualitySelection {
                     s.units[k] = 1;
                     cut = true;
                 }
-                if (cut && _test(s, members, departed, d, a, swap)) return true;
+                if (cut && _test(s, members, departed, d, a)) return true;
                 for (uint256 k = 0; k < 20; ++k) {
                     if (saved[k] != 0) s.units[k] = saved[k];
                 }
             }
             // Only the fixed-cap policy enumerates units. The legacy
             // unbounded profile can have 128-bit principal amounts.
-            if (!adding || award <= 1 || !s.bounded || s.stopped) break;
-            --award;
+            if (!adding || award <= (s.fine ? 10 : 1) || !s.bounded || s.stopped) break;
+            award -= s.fine ? 5 : 1;
         }
         s.units[j] = old;
         return false;
@@ -319,9 +330,10 @@ library QualitySelection {
             members |= 1 << j;
             ++a;
         }
-        if (!_fit(s, members, departed, d, a, why == Departure.PoorService, add ? j : 0)) {
-            return false;
-        }
+        s.swap = why == Departure.PoorService;
+        bool accepted = _fit(s, members, departed, d, a, add ? j : 0);
+        s.swap = false;
+        if (!accepted) return false;
         s.failed = 0;
         s.members = members;
         s.departed = departed;
@@ -431,15 +443,8 @@ library QualitySelection {
             s.requested = true;
             if (!_enter(s, 48 + i)) continue;
             s.oldBit[s.index[i]] = 0;
-            if (!_fit(
-                    s,
-                    s.members,
-                    s.departed | bit,
-                    s.departures + 1,
-                    s.arrivals + 1,
-                    false,
-                    s.index[i]
-                )) {
+            if (!_fit(s, s.members, s.departed | bit, s.departures + 1, s.arrivals + 1, s.index[i]))
+            {
                 s.oldBit[s.index[i]] = bit;
                 continue;
             }
@@ -473,6 +478,63 @@ library QualitySelection {
         }
     }
 
+    // Healthy, unbarred survivors still have their installed allocation.
+    // Try the same increment for each, clipped at its own backed maximum.
+    // Step zero restores that allocation after rejection or a page break.
+    function _common(State memory s, uint256 healthy) private pure {
+        if (!_enter(s, 95)) return;
+        uint256 step = 0;
+        for (uint256 i = 0; i < s.old.length; ++i) {
+            if (healthy & (1 << i) == 0) continue;
+            uint256 j = s.index[i];
+            uint256 gap = s.maximum[j] - s.units[j];
+            if (gap > step) step = gap;
+        }
+        while (true) {
+            for (uint256 i = 0; i < s.old.length; ++i) {
+                if (healthy & (1 << i) == 0) continue;
+                uint256 j = s.index[i];
+                uint256 award = s.old[i].rawWeight + step;
+                s.units[j] = award < s.maximum[j] ? award : s.maximum[j];
+            }
+            if (step == 0) return;
+            if (_test(s, s.members, s.departed, s.departures, s.arrivals)) {
+                if (s.departures + s.arrivals != 0) return;
+                for (uint256 i = 0; i < s.old.length; ++i) {
+                    if (s.trial.raw[i] != s.old[i].rawWeight) s.resized = true;
+                }
+                return;
+            }
+            step = s.stopped ? 0 : step - 1;
+        }
+    }
+
+    function _resize(State memory s, uint256 todo) private pure {
+        for (uint256 i = 0; i < s.old.length; ++i) {
+            uint256 bit = 1 << i;
+            if (todo & bit == 0 || !_enter(s, 64 + i)) continue;
+            uint256 j = s.index[i];
+            uint256 before = s.units[j];
+            if (s.base.proven & bit != 0) {
+                // _fit already tried reductions with turnover.
+                if (s.departures + s.arrivals != 0) continue;
+                s.units[j] = 1;
+            } else if (s.result.classes.healthy & ~s.base.carryMask & bit != 0) {
+                if (before == s.maximum[j]) continue;
+                s.units[j] = s.fine ? before + 1 : s.maximum[j];
+            }
+            if (s.units[j] == before) continue;
+            if (
+                _test(s, s.members, s.departed, s.departures, s.arrivals)
+                    && (s.departures + s.arrivals != 0 || s.trial.raw[i] != s.old[i].rawWeight)
+            ) {
+                s.resized = true;
+            } else {
+                s.units[j] = before;
+            }
+        }
+    }
+
     function _run(State memory s, bool boundary) private pure {
         uint256 bars = s.q.excluded | s.q.underbonded;
         bool routine = s.result.mode == Mode.Routine;
@@ -490,32 +552,13 @@ library QualitySelection {
         _ordered(s, s.result.classes.silent & ~s.departed & ~bars, Departure.PoorService);
         if (routine) {
             _routine(s);
-            // Recheck each optional weight change against the complete accepted prefix.
-            for (uint256 i = 0; i < s.old.length; ++i) {
-                uint256 bit = 1 << i;
-                if (s.departed & bit != 0) continue;
-                uint256 j = s.index[i];
-                if (!_enter(s, 64 + i)) continue;
-                uint256 before = s.units[j];
-                if (s.base.proven & bit != 0) {
-                    // _fit already tried reductions with turnover. Do not
-                    // debit a second offender gratuitously after a success.
-                    if (s.departures + s.arrivals != 0) continue;
-                    s.units[j] = 1;
-                } else if (s.result.classes.healthy & ~s.base.carryMask & bit != 0) {
-                    s.units[j] = s.maximum[j];
-                }
-                if (s.units[j] == before) continue;
-                if (_test(s, s.members, s.departed, s.departures, s.arrivals, false)) {
-                    if (s.departures + s.arrivals != 0 || s.trial.raw[i] != s.old[i].rawWeight) {
-                        s.resized = true;
-                    } else {
-                        s.units[j] = before;
-                    }
-                } else {
-                    s.units[j] = before;
-                }
+            uint256 survivors = ~s.departed;
+            if (s.fine) {
+                _resize(s, survivors & s.base.proven);
+                survivors &= s.result.classes.healthy & ~s.base.carryMask;
+                _common(s, survivors);
             }
+            _resize(s, survivors);
         }
         if (s.q.underbonded & ~s.departed != 0) {
             s.result.reason = Reason.Infeasible;
@@ -534,13 +577,12 @@ library QualitySelection {
         }
         // The accepted prefix has its own final check outside the page.
         s.bounded = false;
-        bool swap = false;
         if (s.departures == 1) {
             for (uint256 i = 0; i < s.old.length; ++i) {
-                if (s.result.departures[i] == uint8(Departure.PoorService)) swap = true;
+                if (s.result.departures[i] == uint8(Departure.PoorService)) s.swap = true;
             }
         }
-        if (!_test(s, s.members, s.departed, s.departures, s.arrivals, swap)) {
+        if (!_test(s, s.members, s.departed, s.departures, s.arrivals)) {
             s.result.departures = new uint8[](s.old.length);
             s.result.reason = Reason.Infeasible;
             return;
@@ -572,10 +614,10 @@ library QualitySelection {
         uint16 proven,
         uint128 resume
     ) internal pure returns (Decision memory result, uint256 trials) {
-        Service.validate(p);
+        State memory s;
+        s.fine = Service.validate(p);
         result.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), p));
         Service.checkGate(gate, origin, e, result.policyDigest);
-        State memory s;
         s.bounded = p.maxVotingStake != type(uint128).max;
 
         s.changed = changed;

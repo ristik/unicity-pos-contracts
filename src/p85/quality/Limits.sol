@@ -184,11 +184,25 @@ library Limits {
                 uint256 cost = t.prior[i];
                 if (cost == 0) continue;
                 uint256 value = t.votes[i];
-                for (uint256 k = budget; k >= cost; --k) {
-                    uint256 gain = best[k - cost] + value;
-                    if (gain > limit) return false;
-                    if (gain > best[k]) best[k] = gain;
+                // This is the hot loop at 320 votes. Both indices stay in
+                // [0, budget]: visit k = budget down to cost, reading k-cost
+                // before that cell is updated. Vote sums fit in 65536.
+                bool exceeded = false;
+                assembly ("memory-safe") {
+                    let delta := shl(5, cost)
+                    let end := add(best, delta)
+                    for { let cell := add(add(best, 32), shl(5, budget)) } gt(cell, end) {
+                        cell := sub(cell, 32)
+                    } {
+                        let gain := add(mload(sub(cell, delta)), value)
+                        if gt(gain, limit) {
+                            exceeded := true
+                            break
+                        }
+                        if gt(gain, mload(cell)) { mstore(cell, gain) }
+                    }
                 }
+                if (exceeded) return false;
             }
         }
         return true;
