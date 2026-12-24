@@ -30,6 +30,7 @@ library Service {
         return r.num == num && r.den == den;
     }
 
+    /// @dev The root judges service with the same thresholds, so a policy can't change them alone.
     function validate(PolicySpec memory p) internal pure returns (bool fine) {
         // The legacy, unpaged prototype has no ceiling. A finite limit must
         // let even the most expensive single action finish in 32 trials.
@@ -42,18 +43,13 @@ library Service {
         uint256 l = p.profile == 1 ? 8 : 64;
         if (
             (p.profile != 1 && p.profile != 2) || p.turns != l || p.collectorMin != l / 2
-                || p.horizonFactor != 2 || p.gapFactor != 4 || p.gapOffset != 4 || p.turnMin == 0
-                || p.turnMin > l || p.minSeats < 4 || p.maxSeats > 16 || p.minSeats > p.maxSeats
-                || p.maxOffers != 20 || p.maxLots != 1 || p.bondUnit == 0 || p.minBond == 0
-                || p.maxVotingStake < p.minBond || p.maxVotingStake < p.bondUnit
+                || p.horizonFactor != 2 || p.gapFactor != 4 || p.gapOffset != 4
+                || p.turnMin != l / 2 || p.minSeats < 4 || p.maxSeats > 16
+                || p.minSeats > p.maxSeats || p.maxOffers != 20 || p.maxLots != 1 || p.bondUnit == 0
+                || p.minBond == 0 || p.maxVotingStake < p.minBond || p.maxVotingStake < p.bondUnit
                 || p.maxVotes != 65536 || !_rate(p.shareCap, 1, 4) || !_rate(p.turnover, 1, 4)
                 || !_rate(p.routineDistance, 1, 2) || !_rate(p.repairDistance, 2, 3)
-        ) revert InvalidPolicy();
-        Rate memory a = p.poorRate;
-        Rate memory b = p.healthyRate;
-        if (
-            a.num == 0 || b.num >= b.den || uint256(a.num) * b.den >= uint256(b.num) * a.den
-                || _gcd(a.num, a.den) != 1 || _gcd(b.num, b.den) != 1 || p.otherPoorMax != 1
+                || !_rate(p.poorRate, 1, 2) || !_rate(p.healthyRate, 7, 8) || p.otherPoorMax != 1
                 || p.firstExclusion != 2 || p.maxExclusion != 8 || p.newcomerDeferral != 1
                 || p.regular.rounds == 0 || 2 * uint256(p.regular.rounds) > p.regular.ucSeconds
                 || p.regular.rounds != p.emergencyMin.rounds
@@ -143,14 +139,14 @@ library Service {
         ) revert InvalidEvidence();
     }
 
+    /// @dev validate pins the policy to these rates.
     function _duty(uint256 turns, uint256 successes, PolicySpec memory p)
         private
         pure
         returns (bool good, bool poor)
     {
-        good = turns >= p.turnMin && successes * p.healthyRate.den >= turns * p.healthyRate.num;
-        poor =
-            turns - successes >= p.turnMin && successes * p.poorRate.den <= turns * p.poorRate.num;
+        good = turns >= p.turnMin && 8 * successes >= 7 * turns;
+        poor = turns - successes >= p.turnMin && 2 * successes <= turns;
     }
 
     function _check(QualityRow memory r, uint256 m, uint256 w, uint256 l, bool majority)
@@ -181,6 +177,7 @@ library Service {
         if (
             n < 4 || n > 16 || n != e.n || n != e.rows.length || e.profile != p.profile
                 || m > n * p.turns || (m < p.collectorMin && e.collectorWeight != 0)
+                || uint256(e.counted) >> n != 0
         ) revert InvalidEvidence();
         uint256 w = 0;
         uint256 mu = type(uint64).max;
@@ -197,6 +194,7 @@ library Service {
         uint256 included = 0;
         uint256 healthy = 0;
         uint256 silent = 0;
+        uint256 counted = 0;
         for (uint256 i = 0; i < n; ++i) {
             QualityRow memory r = e.rows[i];
             _check(r, m, w, p.turns, majority);
@@ -210,13 +208,17 @@ library Service {
             uint16 bit = uint16(1 << i);
             (bool rootH, bool rootP) = _duty(r.rootTurns, r.rootSuccesses, p);
             (bool evmH, bool evmP) = _duty(r.evmTurns, r.evmSuccesses, p);
-            if (
-                full && uint256(r.upperNum) * p.poorRate.den <= uint256(r.upperDen) * p.poorRate.num
-            ) {
+            if (full && 2 * uint256(r.upperNum) <= r.upperDen) {
                 c.poorVotes |= bit;
             }
             if (rootP && r.nextCollectorWeight > f) c.poorRoot |= bit;
             if (evmP) c.poorEvm |= bit;
+            bool serves = full && evmH && c.poorRoot & bit == 0
+                && 8 * uint256(r.lowerNum) >= 7 * uint256(r.lowerDen);
+            if (e.counted & bit != 0) {
+                if (!serves) revert InvalidEvidence();
+                counted += v;
+            }
             if ((c.poorVotes | c.poorRoot | c.poorEvm) & bit != 0) {
                 c.poor |= bit;
                 if (
@@ -228,16 +230,19 @@ library Service {
                 }
             } else if (!full || !majority || r.evmTurns < p.turnMin) {
                 c.unmeasured |= bit;
-            } else if (
-                rootH && evmH
-                    && uint256(r.lowerNum) * p.healthyRate.den
-                        >= uint256(r.lowerDen) * p.healthyRate.num
-            ) {
+            } else if (rootH && serves) {
                 c.healthy |= bit;
                 healthy += v;
             }
         }
         if (included < m * (w - f) || silent > f) revert InvalidEvidence();
-        mode = 2 * healthy <= w ? Mode.Hold : f - silent < mu ? Mode.EmergencyRepair : Mode.Routine;
+        bool pause = 2 * healthy <= w;
+        if (e.counted != 0) {
+            // One small group of collectors explains the missed root turns. Only the root can tell
+            // from its history which one. It names the members that serve well before all others.
+            if (!pause || 2 * counted <= w) revert InvalidEvidence();
+            pause = false;
+        }
+        mode = pause ? Mode.Hold : f - silent < mu ? Mode.EmergencyRepair : Mode.Routine;
     }
 }

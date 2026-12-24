@@ -49,6 +49,23 @@ and cancels a poor-service bid. Keep the counter and deadlines by stable
 identity. A fresh eligible application is required after both deadlines.
 Consume a readiness deferral on the next completed evaluation, including Hold.
 
+## When service is unclear
+
+Without a healthy majority the election normally pauses (Hold). A small group of
+collectors can cause this by dropping the blocks it should collect, because the
+missed root turns count against the previous leaders. The root looks for such a
+group in its history. If it finds one, `counted` names the members whose service
+is good apart from those missed root turns. Bit i is row i.
+
+The election then goes on in Routine, or in EmergencyRepair if silent members
+leave no reserve. The service classes stay as they are, so a named member that
+isn't healthy can't raise its voting weight or be displaced by a higher bid.
+
+The contract can't see the group. It refuses the evidence if healthy members
+have a majority anyway, if the named members have none, or if one of them isn't
+in the committee, has poor root duty or fails the vote or EVM test. The root
+uses fixed thresholds for this, so the policy must have the same ones.
+
 ## Voting increments and page limits
 
 The fine policy uses a 10 UCT vote unit, a 100 UCT minimum bond and a 200 UCT
@@ -92,6 +109,14 @@ must contain commit `2918c780059aca95382d7efac5708745f9555228`.
 python3 script/quality-crosscheck.py ../bft-core --check
 forge test --match-path 'test/p85/quality/*' -vv
 forge build --sizes src/p85/quality
+```
+
+`test/p85/fixtures/quality-vectors.json` holds the records and expected decisions
+that the root node and the execution client also test. Create it from a BFT
+checkout that has the same vectors (the script checks their hash):
+
+```sh
+python3 script/quality-vectors.py ../bft-core
 ```
 
 The Python driver checks the model source hash before running it. It packs

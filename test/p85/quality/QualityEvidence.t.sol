@@ -25,7 +25,15 @@ contract QualityEvidenceTest is QualityBase {
 
     function record(uint8 n, uint64 observed, bool wide) private pure returns (bytes memory) {
         bytes memory b = abi.encodePacked(
-            uint8(1), uint64(1), uint64(1), observed, bytes32(uint256(n)), n, uint16(0), uint64(0)
+            uint8(1),
+            uint64(1),
+            uint64(1),
+            observed,
+            bytes32(uint256(n)),
+            n,
+            uint16(0),
+            uint64(0),
+            uint16(0)
         );
         for (uint256 i; i < n; ++i) {
             b = bytes.concat(
@@ -36,7 +44,7 @@ contract QualityEvidenceTest is QualityBase {
         for (uint256 i; i < 7; ++i) {
             head = bytes.concat(head, wide ? bytes(hex"1bffffffffffffffff") : bytes(hex"00"));
         }
-        return bytes.concat(head, n == 4 ? bytes(hex"588c") : bytes(hex"590164"), b);
+        return bytes.concat(head, n == 4 ? bytes(hex"588e") : bytes(hex"590166"), b);
     }
 
     function pairFor(bytes memory a, bytes memory b) private pure returns (bytes memory, bytes32) {
@@ -46,7 +54,7 @@ contract QualityEvidenceTest is QualityBase {
     function test_pairLengthsGenesisAndRotation() public view {
         bytes memory a = record(4, 0, false);
         (bytes memory pair, bytes32 digest) = pairFor(a, a);
-        assertEq(pair.length, 302);
+        assertEq(pair.length, 306);
         QualityEvidence memory e = this.readPair(pair, digest, 4, 4, 0, true);
         assertEq(e.rows[3].upperDen, 1);
         assertEq(e.statHash, digest);
@@ -56,7 +64,7 @@ contract QualityEvidenceTest is QualityBase {
         assertEq(e.rows[15].evmTurns, 4);
         assertEq(e.samples, 0);
         (pair, digest) = pairFor(record(16, 0, true), b);
-        assertEq(pair.length, 848);
+        assertEq(pair.length, 852);
         assertEq(this.readPair(pair, digest, 16, 16, 99, false).n, 16);
     }
 
@@ -70,7 +78,7 @@ contract QualityEvidenceTest is QualityBase {
         this.readPair(pair, digest, 4, 4, 1, false);
         vm.expectRevert(InvalidEvidence.selector);
         this.readPair(bytes.concat(pair, hex"00"), digest, 4, 4, 0, true);
-        pair[1] = 0x95;
+        pair[1] = 0x97;
         vm.expectRevert(InvalidEvidence.selector);
         this.readPair(pair, digest, 4, 4, 0, true);
         bytes memory b = bytes.concat(hex"881800", this.tail(a));
@@ -84,7 +92,7 @@ contract QualityEvidenceTest is QualityBase {
         a[1] = 0x00;
         for (uint256 i; i < 6; ++i) {
             b = record(4, 0, false);
-            uint8[6] memory indices = [10, 18, 26, 35, 83, 94]; // profile, epochs, assignment, denominator, EVM turns
+            uint8[6] memory indices = [10, 18, 26, 35, 85, 96]; // profile, epochs, assignment, denominator, EVM turns
             b[indices[i]] = 0x02;
             (pair, digest) = pairFor(a, b);
             vm.expectRevert(InvalidEvidence.selector);

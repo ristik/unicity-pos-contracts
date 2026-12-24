@@ -65,7 +65,7 @@
       "delegation(uint64,uint64)": "28fef7fd",
       "delegationDigest((uint64,uint64,(bytes32,bytes,bytes32,bytes,address),uint64,uint64,uint64))": "2640c08f",
       "elect(bytes32)": "45b7ffa0",
-      "electWithQuality(bytes32,(bytes32,bytes32,bytes32,uint64,uint8,uint64,uint64,uint64,bytes32,uint8,uint16,uint64,(uint16,uint16,uint16,uint16,uint16,uint8,uint8,uint32,uint8,uint8)[]))": "9ca42727",
+      "electWithQuality(bytes32,(bytes32,bytes32,bytes32,uint64,uint8,uint64,uint64,uint64,bytes32,uint8,uint16,uint64,uint16,(uint16,uint16,uint16,uint16,uint16,uint8,uint8,uint32,uint8,uint8)[]))": "6ddea561",
       "emergencyRounds()": "5997052c",
       "emergencySeconds()": "4f3aafe0",
       "emergencyThresholds()": "85404d7b",
@@ -113,7 +113,7 @@
       "CUSTODY()": "5bc357c6",
       "EVIDENCE()": "2398a77d",
       "carriedBinding(address,uint64,uint64,uint64,bytes32)": "a08ea315",
-      "choose(address,address,bytes32,(bytes32,bytes32,bytes32,uint64,uint8,uint64,uint64,uint64,bytes32,uint8,uint16,uint64,(uint16,uint16,uint16,uint16,uint16,uint8,uint8,uint32,uint8,uint8)[]),uint176)": "a7eb9b67",
+      "choose(address,address,bytes32,(bytes32,bytes32,bytes32,uint64,uint8,uint64,uint64,uint64,bytes32,uint8,uint16,uint64,uint16,(uint16,uint16,uint16,uint16,uint16,uint8,uint8,uint32,uint8,uint8)[]),uint176)": "5d60da3d",
       "covered(uint64,uint64,uint64,bytes32)": "8a39d3bd",
       "coveredSeat(uint64,uint64,uint64,bytes32,uint256,bool)": "9eed6460",
       "digests(bytes32)": "01ac4293",
@@ -298,7 +298,7 @@
     },
     "events": {},
     "methodIdentifiers": {
-      "select((uint32,bytes32,bytes32,uint8,uint8,uint8,uint8,uint8,uint8,uint8,(uint64,uint64),(uint64,uint64),uint8,uint8,uint8,uint8,uint128,uint128,uint128,uint64,(uint16,uint16),(uint16,uint16),(uint16,uint16),(uint16,uint16),uint8,(uint16,uint16),(uint16,uint16),uint8,uint8,uint8),(uint64,uint64,uint64,uint64,bytes32,bytes32,bytes32,bytes32,address,bytes32,uint256)[],((uint64,uint64,uint256,bytes32,bytes32,bytes32,(uint64,uint64),bool,bool,(uint64,uint64),uint64,uint256,uint256,bool)[],(uint64,uint64,uint64,uint64,bytes32)[],uint16,uint16),(bool,uint8,uint8,bytes32,bytes32,uint64,uint64,uint64,uint8,uint8,(uint64,uint64),bytes32),bytes32,(bytes32,bytes32,bytes32,uint64,uint8,uint64,uint64,uint64,bytes32,uint8,uint16,uint64,(uint16,uint16,uint16,uint16,uint16,uint8,uint8,uint32,uint8,uint8)[]),bool,uint16,uint16,uint16,uint128)": "05f7ff20"
+      "select((uint32,bytes32,bytes32,uint8,uint8,uint8,uint8,uint8,uint8,uint8,(uint64,uint64),(uint64,uint64),uint8,uint8,uint8,uint8,uint128,uint128,uint128,uint64,(uint16,uint16),(uint16,uint16),(uint16,uint16),(uint16,uint16),uint8,(uint16,uint16),(uint16,uint16),uint8,uint8,uint8),(uint64,uint64,uint64,uint64,bytes32,bytes32,bytes32,bytes32,address,bytes32,uint256)[],((uint64,uint64,uint256,bytes32,bytes32,bytes32,(uint64,uint64),bool,bool,(uint64,uint64),uint64,uint256,uint256,bool)[],(uint64,uint64,uint64,uint64,bytes32)[],uint16,uint16),(bool,uint8,uint8,bytes32,bytes32,uint64,uint64,uint64,uint8,uint8,(uint64,uint64),bytes32),bytes32,(bytes32,bytes32,bytes32,uint64,uint8,uint64,uint64,uint64,bytes32,uint8,uint16,uint64,uint16,(uint16,uint16,uint16,uint16,uint16,uint8,uint8,uint32,uint8,uint8)[]),bool,uint16,uint16,uint16,uint128)": "647c9247"
     }
   },
   "RewardPool": {

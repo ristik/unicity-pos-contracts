@@ -92,6 +92,8 @@ struct QualityEvidence {
     uint8 n;
     uint16 samples;
     uint64 collectorWeight;
+    /// Bit i is row i. Zero, or the members that suffice although the healthy ones don't.
+    uint16 counted;
     QualityRow[] rows;
 }
 

@@ -523,6 +523,7 @@ library QualityHook {
             g.n,
             uint16(g.n) * 8,
             total,
+            0,
             new QualityRow[](g.n)
         );
         for (uint256 i; i < roster.length; ++i) {

@@ -8,6 +8,13 @@ import {Service} from "./Service.sol";
 /// records. The selector consumes the typed current evidence only. Signer,
 /// tree, issuance and assignment-preimage authentication belong to the host.
 library EvidenceCodec {
+    uint256 private constant HEADER = 70;
+    uint256 private constant ROW = 18;
+    uint256 private constant MIN_SUMMARY = HEADER + 4 * ROW;
+    // An array head, seven counters and the head of the summary.
+    uint256 private constant MIN_RECORD = 1 + 7 * 1 + 2 + MIN_SUMMARY;
+    uint256 private constant MAX_RECORD = 1 + 7 * 9 + 3 + HEADER + 16 * ROW;
+
     struct Scope {
         uint64 rootEpoch;
         uint64 shardEpoch;
@@ -52,7 +59,7 @@ library EvidenceCodec {
         pure
         returns (QualityEvidence memory e)
     {
-        if (data.length < 150 || data.length > 423 || data[0] != 0x88) {
+        if (data.length < MIN_RECORD || data.length > MAX_RECORD || data[0] != 0x88) {
             revert InvalidEvidence();
         }
         uint256 offset = 1;
@@ -61,7 +68,7 @@ library EvidenceCodec {
         }
         uint256 size;
         (size, offset) = _uint(data, offset, 2);
-        if (size < 140 || offset + size != data.length) revert InvalidEvidence();
+        if (size < MIN_SUMMARY || offset + size != data.length) revert InvalidEvidence();
         bytes calldata b = data[offset:];
         e.profile = uint8(b[0]);
         e.rootEpoch = _u64(b, 1);
@@ -71,14 +78,16 @@ library EvidenceCodec {
         e.n = uint8(b[57]);
         e.samples = _u16(b, 58);
         e.collectorWeight = _u64(b, 60);
+        e.counted = _u16(b, 68);
         if (
-            e.n < 4 || e.n > 16 || size != 68 + 18 * uint256(e.n) || e.rootEpoch != scope.rootEpoch
-                || e.shardEpoch != scope.shardEpoch || e.observationRound != scope.observationRound
+            e.n < 4 || e.n > 16 || size != HEADER + ROW * uint256(e.n)
+                || e.rootEpoch != scope.rootEpoch || e.shardEpoch != scope.shardEpoch
+                || e.observationRound != scope.observationRound
                 || e.assignmentDigest != scope.assignmentDigest
         ) revert InvalidEvidence();
         e.rows = new QualityRow[](e.n);
         for (uint256 i = 0; i < e.n; ++i) {
-            uint256 k = 68 + 18 * i;
+            uint256 k = HEADER + ROW * i;
             e.rows[i] = QualityRow(
                 _u16(b, k),
                 _u16(b, k + 2),
@@ -129,9 +138,12 @@ library EvidenceCodec {
         Scope memory previous,
         Scope memory active
     ) internal pure returns (QualityEvidence memory e) {
-        if (pair.length < 302 || pair.length > 848) revert InvalidEvidence();
+        if (pair.length < 2 + 2 * MIN_RECORD || pair.length > 2 + 2 * MAX_RECORD) revert InvalidEvidence();
         uint256 end = 2 + uint256(_u16(pair, 0));
-        if (end < 152 || end > 425 || pair.length < end + 150 || pair.length > end + 423) {
+        if (
+            end < 2 + MIN_RECORD || end > 2 + MAX_RECORD || pair.length < end + MIN_RECORD
+                || pair.length > end + MAX_RECORD
+        ) {
             revert InvalidEvidence();
         }
         record(pair[2:end], previous);

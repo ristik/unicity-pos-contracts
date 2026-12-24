@@ -101,6 +101,7 @@ abstract contract QualityRegistryBase is PosBase {
             g.n,
             uint16(g.n) * 8,
             0,
+            0,
             new QualityRow[](g.n)
         );
         for (uint256 i; i < roster.length; ++i) {

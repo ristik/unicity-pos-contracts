@@ -75,6 +75,7 @@ abstract contract QualityBase is Test {
             uint8(n),
             uint16(n * x.p.turns),
             uint64(n),
+            0,
             new QualityRow[](n)
         );
         x.gate = Gate(
