@@ -48,6 +48,27 @@ abstract contract FineElectionBudget is R2 {
         }
     }
 
+    function _fullQueue(uint16 healthy) internal {
+        _raiseAndBid([uint16(125), 140, 150, 105], false);
+        for (uint64 i = 1; i <= 32; ++i) {
+            vm.prank(MULTISIG);
+            vr.queue(
+                VRC.K_UPDATE_PARTITION,
+                abi.encode(
+                    uint32(100 + i),
+                    abi.encodePacked(uint8(0x80), uint8(100 + i)),
+                    keccak256(abi.encode("extra", i)),
+                    new bytes(32)
+                )
+            );
+        }
+        _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
+        for (uint64 i = 1; i <= 32; ++i) {
+            vr.execute(i);
+        }
+        _electCold(true, healthy);
+    }
+
     /// If not all are healthy, the others miss too many root turns. The evidence then counts everybody.
     function _electCold(bool full, uint16 healthy) internal {
         _advance(600, 1200);
@@ -106,30 +127,17 @@ contract FineElectionFullQueueTest is FineElectionBudget {
     function test_unevenRaisesWithFullQueue() public {
         _fullQueue(type(uint16).max);
     }
+}
 
-    function test_unevenRaisesWithFullQueueAndCountedMembers() public {
-        // Just under half the weight stays healthy. Of 14 such sets this one cost the most.
-        _fullQueue(56609);
+/// Only the nine healthy members can raise their weight, and they hold exactly half of it.
+/// Of about 25,000 committees tried in the engine this one cost the most.
+contract FineElectionCountedTest is FineElectionBudget {
+    function _initialBond(uint256 i) internal pure override returns (uint256) {
+        uint8[16] memory weights = [14, 18, 12, 17, 18, 20, 20, 20, 17, 16, 18, 20, 16, 20, 20, 10];
+        return uint256(weights[i]) * _bondUnit();
     }
 
-    function _fullQueue(uint16 healthy) private {
-        _raiseAndBid([uint16(125), 140, 150, 105], false);
-        for (uint64 i = 1; i <= 32; ++i) {
-            vm.prank(MULTISIG);
-            vr.queue(
-                VRC.K_UPDATE_PARTITION,
-                abi.encode(
-                    uint32(100 + i),
-                    abi.encodePacked(uint8(0x80), uint8(100 + i)),
-                    keccak256(abi.encode("extra", i)),
-                    new bytes(32)
-                )
-            );
-        }
-        _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
-        for (uint64 i = 1; i <= 32; ++i) {
-            vr.execute(i);
-        }
-        _electCold(true, healthy);
+    function test_nineRaisesWithCountedMembers() public {
+        _fullQueue(38671);
     }
 }
