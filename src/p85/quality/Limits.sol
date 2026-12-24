@@ -187,7 +187,7 @@ library Limits {
                 // This is the hot loop at 320 votes. Both indices stay in
                 // [0, budget]: visit k = budget down to cost, reading k-cost
                 // before that cell is updated. Vote sums fit in 65536.
-                bool exceeded;
+                bool exceeded = false;
                 assembly ("memory-safe") {
                     let delta := shl(5, cost)
                     let end := add(best, delta)
