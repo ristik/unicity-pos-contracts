@@ -307,7 +307,7 @@ contract PosLifecycleTest is PosBase {
         _advance(300, 500);
         bytes32 predecessor = vr.lastAcked();
         vm.prank(VR_ADDR);
-        (bool ok,) = address(adapter).call{gas: 10_000_000}(
+        (bool ok,) = address(adapter).call{gas: 16_000_000}(
             abi.encodeCall(
                 adapter.elect,
                 (abi.encode(

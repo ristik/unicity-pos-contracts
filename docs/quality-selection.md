@@ -56,6 +56,9 @@ voting ceiling. It applies only to this exact combination. Rank applicants by
 their full principal and try entry awards of 200, 150 and 100 UCT, starting at
 the largest backed level. Keep the cap flag if the award leaves whole units
 unused. The remaining stake can qualify for an increase in a later election.
+Changing keys also uses the entry awards. For example, a validator with
+160 UCT and 16 votes can receive 15 votes on rebinding. It may regain the
+remaining vote at a later election as a healthy survivor.
 
 Routine first completes the roster changes and any proven reductions. It then
 tries the largest outstanding increment for all eligible healthy survivors,
@@ -72,6 +75,13 @@ removal alone and allow a second attempt with proven reductions in every case.
 The common step has its own action at bit 95 and takes at most 20 trials.
 Growth uses bits starting at 80 and cannot reach 95 under the turnover limit.
 Each individual increase uses its existing seat action.
+
+The PoS adapter and registry allow 16 million gas for the callback. The
+registry regression tests in `test/vr/quality/FineElectionBudget.t.sol`
+advertise only 10 million at genesis. They require a healthy reservation
+under that lower limit and bound the whole cold evidence call separately.
+The selector test in `SelectionBudget.t.sol` also bounds the uneven
+16-seat case with a full waiting list.
 
 ## Reproduction
 

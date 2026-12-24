@@ -27,7 +27,7 @@ import {PoaComposerEngine} from "../../src/vr/poa/PoaComposer.sol";
 ///     VR_WRITE_HOOK_STATE=test/vr/fixtures/vr-hook-raw forge test --match-contract VRHookStateTest
 ///     python3 tools/vr_hook_state.py test/vr/fixtures/vr-hook-raw test/vr/fixtures/vr-hook.json
 ///
-/// The PoS-capable build (VT-04b; caps 10.0/1.5/2.5 M, H = 16) is the same generator under VR_BUILD=pos, into its own fixture:
+/// The PoS-capable build (VT-04b; caps 16.0/1.5/2.5 M, H = 16) is the same generator under VR_BUILD=pos, into its own fixture:
 ///
 ///     rm -rf test/vr/fixtures/vr-hook-pos-raw && mkdir -p test/vr/fixtures/vr-hook-pos-raw
 ///     VR_BUILD=pos VR_WRITE_HOOK_STATE=test/vr/fixtures/vr-hook-pos-raw forge test --match-contract VRHookStateTest
@@ -153,7 +153,7 @@ contract VRHookStateTest is PoaBase {
         H = uint32(vm.envOr("VR_HOOK_H", isPos ? uint256(16) : uint256(32)));
         require(H >= 3 && H <= 32, "H is 3..32");
         if (isPos) {
-            CAP_ELECT = 10_000_000;
+            CAP_ELECT = 16_000_000;
             CAP_OUTPUT = 1_500_000;
             CAP_RECORD = 2_500_000;
         } else {

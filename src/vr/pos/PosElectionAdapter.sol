@@ -64,9 +64,9 @@ contract PosElectionAdapter is IElectionModule, IPosAdapter {
     /// @dev ElectionPolicy's BINDING_DOMAIN: the frozen binding hash is keccak(domain, id, generation, node word, key hash, node word, key hash, payee).
     bytes32 internal constant BINDING_DOMAIN = keccak256("unicity.p85.delegation-binding");
 
-    // 7,575,410 gas cold at 16 seats, 20 offers, 32 changes and a late shrink.
-    // Allow at least 25% margin including nested call forwarding, rounded up to 10M.
-    uint64 internal constant GAS_ELECT = 10_000_000;
+    // The fine voting unit increases the cost of checking each candidate committee.
+    // Keep the callback below two thirds of this cap in the cold registry gas test.
+    uint64 internal constant GAS_ELECT = 16_000_000;
     uint64 internal constant GAS_OUTPUT = 1_500_000;
     uint64 internal constant GAS_RECORD = 2_500_000;
     uint64 internal constant GAS_RESOLVED = 10_000;

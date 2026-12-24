@@ -61,7 +61,7 @@ contract VRPosGenesis is VRGenesis {
         ValidatorRegistry.Genesis memory g = _genesis(json);
         require(g.rMax <= 4, "VR PoS genesis: custody's reference ceiling");
         // The measured deployment limit of the prototype (test/vr/pos/PosLimit.t.sol; astra's ruling and the coordinator's
-        // decision): the PoS-capable VR build's caps (CAP_ELECT 10 M, CAP_OUTPUT 1.5 M, CAP_RECORD 2.5 M) carry the P85 election, outputOf and
+        // decision): the PoS-capable VR build's caps (CAP_ELECT 16 M, CAP_OUTPUT 1.5 M, CAP_RECORD 2.5 M) carry the P85 election, outputOf and
         // The bounded compact profile is selected with a live index above the legacy ceiling.
         require(
             g.nMax <= 5 || g.vMax > 8, "VR PoS genesis: large committee requires compact custody"
