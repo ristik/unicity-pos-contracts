@@ -18,7 +18,7 @@ contract RegressionProbe {
     }
 
     function receipt(bytes calldata p) external pure {
-        W.boundReceipt(W.offset(p), W.offset(p) + p.length);
+        W.boundReceipt(W.offset(p), W.offset(p) + p.length, 2);
     }
 
     function deposit(bytes calldata p) external pure {
@@ -27,7 +27,7 @@ contract RegressionProbe {
 
     /// @return failed whether an append recorded a failed rollover (no revert, no flush)
     function fill(uint256 claims) external view returns (bool failed, uint256 count) {
-        FlatNative.Batch memory b = FlatNative.batch();
+        FlatNative.Batch memory b = FlatNative.batch(claims * 4);
         for (uint256 i; i < claims; ++i) {
             FlatNative.append(b, FlatClaim(bytes32(i + 1), bytes32(i + 1), hex"aabbccdd"));
         }
@@ -36,7 +36,7 @@ contract RegressionProbe {
 
     /// @return deferred whether the 17th claim was accepted without a revert
     function rollover(uint256 claims) external view returns (bool deferred) {
-        FlatNative.Batch memory b = FlatNative.batch();
+        FlatNative.Batch memory b = FlatNative.batch(claims * 4);
         for (uint256 i; i < claims; ++i) {
             FlatNative.append(b, FlatClaim(bytes32(i + 1), bytes32(i + 1), hex"aabbccdd"));
         }

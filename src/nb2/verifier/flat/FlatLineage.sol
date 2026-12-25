@@ -60,6 +60,11 @@ contract FlatLineage {
         RECEIPTS_HASH = hash;
     }
 
+    /// @param allocation a child's allocation proof, or the witness of the root's deposit.
+    /// @return part the minted part
+    /// @return sid the spent source
+    /// @return claim the claim of the mint's certificate
+    /// @return deposit the claim of a root's deposit certificate. `packed` is empty for a child and for a deposit by path.
     function mint(
         FlatConfig calldata cfg,
         FlatPart calldata parent,
@@ -80,8 +85,9 @@ contract FlatLineage {
         _checkReceipts();
         Mint memory m = _mint(cfg, rawMint);
         if (root) {
-            if (allocation.length != 0) revert BadStep();
-            deposit = _deposit(cfg, m);
+            // The deposit's witness, or empty when its certificate proves it.
+            if (allocation.length != 0 && allocation.length != W.WITNESS) revert BadStep();
+            deposit = _deposit(cfg, m, allocation);
         } else {
             _childReason(m, parent.parentLink);
             m.output = _output(cfg, m, parent.tokenID, W.offset(rawMint) + rawMint.length);
@@ -262,7 +268,7 @@ contract FlatLineage {
         // forge-lint: disable-end(encode-packed-collision)
     }
 
-    function _deposit(FlatConfig calldata cfg, Mint memory m)
+    function _deposit(FlatConfig calldata cfg, Mint memory m, bytes calldata witness)
         private
         view
         returns (FlatClaim memory claim)
@@ -293,9 +299,10 @@ contract FlatLineage {
         ) revert BadStep();
         bytes32[] memory topics;
         bytes memory data;
-        (claim, topics, data) = RECEIPTS.receipt(
+        (claim, topics, data) = RECEIPTS.deposit(
             FlatReceipts.ReceiptEnv(cfg.network, cfg.evmPartition, cfg.evmShard, cfg.vault),
-            W.slice(proofPos, W.offset(reason) + reason.length - proofPos)
+            W.slice(proofPos, W.offset(reason) + reason.length - proofPos),
+            witness
         );
         if (
             topics.length != 2 || topics[0] != DEPOSITED || uint256(topics[1]) != nonce

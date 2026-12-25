@@ -54,7 +54,7 @@ contract FlatClaimConflictTest is Test {
     {
         bytes32[257] memory empty = FlatSparse.defaults(FlatHash.CLAIM_NODE);
         FlatSparse.Cache memory cache;
-        FlatNative.Batch memory pending = FlatNative.batch();
+        FlatNative.Batch memory pending = FlatNative.batch(claim.packed.length);
         uint256 end;
         (updated, end) = FlatSparse.claim(opening, 0, claim, root, empty, cache, pending);
         assertEq(end, opening.length);

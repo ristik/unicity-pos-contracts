@@ -55,7 +55,7 @@ abstract contract ERC20FlatOrdinary {
         x.cfg = _config(gamma);
         x.sids.slots = new bytes32[](32);
         x.claims.slots = new bytes32[](32);
-        x.batch = FlatNative.batch();
+        x.batch = FlatNative.batch(evidence.length);
         uint64 levels = W.prelude(evidence);
         uint256 pos = 14;
         for (uint64 remaining = levels; remaining != 0; --remaining) {
@@ -87,10 +87,24 @@ abstract contract ERC20FlatOrdinary {
         count = W.number(evidence, r, 8);
         if (count == 0) revert BadStep();
         next = r + 8;
-        (FlatPart memory part, bytes32 sid, FlatClaim memory claim, FlatClaim memory deposit) =
-            LINEAGE.mint(x.cfg, x.part, root, alloc, mint, proof);
+        FlatPart memory part;
+        bytes32 sid;
+        FlatClaim memory claim;
+        FlatClaim memory deposit;
+        // Every refusal of the helper is BadStep, as in the recovery verifier.
+        try LINEAGE.mint(x.cfg, x.part, root, alloc, mint, proof) returns (
+            FlatPart memory result,
+            bytes32 source,
+            FlatClaim memory anchor,
+            FlatClaim memory funding
+        ) {
+            (part, sid, claim, deposit) = (result, source, anchor, funding);
+        } catch {
+            revert BadStep();
+        }
         if (!_add(x.sids, sid, 0)) revert BadStep();
-        if (root && _add(x.claims, deposit.key, deposit.value)) {
+        // A deposit proven by its block-hash path leaves no claim.
+        if (deposit.packed.length != 0 && _add(x.claims, deposit.key, deposit.value)) {
             FlatNative.append(x.batch, deposit);
         }
         if (_add(x.claims, claim.key, claim.value)) FlatNative.append(x.batch, claim);
@@ -108,8 +122,17 @@ abstract contract ERC20FlatOrdinary {
         uint256 scratch = W.freeMemory();
         bytes calldata pair;
         (pair, next) = W.stepBlob(evidence, pos, W.MAX_PAIR);
-        (FlatPart memory part, bytes32 sid, FlatClaim memory claim, FlatVerdict memory verdict) =
-            LINEAGE.transfer(x.cfg, x.part, ending, pair);
+        FlatPart memory part;
+        bytes32 sid;
+        FlatClaim memory claim;
+        FlatVerdict memory verdict;
+        try LINEAGE.transfer(x.cfg, x.part, ending, pair) returns (
+            FlatPart memory result, bytes32 source, FlatClaim memory anchor, FlatVerdict memory v
+        ) {
+            (part, sid, claim, verdict) = (result, source, anchor, v);
+        } catch {
+            revert BadStep();
+        }
         if (!_add(x.sids, sid, 0)) revert BadStep();
         if (_add(x.claims, claim.key, claim.value)) FlatNative.append(x.batch, claim);
         W.copyPart(x.part, part);

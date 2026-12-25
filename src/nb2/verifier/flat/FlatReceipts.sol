@@ -9,6 +9,7 @@ import {Nb2Cert} from "../Nb2Cert.sol";
 import {Nb2Crypto} from "../Nb2Crypto.sol";
 import {Nb2Evm} from "../Nb2Evm.sol";
 import {FlatClaim, FlatHash, FlatWire as W, BadStep} from "./FlatTypes.sol";
+import {FlatNative} from "./FlatNative.sol";
 
 contract FlatReceipts {
     struct ReceiptEnv {
@@ -30,39 +31,98 @@ contract FlatReceipts {
         return (_claim(u), u.stateHash);
     }
 
+    /// @notice A receipt proof that travels by itself: version 1 with a certificate or version 2 with a block-hash path.
+    /// @return claim the certificate's claim, which the caller must verify. By path nothing is left to verify and
+    ///         `claim.packed` is empty.
     function receipt(ReceiptEnv calldata env, bytes calldata proof)
         external
         view
         returns (FlatClaim memory claim, bytes32[] memory topics, bytes memory data)
     {
+        (uint256 version, bytes calldata first, uint256 next) = _open(proof, 2);
+        if (version == 1) return _byCertificate(env, first, next);
+        (topics, data) = _byPath(env, first, next);
+    }
+
+    /// @notice The deposit proof inside a signed root reason, always version 1. With an empty witness the certificate proves
+    ///         the header, as above. Otherwise the witness does, the certificate isn't read and `claim.packed` is empty.
+    function deposit(ReceiptEnv calldata env, bytes calldata proof, bytes calldata witness)
+        external
+        view
+        returns (FlatClaim memory claim, bytes32[] memory topics, bytes memory data)
+    {
+        (, bytes calldata first, uint256 next) = _open(proof, 1);
+        if (witness.length == 0) return _byCertificate(env, first, next);
+        (topics, data) = _byPath(env, witness, next);
+    }
+
+    /// @dev Bounds and scans the container. Returns its version, its first byte string and the position after that.
+    function _open(bytes calldata proof, uint256 maxVersion)
+        private
+        pure
+        returns (uint256 version, bytes calldata first, uint256 next)
+    {
         uint256 p = W.offset(proof);
         if (proof.length > W.MAX_RECEIPT) revert BadStep();
         // Heads, node count and outer caps first; only then the scan, the UC and the header.
-        W.boundReceipt(p, p + proof.length);
+        version = W.boundReceipt(p, p + proof.length, maxVersion);
         if (C.scan(p, p + proof.length, false) != 0) revert BadStep();
-        p = C.version(C.array(p, 6), 1);
-        (uint256 ucPos, uint256 ucLen, uint256 next) = C.bstr(p);
-        if (ucLen > 16384 || env.shard.length == 0) revert BadStep();
-        Nb2Cert.Uc memory u =
-            _certificate(W.slice(ucPos, ucLen), env.network, env.partition, env.shard);
-        (uint256 headerPos, uint256 headerLen, uint256 q) = C.bstr(next);
-        if (headerLen > 2048) revert BadStep();
-        (bool ok, bytes32 root) =
-            Nb2Evm.header(headerPos, headerLen, u.blockHashNull, u.blockHash, u.stateHash);
+        uint256 len;
+        (p, len, next) = C.bstr(C.version(C.array(p, 6), version));
+        first = W.slice(p, len);
+    }
+
+    function _byCertificate(ReceiptEnv calldata env, bytes calldata uc, uint256 p)
+        private
+        view
+        returns (FlatClaim memory claim, bytes32[] memory topics, bytes memory data)
+    {
+        if (env.shard.length == 0) revert BadStep();
+        Nb2Cert.Uc memory u = _certificate(uc, env.network, env.partition, env.shard);
+        (Nb2Evm.Header memory h, uint256 next) = _header(p);
+        if (u.blockHashNull || h.hash != u.blockHash || h.stateRoot != u.stateHash) {
+            revert BadStep();
+        }
+        (topics, data) = _log(env.emitter, h.receiptsRoot, next);
+        claim = _claim(u);
+    }
+
+    /// @dev The chain's own block-hash history stands in for the certificate, at any age.
+    function _byPath(ReceiptEnv calldata env, bytes calldata witness, uint256 p)
+        private
+        view
+        returns (bytes32[] memory topics, bytes memory data)
+    {
+        (Nb2Evm.Header memory h, uint256 next) = _header(p);
+        if (!FlatNative.inHistory(witness, h.number, h.hash)) revert BadStep();
+        return _log(env.emitter, h.receiptsRoot, next);
+    }
+
+    function _header(uint256 p) private pure returns (Nb2Evm.Header memory h, uint256 next) {
+        uint256 len;
+        (p, len, next) = C.bstr(p);
+        bool ok;
+        (ok, h) = Nb2Evm.readHeader(p, len);
         if (!ok) revert BadStep();
+    }
+
+    function _log(address emitter, bytes32 receiptsRoot, uint256 p)
+        private
+        pure
+        returns (bytes32[] memory topics, bytes memory data)
+    {
         (uint256 txIndex, uint256 logIndex, uint256[] memory positions, uint256[] memory lengths) =
-            _receiptPath(q);
-        uint256 valuePos;
-        uint256 valueLen;
-        (ok, valuePos, valueLen) = Nb2Evm.trieValue(root, txIndex, positions, lengths);
+            _receiptPath(p);
+        (bool ok, uint256 valuePos, uint256 valueLen) =
+            Nb2Evm.trieValue(receiptsRoot, txIndex, positions, lengths);
         if (!ok) revert BadStep();
         (uint256 err, Nb2Evm.Log memory lg) = Nb2Evm.receiptLog(valuePos, valueLen, logIndex);
-        if (err != 0 || lg.emitter != env.emitter) revert BadStep();
+        if (err != 0 || lg.emitter != emitter) revert BadStep();
         topics = new bytes32[](lg.topicCount);
         for (uint256 i; i < topics.length; ++i) {
             topics[i] = Nb2Evm.topic(lg, i);
         }
-        return (_claim(u), topics, W.slice(lg.dataPos, lg.dataLen));
+        data = W.slice(lg.dataPos, lg.dataLen);
     }
 
     function _receiptPath(uint256 p)

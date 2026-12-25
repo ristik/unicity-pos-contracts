@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.37;
+
+import {NativeBridgeVault11} from "../../../src/nb2/NativeBridgeVault11.sol";
+import {FlatVerdict, FlatWire} from "../../../src/nb2/verifier/flat/FlatTypes.sol";
+import {CertBatchDouble} from "../verifier/Nb2Doubles.sol";
+import {FlatHarness} from "../flat/FlatHarness.sol";
+
+/// @dev Accepts every certificate batch and uses exactly the native charge for it. The verdicts themselves are tested by the
+///      vector suites with the checking double.
+contract MeteredCertBatch {
+    address private constant SCHEDULE = address(0xce47);
+
+    fallback(bytes calldata req) external returns (bytes memory) {
+        uint256 start = gasleft();
+        (uint256 charge,,,,,) = CertBatchDouble(payable(SCHEDULE)).nb2Schedule(req);
+        require(start - gasleft() < charge, "schedule costs more than the charge");
+        while (start - gasleft() + 400 < charge) {}
+        return abi.encode(uint256(2), uint256(1));
+    }
+}
+
+/// @dev Accepts every membership proof and uses the native charge 2,000 + 16 L + 250 (1 + d).
+contract MeteredMembership {
+    fallback(bytes calldata req) external returns (bytes memory) {
+        uint256 start = gasleft();
+        uint256 siblings = (req.length - 136) / 32;
+        uint256 charge = 2000 + 16 * req.length + 250 * (1 + siblings);
+        while (start - gasleft() + 400 < charge) {}
+        return abi.encode(uint256(1), uint256(1));
+    }
+}
+
+/// @notice Transaction gas of the flow a wallet runs in one go: the deposit, and the return of the token minted from it with every
+///         certificate of the current epoch. The precompiles use their native charge. Every account and slot is cold, the vault's
+///         slots hold values of an earlier segment and the recipient exists.
+contract NB2ImmediateReturnGasTest is FlatHarness {
+    address private constant VAULT = address(0xf200);
+    address private constant VERIFIER = address(0xf203);
+    uint256 private constant K = 64;
+
+    function setUp() public override {
+        super.setUp();
+        vm.etch(address(0xf201), address(receipts).code);
+        // The reference configuration pins Kec(0x600000) as the ordinary verifier's runtime hash.
+        vm.etch(VERIFIER, hex"600000");
+        bytes32 profile = sha256(vm.readFileBinary(string.concat(DIR, "semantic-profile.bin")));
+        deployCodeTo(
+            "NB2Settle.t.sol:CorpusVault11",
+            abi.encode(gamma, RECOVERY, keccak256(hex"600300"), profile, uint64(0)),
+            VAULT
+        );
+        vm.etch(VERIFIER, address(ordinary).code);
+        vm.etch(address(0xce47), type(CertBatchDouble).runtimeCode);
+        vm.etch(address(0x0100), type(MeteredCertBatch).runtimeCode);
+        vm.etch(address(0x0102), type(MeteredMembership).runtimeCode);
+    }
+
+    function _evidence(string memory name) private view returns (bytes memory evidence) {
+        evidence = vm.readFileBinary(string.concat(_path(name), "evidence.bin"));
+        bytes2 version = bytes2(FlatWire.VERSION);
+        evidence[4] = version[0];
+        evidence[5] = version[1];
+    }
+
+    function _cool(address recipient) private {
+        address[7] memory all = [
+            VAULT,
+            VERIFIER,
+            address(lineage),
+            address(receipts),
+            recipient,
+            address(0x0100),
+            address(0x0102)
+        ];
+        for (uint256 i; i < all.length; ++i) {
+            vm.cool(all[i]);
+        }
+    }
+
+    function _measure(string memory name) private {
+        bytes memory evidence = _evidence(name);
+        FlatVerdict memory v =
+            abi.decode(vm.readFileBinary(string.concat(_path(name), "verdict.bin")), (FlatVerdict));
+        uint256 c = v.minSegment;
+        for (uint256 i; i < 2 * K; ++i) {
+            vm.store(VAULT, bytes32(16 + i), keccak256(abi.encode("earlier", i)));
+        }
+        for (uint256 i = 1; i < 5; ++i) {
+            vm.store(VAULT, bytes32(i), keccak256(abi.encode("word", i)));
+        }
+        vm.store(
+            VAULT,
+            bytes32(0),
+            bytes32((uint256(3) << 200) | (c << 152) | (uint256(10) << 144) | (v.amount * 2))
+        );
+        vm.deal(VAULT, v.amount * 2);
+        vm.deal(v.recipient, 1);
+        vm.deal(address(this), 10 ether);
+
+        bytes memory owner =
+            hex"d99878830141015821021111111111111111111111111111111111111111111111111111111111111111";
+        _cool(v.recipient);
+        NativeBridgeVault11(payable(VAULT)).deposit{value: v.amount}(owner, keccak256("secret"));
+        uint256 deposited = vm.lastFrameGas().gasTotalUsed;
+
+        _cool(v.recipient);
+        uint256 before = gasleft();
+        NativeBridgeVault11(payable(VAULT)).redeem(evidence, v.eta, v.minSegment, "");
+        uint256 around = before - gasleft();
+        uint256 returned = vm.lastFrameGas().gasTotalUsed;
+        assertEq(v.recipient.balance, 1 + v.amount);
+
+        _cool(v.recipient);
+        ordinary.verifyReturn(gamma, evidence);
+        uint256 verified = vm.lastFrameGas().gasTotalUsed;
+        emit log_named_uint(string.concat(name, " evidence bytes"), evidence.length);
+        emit log_named_uint(string.concat(name, " deposit"), deposited);
+        emit log_named_uint(string.concat(name, " return"), returned);
+        emit log_named_uint(string.concat(name, " return, call only"), around);
+        emit log_named_uint(string.concat(name, " verifyReturn"), verified);
+        emit log_named_uint(string.concat(name, " deposit and return"), deposited + returned);
+    }
+
+    function testRootGas() external {
+        _measure("root");
+    }
+
+    function testOneSplitGas() external {
+        _measure("one-split");
+    }
+
+    function testTransfersGas() external {
+        _measure("transfers");
+    }
+}

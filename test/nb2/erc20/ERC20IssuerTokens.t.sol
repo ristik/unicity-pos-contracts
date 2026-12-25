@@ -389,7 +389,7 @@ contract ERC20IssuerTokensTest is IssuerDeployer {
         return abi.encodeWithSignature(
             "redeemRecovered(bytes)",
             abi.encodePacked(
-                uint16(0x0101),
+                uint16(0x0102),
                 uint64(14),
                 pageRoot,
                 uint8(1),

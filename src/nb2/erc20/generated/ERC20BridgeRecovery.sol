@@ -155,10 +155,11 @@ abstract contract ERC20FlatRecovery {
         Maps memory maps;
         maps.sidEmpty = FlatSparse.defaults(FlatHash.SID_NODE);
         maps.claimEmpty = FlatSparse.defaults(FlatHash.CLAIM_NODE);
-        maps.pending = FlatNative.batch();
+        // Certificates come from the packet's pages only, each from bytes of its own.
+        maps.pending = FlatNative.batch(r.pageCount * 4096);
         if (!r.resume) {
             bytes memory prelude = Packet.read(r, b, 0, 14);
-            if (bytes6(W.mword(prelude, 0)) != hex"4e42324c0101") revert BadStep();
+            if (bytes6(W.mword(prelude, 0)) != W.PRELUDE) revert BadStep();
             s.levels = uint64(bytes8(W.mword(prelude, 6)));
             if (s.levels == 0) revert BadStep();
             s.phase = 1;
@@ -170,11 +171,13 @@ abstract contract ERC20FlatRecovery {
         FlatConfig memory cfg = _config();
         FlatVerdict memory verdict;
         for (uint256 i; i < r.opCount; ++i) {
-            if (r.operations[i].opcode != s.phase) revert BadStep();
+            uint8 opcode = r.operations[i].opcode;
+            // Opcode 4, a root mint with its deposit by path, stands where opcode 1 does.
+            if (opcode != s.phase && (opcode != 4 || s.phase != 1)) revert BadStep();
             // Large temporary ABI buffers are reused on every operation. The
             // cursor, map and pending B1 buffer already live below this pointer.
             uint256 scratch = W.freeMemory();
-            verdict = _step(b, r, s, maps, cfg, r.operations[i].pos);
+            verdict = _step(b, r, s, maps, cfg, opcode, r.operations[i].pos);
             if (s.phase == 0) {
                 if (i + 1 != r.opCount) revert BadStep();
             } else {
@@ -208,13 +211,14 @@ abstract contract ERC20FlatRecovery {
         Cursor memory s,
         Maps memory maps,
         FlatConfig memory cfg,
+        uint8 opcode,
         uint256 p
     ) private view returns (FlatVerdict memory verdict) {
         FlatPart memory next;
         FlatClaim memory claim;
         bytes32 sid;
         if (s.phase == 3) {
-            (bytes memory pair, uint256 pos) = Packet.blob(r, b, s.pos, W.MAX_PAIR);
+            (bytes memory pair, uint256 pos) = Packet.blob(r, b, s.pos, 0, W.MAX_PAIR);
             uint8 ending = --s.transfers != 0 ? 0 : s.levels == 1 ? 2 : 1;
             try LINEAGE.transfer(cfg, s.part, ending, pair) returns (
                 FlatPart memory result,
@@ -237,10 +241,9 @@ abstract contract ERC20FlatRecovery {
             (s.seen, p) = FlatSparse.sid(b, p, sid, s.seen, maps.sidEmpty);
         } else {
             FlatClaim memory deposit;
-            bool root = s.phase == 1;
-            (next, sid, claim, deposit) = _mint(b, r, s, cfg, root);
+            (next, sid, claim, deposit) = _mint(b, r, s, cfg, opcode);
             (s.seen, p) = FlatSparse.sid(b, p, sid, s.seen, maps.sidEmpty);
-            if (root) {
+            if (opcode == 1) {
                 (s.claims, p) = FlatSparse.claim(
                     b, p, deposit, s.claims, maps.claimEmpty, maps.cache, maps.pending
                 );
@@ -257,7 +260,7 @@ abstract contract ERC20FlatRecovery {
         Packet.Run memory r,
         Cursor memory s,
         FlatConfig memory cfg,
-        bool root
+        uint8 opcode
     )
         private
         view
@@ -268,13 +271,16 @@ abstract contract ERC20FlatRecovery {
             FlatClaim memory deposit
         )
     {
-        (bytes memory alloc, uint256 p) = Packet.blob(r, b, s.pos, W.allocationCap(s.phase));
-        (bytes memory mint, uint256 q) = Packet.blob(r, b, p, W.mintCap(s.phase));
-        (bytes memory proof, uint256 end) = Packet.blob(r, b, q, W.MAX_MINT_PROOF);
+        // A root's allocation is exactly what its opcode says: empty, or the witness of the deposit.
+        uint256 least = opcode == 4 ? W.WITNESS : 0;
+        uint256 cap = opcode == 1 ? 0 : W.allocationCap(s.phase);
+        (bytes memory alloc, uint256 p) = Packet.blob(r, b, s.pos, least, cap);
+        (bytes memory mint, uint256 q) = Packet.blob(r, b, p, 0, W.mintCap(s.phase));
+        (bytes memory proof, uint256 end) = Packet.blob(r, b, q, 0, W.MAX_MINT_PROOF);
         s.transfers = uint64(bytes8(W.mword(Packet.read(r, b, end, 8), 0)));
         if (s.transfers == 0) revert BadStep();
         s.pos = uint64(end + 8);
-        try LINEAGE.mint(cfg, s.part, root, alloc, mint, proof) returns (
+        try LINEAGE.mint(cfg, s.part, opcode != 2, alloc, mint, proof) returns (
             FlatPart memory result,
             bytes32 source,
             FlatClaim memory anchor,
@@ -375,7 +381,8 @@ abstract contract ERC20FlatRecovery {
         ) {
             if (
                 topics.length != 2 || topics[0] != topic || topics[1] != session
-                    || data.length != width || !FlatNative.singleton(claim)
+                    || data.length != width
+                    || (claim.packed.length != 0 && !FlatNative.singleton(claim))
             ) revert BadPredecessor();
             return data;
         } catch {

@@ -108,10 +108,11 @@ library FlatPacket {
         for (uint256 i; i < r.opCount; ++i) {
             _need(b, p, 1);
             uint256 op = W.number(b, p++, 1);
-            if (op == 0 || op > 3) revert BadPacket();
+            if (op == 0 || op > 4) revert BadPacket();
             r.operations[i] = Operation(uint8(op), uint32(p));
             p = _sparseEnd(b, p);
             p = _claimEnd(b, p);
+            // Only a root mint by certificate opens a second claim, its deposit's.
             if (op == 1) p = _claimEnd(b, p);
         }
         if (p != b.length) revert BadPacket();
@@ -235,13 +236,14 @@ library FlatPacket {
         r.pageCursor = cursor;
     }
 
-    function blob(Run memory r, bytes calldata b, uint256 pos, uint256 cap)
+    /// @dev A length outside [least, cap] is refused before anything behind the prefix is read.
+    function blob(Run memory r, bytes calldata b, uint256 pos, uint256 least, uint256 cap)
         internal
         pure
         returns (bytes memory out, uint256 next)
     {
         uint256 len = uint32(bytes4(W.mword(read(r, b, pos, 4), 0)));
-        if (len > cap) revert BadStep();
+        if (len < least || len > cap) revert BadStep();
         out = read(r, b, pos + 4, len);
         next = pos + 4 + len;
     }

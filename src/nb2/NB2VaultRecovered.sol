@@ -12,7 +12,13 @@ import {FlatNative} from "./verifier/flat/FlatNative.sol";
 import {FlatPacket} from "./verifier/flat/FlatPacket.sol";
 import {FlatReceipts} from "./verifier/flat/FlatReceipts.sol";
 import {INativeBridgeRecovery11} from "./verifier/flat/NativeBridgeRecovery11.sol";
-import {FlatClaim, BadPacket, BadPredecessor, BadStep} from "./verifier/flat/FlatTypes.sol";
+import {
+    FlatClaim,
+    FlatWire,
+    BadPacket,
+    BadPredecessor,
+    BadStep
+} from "./verifier/flat/FlatTypes.sol";
 
 /// @dev The recovery verifier's public bindings read by the vault constructor.
 interface IRecoveryBindings {
@@ -22,6 +28,7 @@ interface IRecoveryBindings {
     function ORDINARY_HASH() external view returns (bytes32);
     function RECEIPTS() external view returns (address);
     function RECEIPTS_HASH() external view returns (bytes32);
+    function REGISTRY_HASH() external view returns (bytes32);
     function PINS() external view returns (bytes32);
     function GENERATION() external view returns (bytes32);
 }
@@ -46,6 +53,7 @@ abstract contract NB2VaultRecovered is NB2VaultBase {
     bytes32 public immutable RECOVERY_RUNTIME;
     bytes32 public immutable RECOVERY_GENERATION;
     bytes32 public immutable RECOVERY_PINS;
+    bytes32 private immutable _REGISTRY_HASH;
     uint64 private immutable _CHAIN_ID;
     uint16 private immutable _NETWORK;
     uint32 private immutable _EVM_PARTITION;
@@ -76,6 +84,7 @@ abstract contract NB2VaultRecovered is NB2VaultBase {
         RECOVERY_RUNTIME = recoveryRuntime;
         RECOVERY_GENERATION = generation;
         RECOVERY_PINS = pins;
+        _REGISTRY_HASH = FlatNative.REGISTRY.codehash;
         _CHAIN_ID = uint64(c.chainId);
         _NETWORK = uint16(c.network);
         _EVM_PARTITION = uint32(c.evmPartition);
@@ -104,16 +113,18 @@ abstract contract NB2VaultRecovered is NB2VaultBase {
             recovery.codehash != runtimeHash || r.VAULT() != address(this) || r.DOMAIN() != D
                 || r.ORDINARY() != c.verifier || r.ORDINARY_HASH() != c.verifierCodeHash
                 || receipts.codehash != r.RECEIPTS_HASH() || receipts.code.length == 0
+                || FlatNative.REGISTRY.codehash != r.REGISTRY_HASH()
         ) revert NB2Config.BadConfig(14);
         generation = r.GENERATION();
         pins = r.PINS();
         if (generation == 0 || pins == 0) revert NB2Config.BadConfig(14);
     }
 
-    /// @dev The pinned recovery verifier still has the pinned runtime. Test adapters whose fixture runtime hash is a
-    ///      placeholder override this and nothing else of the check.
+    /// @dev The recovery verifier and the registry, which answers for receipts by path, still have their pinned runtime. Test
+    ///      adapters whose fixture runtime hash is a placeholder override this and nothing else of the check.
     function _recoveryIntact() internal view virtual returns (bool) {
-        return RECOVERY.codehash == RECOVERY_RUNTIME;
+        return
+            RECOVERY.codehash == RECOVERY_RUNTIME && FlatNative.REGISTRY.codehash == _REGISTRY_HASH;
     }
 
     fallback() external {
@@ -194,7 +205,10 @@ abstract contract NB2VaultRecovered is NB2VaultBase {
             uint256 gapsPos
         )
     {
-        if (b.length < 43 + 4 || uint16(bytes2(b[0:2])) != 0x0101 || uint64(bytes8(b[2:10])) < 14) revert BadPacket();
+        if (
+            b.length < 43 + 4 || uint16(bytes2(b[0:2])) != FlatWire.VERSION
+                || uint64(bytes8(b[2:10])) < 14
+        ) revert BadPacket();
         kind = uint8(b[42]);
         if (kind != 1 && kind != 2) revert BadPacket();
         uint256 len = uint32(bytes4(b[43:47]));
@@ -279,7 +293,8 @@ abstract contract NB2VaultRecovered is NB2VaultBase {
         ) {
             if (
                 topics.length != 2 || topics[0] != topic || topics[1] != session
-                    || data.length != width || !FlatNative.singleton(claim)
+                    || data.length != width
+                    || (claim.packed.length != 0 && !FlatNative.singleton(claim))
             ) {
                 revert BadPredecessor();
             }

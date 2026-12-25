@@ -221,54 +221,68 @@ library Nb2Evm {
         return !it.list && it.len == n;
     }
 
-    /// @dev The pinned Cancun header (go-ethereum v1.14.11 types.Header, exactly 20 fields) bound to the certified input
-    ///      record: keccak(header) == blockHash and stateRoot == the state hash. Returns the receipts root.
+    struct Header {
+        bytes32 hash;
+        uint256 number;
+        bytes32 stateRoot;
+        bytes32 receiptsRoot;
+    }
+
+    /// @dev The pinned Cancun header bound to the certified input record: keccak(header) == blockHash and stateRoot == the
+    ///      state hash. Returns the receipts root.
     function header(
         uint256 p,
         uint256 len,
         bool blockHashNull,
         bytes32 blockHash,
         bytes32 stateHash
-    ) internal pure returns (bool ok, bytes32 receiptsRoot) {
-        if (!decodes(p, len)) return (false, 0);
+    ) internal pure returns (bool, bytes32) {
+        (bool ok, Header memory h) = readHeader(p, len);
+        if (!ok || blockHashNull || h.hash != blockHash || h.stateRoot != stateHash) {
+            return (false, 0);
+        }
+        return (true, h.receiptsRoot);
+    }
+
+    /// @dev The pinned Cancun header (go-ethereum v1.14.11 types.Header, exactly 20 fields) on its own. The caller binds its
+    ///      hash to a block of the chain.
+    function readHeader(uint256 p, uint256 len) internal pure returns (bool, Header memory h) {
+        if (!decodes(p, len)) return (false, h);
         (, Item memory l) = head(p, p + len);
-        if (!l.list) return (false, 0);
+        if (!l.list) return (false, h);
         (Item[] memory f, uint256 n) = kids(l, 20);
-        if (n != 20) return (false, 0);
+        if (n != 20) return (false, h);
         uint256[20] memory widths =
             [uint256(32), 32, 20, 32, 32, 32, 256, 0, 0, 0, 0, 0, 0, 32, 8, 0, 32, 0, 0, 32];
         for (uint256 i; i < 20; ++i) {
-            if (f[i].list) return (false, 0);
-            if (widths[i] != 0 && f[i].len != widths[i]) return (false, 0);
+            if (f[i].list) return (false, h);
+            if (widths[i] != 0 && f[i].len != widths[i]) return (false, h);
         }
         bool okInt;
         uint256 v;
         // difficulty: a canonical big integer, zero
         (okInt, v) = _int(f[7], 32);
-        if (!okInt || v != 0) return (false, 0);
+        if (!okInt || v != 0) return (false, h);
         // number: below 2^63
         (okInt, v) = _int(f[8], 8);
-        if (!okInt || v > uint256(type(uint64).max) >> 1) return (false, 0);
+        if (!okInt || v > uint256(type(uint64).max) >> 1) return (false, h);
+        h.number = v;
         for (uint256 i = 9; i <= 11; ++i) {
             (okInt,) = _int(f[i], 8); // gasLimit, gasUsed, timestamp
-            if (!okInt) return (false, 0);
+            if (!okInt) return (false, h);
         }
-        if (f[12].len > 32) return (false, 0); // extraData
+        if (f[12].len > 32) return (false, h); // extraData
         (okInt, v) = _int(f[15], 8); // baseFeePerGas: 0 < v < 2^64
-        if (!okInt || v == 0) return (false, 0);
+        if (!okInt || v == 0) return (false, h);
         (okInt, v) = _int(f[17], 8); // blobGasUsed
-        if (!okInt || v != 0) return (false, 0);
+        if (!okInt || v != 0) return (false, h);
         (okInt, v) = _int(f[18], 8); // excessBlobGas
-        if (!okInt || v != 0) return (false, 0);
-        if (_word(f[1].pos) != EMPTY_UNCLES || _word(f[16].pos) != EMPTY_TRIE) return (false, 0);
-        bytes32 bh;
-        assembly ("memory-safe") {
-            let m := mload(0x40)
-            calldatacopy(m, p, len)
-            bh := keccak256(m, len)
-        }
-        if (blockHashNull || bh != blockHash || _word(f[3].pos) != stateHash) return (false, 0);
-        return (true, _word(f[5].pos));
+        if (!okInt || v != 0) return (false, h);
+        if (_word(f[1].pos) != EMPTY_UNCLES || _word(f[16].pos) != EMPTY_TRIE) return (false, h);
+        h.hash = _keccakItem(p, len);
+        h.stateRoot = _word(f[3].pos);
+        h.receiptsRoot = _word(f[5].pos);
+        return (true, h);
     }
 
     function _keccakItem(uint256 p, uint256 len) private pure returns (bytes32 h) {

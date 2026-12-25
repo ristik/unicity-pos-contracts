@@ -12,6 +12,7 @@ contract MockRecovery {
     bytes32 public ORDINARY_HASH;
     address public RECEIPTS;
     bytes32 public RECEIPTS_HASH;
+    bytes32 public REGISTRY_HASH = 0xff00000000000000000000000000000000000002.codehash;
     bytes32 public PINS;
     bytes32 public GENERATION;
 
@@ -151,6 +152,11 @@ contract NB2Vault11BuildTest is ProdHarness {
             bytes32(uint256(1))
         );
         _vault(gr.gamma, address(good), address(good).codehash, gr.profile);
+        // The registry answers for receipts by path: its installed code must be the one the recovery verifier pinned.
+        bytes memory registry = REGISTRY.code;
+        vm.etch(REGISTRY, hex"600300");
+        _refused(gr.gamma, address(good), address(good).codehash, gr.profile, 14);
+        vm.etch(REGISTRY, registry);
         // The ordinary verifier's runtime hash in Γ is checked against the live code.
         vm.etch(address(gr.ordinary), hex"00");
         _refused(gr.gamma, address(good), address(good).codehash, gr.profile, 15);
