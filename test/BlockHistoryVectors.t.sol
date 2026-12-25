@@ -24,20 +24,33 @@ contract BlockHistoryVectorsTest is SealRegistryB1Helpers {
         return vm.parseJsonBytes(vm.readFile(file), path);
     }
 
+    // A path with [*] selects one field of every row. Its result is an encoded array, or the bare value if there is one row.
+
     function readWords(string calldata file, string calldata path)
         external
         view
-        returns (bytes32[] memory)
+        returns (bytes32[] memory words)
     {
-        return vm.parseJsonBytes32Array(vm.readFile(file), path);
+        if (!vm.contains(path, "[*]")) {
+            return vm.parseJsonBytes32Array(vm.readFile(file), path);
+        }
+        string[] memory rows = strings(vm.parseJson(vm.readFile(file), path));
+        words = new bytes32[](rows.length);
+        for (uint256 i = 0; i < rows.length; i++) {
+            words[i] = vm.parseBytes32(string.concat("0x", rows[i]));
+        }
     }
 
     function readUints(string calldata file, string calldata path)
         external
         view
-        returns (uint256[] memory)
+        returns (uint256[] memory rows)
     {
-        return vm.parseJsonUintArray(vm.readFile(file), path);
+        if (!vm.contains(path, "[*]")) return vm.parseJsonUintArray(vm.readFile(file), path);
+        bytes memory raw = vm.parseJson(vm.readFile(file), path);
+        if (raw.length != 32) return abi.decode(raw, (uint256[]));
+        rows = new uint256[](1);
+        rows[0] = abi.decode(raw, (uint256));
     }
 
     function readStrings(string calldata file, string calldata path)
@@ -45,14 +58,21 @@ contract BlockHistoryVectorsTest is SealRegistryB1Helpers {
         view
         returns (string[] memory)
     {
-        return vm.parseJsonStringArray(vm.readFile(file), path);
+        return strings(vm.parseJson(vm.readFile(file), path));
+    }
+
+    /// @dev One word in hex digits takes 128 bytes; an array of two or more takes more than twice that.
+    function strings(bytes memory raw) internal pure returns (string[] memory rows) {
+        if (raw.length != 128) return abi.decode(raw, (string[]));
+        rows = new string[](1);
+        rows[0] = abi.decode(raw, (string));
     }
 
     function has(string calldata file, string calldata path) external view returns (bool) {
         return vm.keyExistsJson(vm.readFile(file), path);
     }
 
-    function at(string memory list, uint256 i, string memory field)
+    function row(string memory list, uint256 i, string memory field)
         internal
         pure
         returns (string memory)
@@ -131,7 +151,7 @@ contract BlockHistoryVectorsTest is SealRegistryB1Helpers {
         assertEq(chains, 3);
         for (uint256 c = 0; c < chains; c++) {
             BlockHistoryHarness tree = new BlockHistoryHarness();
-            string memory opens = at("chains", c, ".opens");
+            string memory opens = row("chains", c, ".opens");
             bytes32[] memory parents = this.readWords(TREE, string.concat(opens, "[*].parentHash"));
             uint256[] memory counts = this.readUints(TREE, string.concat(opens, "[*].count"));
             bytes32[] memory roots = this.readWords(TREE, string.concat(opens, "[*].root"));
@@ -161,7 +181,7 @@ contract BlockHistoryVectorsTest is SealRegistryB1Helpers {
                 tree.append(leafOf(domain, n++));
             }
             assertEq(tree.root(), roots[i]);
-            string memory where = at("sizes", i, ".words");
+            string memory where = row("sizes", i, ".words");
             assertHistory(address(tree), TREE, where, where);
         }
         assertEq(n, 4097);
@@ -169,44 +189,46 @@ contract BlockHistoryVectorsTest is SealRegistryB1Helpers {
 
     /// The appends and refusals through `open` on the given state; the live root through the library.
     function test_theAppendsAndRefusals() public {
+        vm.pauseGasMetering(); // reading the file for every row takes most of a test's gas
         BlockHistoryHarness tree = new BlockHistoryHarness();
         string[] memory ids = this.readStrings(TREE, ".appends[*].id");
         uint256[] memory phases = this.readUints(TREE, ".appends[*].phase");
         assertEq(ids.length, 14);
         uint256 clean = vm.snapshotState();
         for (uint256 i = 0; i < ids.length; i++) {
-            store(A_SR, TREE, at("appends", i, ".pre"));
+            store(A_SR, TREE, row("appends", i, ".pre"));
             vm.store(A_SR, fixedSlot("phase"), bytes32(phases[i]));
             OpenArgs memory a = plainAt(5);
-            if (this.has(TREE, at("appends", i, ".staleRound"))) a.n = 0;
-            a.parentHash = word32(TREE, at("appends", i, ".parentHash"));
-            if (this.has(TREE, at("appends", i, ".revert"))) {
+            if (this.has(TREE, row("appends", i, ".staleRound"))) a.n = 0;
+            a.parentHash = word32(TREE, row("appends", i, ".parentHash"));
+            if (this.has(TREE, row("appends", i, ".revert"))) {
                 refuse(a, refusal(i));
             } else {
                 openAsSystem(a);
-                store(address(tree), TREE, at("appends", i, ".post"));
-                assertEq(tree.root(), word32(TREE, at("appends", i, ".root")), ids[i]);
+                store(address(tree), TREE, row("appends", i, ".post"));
+                assertEq(tree.root(), word32(TREE, row("appends", i, ".root")), ids[i]);
             }
-            assertHistory(A_SR, TREE, at("appends", i, ".post"), ids[i]);
+            assertHistory(A_SR, TREE, row("appends", i, ".post"), ids[i]);
             vm.revertToState(clean);
         }
     }
 
     /// @dev The vectors name the two errors that belong to the registry contract and not to the history.
     function refusal(uint256 i) internal view returns (bytes4 selector) {
-        string memory name = vm.parseJsonString(vm.readFile(TREE), at("appends", i, ".revert"));
+        string memory name = vm.parseJsonString(vm.readFile(TREE), row("appends", i, ".revert"));
         if (keccak256(bytes(name)) == keccak256("phase")) {
             return SealRegistry.PreviousNotFinalized.selector;
         }
         if (keccak256(bytes(name)) == keccak256("round")) {
             return SealRegistry.RoundNotAhead.selector;
         }
-        selector = bytes4(this.readBytes(TREE, at("appends", i, ".selector")));
+        selector = bytes4(this.readBytes(TREE, row("appends", i, ".selector")));
         assertTrue(selector == ZeroParentHash.selector || selector == HistoryFull.selector);
         assertEq(selector, bytes4(keccak256(bytes(name))));
     }
 
     function test_theProofsAndViews() public {
+        vm.pauseGasMetering(); // reading the file for every row takes most of a test's gas
         assertEq(checkCalls("proofs"), 55);
         assertEq(checkCalls("views"), 5);
     }
@@ -216,7 +238,7 @@ contract BlockHistoryVectorsTest is SealRegistryB1Helpers {
         n = ids.length;
         uint256 clean = vm.snapshotState();
         for (uint256 i = 0; i < n; i++) {
-            string memory records = at(list, i, ".records");
+            string memory records = row(list, i, ".records");
             if (!isEmpty(TREE, records)) {
                 uint256[] memory epochs = this.readUints(TREE, string.concat(records, "[*].epoch"));
                 bytes32[] memory roots = this.readWords(TREE, string.concat(records, "[*].root"));
@@ -227,9 +249,9 @@ contract BlockHistoryVectorsTest is SealRegistryB1Helpers {
                 }
             }
             (bool ok, bytes memory ret) =
-                A_SR.staticcall(this.readBytes(TREE, at(list, i, ".call")));
+                A_SR.staticcall(this.readBytes(TREE, row(list, i, ".call")));
             assertTrue(ok, ids[i]);
-            assertEq(ret, this.readBytes(TREE, at(list, i, ".output")), ids[i]);
+            assertEq(ret, this.readBytes(TREE, row(list, i, ".output")), ids[i]);
             vm.revertToState(clean);
         }
     }
@@ -246,20 +268,20 @@ contract BlockHistoryVectorsTest is SealRegistryB1Helpers {
         uint256[] memory counts = this.readUints(OPEN, ".opens[*].count");
         assertEq(parents.length, 8);
         for (uint256 i = 0; i < parents.length; i++) {
-            bytes memory data = this.readBytes(OPEN, at("opens", i, ".calldata"));
+            bytes memory data = this.readBytes(OPEN, row("opens", i, ".calldata"));
             assertEq(headWord(data, 32), bytes32(uint256(0x440)), "offset of the update");
             assertEq(headWord(data, 33), parents[i], "parent hash");
             vm.prank(A_SYS);
             (bool ok, bytes memory ret) = registry.call(data);
-            if (this.has(OPEN, at("opens", i, ".revert"))) {
+            if (this.has(OPEN, row("opens", i, ".revert"))) {
                 assertFalse(ok);
                 assertEq(ret, abi.encodeWithSelector(ZeroParentHash.selector));
             } else {
-                assertTrue(ok, at("opens", i, ""));
+                assertTrue(ok, row("opens", i, ""));
                 vm.store(registry, fixedSlot("phase"), bytes32(uint256(2)));
             }
             assertEq(uint256(vm.load(registry, fixedSlot("history.count"))), counts[i]);
-            string memory where = at("opens", i, ".history");
+            string memory where = row("opens", i, ".history");
             assertHistory(registry, OPEN, where, where);
         }
     }
