@@ -281,11 +281,11 @@ contract ERC20BridgeTest is Test {
             abi.encodeCall(
                 receipts.receipt, (FlatReceipts.ReceiptEnv(3, 8, hex"80", v.RECOVERY()), proof)
             ),
-            abi.encode(FlatClaim(0, 0, ""), topics, data)
+            abi.encode(FlatClaim(0, 0, hex"c1a1"), topics, data)
         );
         vm.mockCall(
             address(0x0100),
-            abi.encodePacked(uint32(0x02000001)),
+            abi.encodePacked(uint32(0x02010001)),
             abi.encode(uint256(2), uint256(1))
         );
         return abi.encodeWithSignature(

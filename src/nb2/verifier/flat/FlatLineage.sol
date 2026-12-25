@@ -101,7 +101,6 @@ contract FlatLineage {
         );
         if (scalar == 0 || scalar >= X.N) revert BadStep();
         bytes32 source = sha256(abi.encodePacked(hex"825820", m.tokenID, hex"5820", TOKENID));
-        _scan(proof, true);
         (sid,, claim) = _source(
             cfg, proof, rawMint, m.deadline, source, FlatOwner(0, 0), X.scalarAddress(scalar)
         );
@@ -125,17 +124,25 @@ contract FlatLineage {
         )
     {
         _checkReceipts();
-        _scan(pair, true);
-        uint256 p = C.array(W.offset(pair), 2);
-        uint256 start = p;
+        // [transaction, proof]: the transaction is scanned here, the proof where it is read.
+        uint256 start = W.offset(pair) + 1;
+        if (pair.length == 0 || bytes1(pair[0]) != 0x82) revert BadStep();
+        (bytes4 err, uint256 q) = C.scanItems(start, W.offset(pair) + pair.length, false, 1);
+        if (err != 0) revert BadStep();
+        uint256 p = start;
         p = C.version(C.array(C.tagged(p, 39045), 5), 2);
         Predicate memory next;
         (next, p) = _predicate(p);
         bytes32 mask;
         (mask, p) = C.bytes32At(p);
-        (bool noData, uint256 dp, uint256 dl, uint256 q) = C.nullable(p);
+        bool noData;
+        uint256 dp;
+        uint256 dl;
+        uint256 end = q;
+        (noData, dp, dl, q) = C.nullable(p);
         uint64 deadline;
         (deadline, p) = _deadline(q);
+        if (p != end) revert BadStep();
         bytes32 txHash;
         (sid, txHash, claim) = _source(
             cfg,
@@ -356,7 +363,8 @@ contract FlatLineage {
         if (sum != parent.amount || h != parent.parentManifest) revert BadStep();
     }
 
-    /// @dev `proof` is one item of a scanned unit: the mint's own blob, or the second element of a transfer's pair.
+    /// @dev `proof` is a blob or the rest of one. It must be exactly one canonical item, which this establishes in two parts: a scan up
+    ///      to the certificate, and the certificate's own strict parser from there to the end.
     function _source(
         FlatConfig calldata cfg,
         bytes calldata proof,
@@ -366,8 +374,12 @@ contract FlatLineage {
         FlatOwner memory owner,
         address minter
     ) private view returns (bytes32 sid, bytes32 txHash, FlatClaim memory claim) {
-        uint256 p = C.version(C.array(C.tagged(W.offset(proof), 39033), 5), 1);
-        p = C.version(C.array(C.tagged(p, 39031), 6), 2);
+        uint256 p = W.offset(proof);
+        // tag 39033, five elements, version 1. Then the certification data, the time and the path.
+        if (proof.length < 5 || bytes5(C.word(p)) != 0xd998798501) revert BadStep();
+        (bytes4 err, uint256 certificate) = C.scanItems(p + 5, p + proof.length, false, 3);
+        if (err != 0) revert BadStep();
+        p = C.version(C.array(C.tagged(p + 5, 39031), 6), 2);
         uint256 predStart = p;
         (Predicate memory origin, uint256 q) = _predicate(p);
         if (!origin.signature) revert BadStep();
@@ -390,7 +402,10 @@ contract FlatLineage {
         (uint256 time, uint256 afterTime) = C.uintIn(afterUnlock, 0, type(uint64).max);
         if (deadline != 0 && time >= deadline) revert BadStep();
         (uint256 path, uint256 len, uint256 uc) = C.bstr(afterTime);
-        if (len < 32 || len > 8224 || len != 32 + 32 * W.popcount(uint256(C.word(path)))) {
+        if (
+            uc != certificate || len < 32 || len > 8224
+                || len != 32 + 32 * W.popcount(uint256(C.word(path)))
+        ) {
             revert BadStep();
         }
         bytes32 root;

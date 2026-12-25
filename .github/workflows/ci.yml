@@ -99,10 +99,10 @@ jobs:
         with:
           # Pinned: the registry's runtime bytecode and code hash are protocol surface.
           version: v1.8.1
-      - name: Stage signed NB2 v1.1 vectors
+      - name: Stage signed NB2 vectors
         run: |
           git init --quiet "$RUNNER_TEMP/bft-core"
-          git -C "$RUNNER_TEMP/bft-core" fetch --quiet --depth 1 https://github.com/ristik/bft-core.git 8c1b6ca9ff18648f98f3df588e70d70285e6adc6
+          git -C "$RUNNER_TEMP/bft-core" fetch --quiet --depth 1 https://github.com/ristik/bft-core.git 273bbc18e1dd66da6719b63a964ab24b8b3c1ee6
           bash script/nb2/stage-flat-vectors.sh "$RUNNER_TEMP/bft-core"
       - name: VR suite against the PoS-capable build
         run: VR_BUILD=pos forge test --match-path "test/vr/*" --no-match-path "test/vr/pos/*"

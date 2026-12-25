@@ -4,7 +4,7 @@ pragma solidity 0.8.37;
 import {NativeBridgeVault11} from "../../../src/nb2/NativeBridgeVault11.sol";
 import {FlatVerdict, FlatWire} from "../../../src/nb2/verifier/flat/FlatTypes.sol";
 import {CertBatchDouble} from "../verifier/Nb2Doubles.sol";
-import {FlatHarness} from "../flat/FlatHarness.sol";
+import {PathHarness} from "../flat/PathHarness.sol";
 import {CorpusVault11} from "./NB2Settle.t.sol";
 
 /// @dev Accepts every certificate batch and uses exactly the native charge for it. The verdicts themselves are tested by the
@@ -35,7 +35,7 @@ contract MeteredMembership {
 /// @notice Transaction gas of the flow a wallet runs in one go: the deposit, and the return of the token minted from it with every
 ///         certificate of the current epoch. The precompiles use their native charge. Every account and slot is cold, the vault's
 ///         slots hold values of an earlier segment and the recipient exists.
-contract NB2ImmediateReturnGasTest is FlatHarness {
+contract NB2ImmediateReturnGasTest is PathHarness {
     address private constant VAULT = address(0xf200);
     address private constant VERIFIER = address(0xf203);
     uint256 private constant K = 64;
@@ -65,22 +65,23 @@ contract NB2ImmediateReturnGasTest is FlatHarness {
     }
 
     function _cool(address recipient) private {
-        address[7] memory all = [
+        address[8] memory all = [
             VAULT,
             VERIFIER,
             address(lineage),
             address(receipts),
             recipient,
             address(0x0100),
-            address(0x0102)
+            address(0x0102),
+            REGISTRY
         ];
         for (uint256 i; i < all.length; ++i) {
             vm.cool(all[i]);
         }
     }
 
-    function _measure(string memory name) private {
-        bytes memory evidence = _evidence(name);
+    /// @param ceiling of the whole flow: a little above the measured gas
+    function _measure(string memory name, bytes memory evidence, uint256 ceiling) private {
         FlatVerdict memory v =
             abi.decode(vm.readFileBinary(string.concat(_path(name), "verdict.bin")), (FlatVerdict));
         uint256 c = v.minSegment;
@@ -106,32 +107,39 @@ contract NB2ImmediateReturnGasTest is FlatHarness {
         uint256 deposited = vm.lastFrameGas().gasTotalUsed;
 
         _cool(v.recipient);
-        uint256 before = gasleft();
         NativeBridgeVault11(payable(VAULT)).redeem(evidence, v.eta, v.minSegment, "");
-        uint256 around = before - gasleft();
         uint256 returned = vm.lastFrameGas().gasTotalUsed;
         assertEq(v.recipient.balance, 1 + v.amount);
 
-        _cool(v.recipient);
-        ordinary.verifyReturn(gamma, evidence);
-        uint256 verified = vm.lastFrameGas().gasTotalUsed;
         emit log_named_uint(string.concat(name, " evidence bytes"), evidence.length);
         emit log_named_uint(string.concat(name, " deposit"), deposited);
         emit log_named_uint(string.concat(name, " return"), returned);
-        emit log_named_uint(string.concat(name, " return, call only"), around);
-        emit log_named_uint(string.concat(name, " verifyReturn"), verified);
         emit log_named_uint(string.concat(name, " deposit and return"), deposited + returned);
+        assertLe(deposited + returned, ceiling);
     }
 
-    function testRootGas() external {
-        _measure("root");
+    function testImmediateReturn() external {
+        _measure("root", _evidence("root"), 780_000);
     }
 
-    function testOneSplitGas() external {
-        _measure("one-split");
+    /// @dev The wallet asks for the proofs of the mint and of the return together, so both have the same certificate.
+    function testImmediateReturnWithOneCertificate() external {
+        _measure("root", this.oneCertificate(_evidence("root")), 740_000);
     }
 
-    function testTransfersGas() external {
-        _measure("transfers");
+    function testReturnAfterOneSplit() external {
+        _measure("one-split", _evidence("one-split"), 1_930_000);
+    }
+
+    function testReturnAfterTransfers() external {
+        _measure("transfers", _evidence("transfers"), 2_700_000);
+    }
+
+    /// @dev Only a wallet that comes back later, when the deposit's certificate is too old, needs the path.
+    function testLateReturnByPath() external {
+        _installRegistry();
+        bytes memory evidence = _evidence("root");
+        (bytes memory witness,) = _depositWitness(evidence);
+        _measure("root", _withAllocation(evidence, witness), 740_000);
     }
 }

@@ -236,11 +236,11 @@ library Nb2Evm {
     }
 
     /// @dev The number of children of a checked list and the position of child `index`, zero when there is none.
-    function _child(Item memory l, uint256 index) private pure returns (uint256 n, uint256 at) {
+    function _child(Item memory l, uint256 index) private pure returns (uint256 n, uint256 start) {
         uint256 q = l.pos;
         uint256 end = l.end;
         while (q < end) {
-            if (n == index) at = q;
+            if (n == index) start = q;
             ++n;
             (,,, q) = _next(q);
         }
@@ -382,10 +382,10 @@ library Nb2Evm {
         while (true) {
             if (!cur.list) return (false, 0, 0);
             // A branch is followed at the next nibble, or ends in its value.
-            (uint256 n, uint256 at) = _child(cur, ni == nn ? 16 : nib[ni]);
+            (uint256 n, uint256 start) = _child(cur, ni == nn ? 16 : nib[ni]);
             Item memory child;
             if (n == 17) {
-                child = _item(at);
+                child = _item(start);
                 if (ni == nn) {
                     if (child.list || child.len == 0 || used != total) return (false, 0, 0);
                     return (true, child.pos, child.len);

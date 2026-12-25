@@ -379,11 +379,11 @@ contract ERC20IssuerTokensTest is IssuerDeployer {
             abi.encodeCall(
                 receipts.receipt, (FlatReceipts.ReceiptEnv(3, 8, hex"80", vault.RECOVERY()), proof)
             ),
-            abi.encode(FlatClaim(0, 0, ""), topics, abi.encode(uint64(1), vd))
+            abi.encode(FlatClaim(0, 0, hex"c1a1"), topics, abi.encode(uint64(1), vd))
         );
         vm.mockCall(
             address(0x0100),
-            abi.encodePacked(uint32(0x02000001)),
+            abi.encodePacked(uint32(0x02010001)),
             abi.encode(uint256(2), uint256(1))
         );
         return abi.encodeWithSignature(
