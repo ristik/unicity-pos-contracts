@@ -50,6 +50,7 @@ fs_permissions = [
     { access = "read-write", path = "./test/p85/fixtures" },
     { access = "read-write", path = "./test/vr/fixtures" },
     { access = "read", path = "./test/vr/poa/fixtures" },
+    { access = "read", path = "./test/vectors" },
     { access = "read-write", path = "./script/genesis-out" },
 ]
 

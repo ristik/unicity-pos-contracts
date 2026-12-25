@@ -60,16 +60,18 @@ contract SealRegistryTest is SealRegistryBase {
 
     function test_selectorsAreTheSpecifiedSignatures() public pure {
         assertEq(SealRegistry.open.selector, bytes4(keccak256(bytes(OPEN_SIGNATURE))));
-        assertEq(SealRegistry.open.selector, bytes4(0x724236c0), "pinned B1 open selector");
+        assertEq(SealRegistry.open.selector, bytes4(0xc9e67fac), "pinned open selector");
         assertEq(SealRegistry.finalize.selector, bytes4(keccak256(bytes(FINALIZE_SIGNATURE))));
     }
 
     /// 23 scalars and the 9-word assignment projection form a 32-word static head, then the offset of
-    /// the dynamic update; an empty update is five words (four fields and a zero array length).
-    function test_openCalldataIsThirtyThreeHeadWordsAndAFiveWordEmptyUpdate() public pure {
+    /// the dynamic update and the parent hash; an empty update is five words (four fields and a zero
+    /// array length).
+    function test_openCalldataIsThirtyFourHeadWordsAndAFiveWordEmptyUpdate() public pure {
         bytes memory projected = openCalldata(firstPayload());
-        assertEq(projected.length, 4 + 33 * 32 + 5 * 32);
-        assertEq(uint256(bytes32(slice(projected, 4 + 32 * 32, 32))), 33 * 32, "update offset");
+        assertEq(projected.length, 4 + 34 * 32 + 5 * 32);
+        assertEq(uint256(bytes32(slice(projected, 4 + 32 * 32, 32))), 34 * 32, "update offset");
+        assertEq(bytes32(slice(projected, 4 + 33 * 32, 32)), PARENT_HASH, "parent hash");
     }
 
     function test_operationalGenesisWordsAreTheSevenSpecifiedOnes() public view {

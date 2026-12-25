@@ -30,7 +30,7 @@ contract SealRegistryArtifactTest is SealRegistryBase {
                 vm.parseJsonBytes32(json, string.concat(path, ".key")), slotKey(names[i]), names[i]
             );
         }
-        string[8] memory fixedNames = [
+        string[9] memory fixedNames = [
             "quality.receipt",
             "b1.network",
             "b1.format",
@@ -38,7 +38,8 @@ contract SealRegistryArtifactTest is SealRegistryBase {
             "b1.initialized",
             "b1.genesisEpoch",
             "b1.importedTipEpoch",
-            "b1.originReady"
+            "b1.originReady",
+            "history.count"
         ];
         for (uint256 i = 0; i < fixedNames.length; i++) {
             string memory path = string.concat(".slotKeys[", vm.toString(FIELD_COUNT + i), "]");
@@ -74,10 +75,23 @@ contract SealRegistryArtifactTest is SealRegistryBase {
         assertEq(
             vm.parseJsonUint(json, ".gasProfile.gRestBound.perEpoch"), builder.G_REST_PER_EPOCH()
         );
-        assertEq(vm.parseJsonUint(json, ".gasProfile.gRestBound.operationalWrites.count"), 28);
+        assertEq(vm.parseJsonUint(json, ".gasProfile.gRestBound.operationalWrites.count"), 30);
+        assertEq(vm.parseJsonUint(json, ".gasProfile.gRestBound.operationalWrites.perEpoch"), 2);
         assertEq(
             vm.parseJsonUint(json, ".gasProfile.gRestBound.operationalWrites.pricePerWrite"), 22_100
         );
+    }
+
+    function test_artifactDescribesTheBlockHistory() public view {
+        string memory json = vm.readFile(ARTIFACT);
+        assertEq(
+            vm.parseJsonBytes32(json, ".historyLayout.branch.prefix.key"),
+            fixedSlot("history.branch")
+        );
+        assertEq(
+            vm.parseJsonBytes32(json, ".historyLayout.epoch.prefix.key"), fixedSlot("history.epoch")
+        );
+        assertEq(vm.parseJsonStringArray(json, ".historyLayout.epoch.fields").length, 2);
     }
 
     function test_artifactNamesTheGenesisWordsAndCaller() public view {

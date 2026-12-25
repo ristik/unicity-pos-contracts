@@ -49,8 +49,8 @@ contract B1GenesisBuilder {
     /// Measured-plus-margin allowance for the pinned runtime (docs/b1-registry-gas.md): every cost of a maximal open+finalize other
     /// than the history SSTOREs the rectangle covers, for B imported epochs of the 16-member ceiling. Coefficients are fitted from the
     /// maximal actual-call fixtures at B = 1 and 2 with a 1.5x safety factor, not a proof.
-    uint256 public constant G_REST_BASE = 1_150_000;
-    uint256 public constant G_REST_PER_EPOCH = 250_000;
+    uint256 public constant G_REST_BASE = 1_350_000;
+    uint256 public constant G_REST_PER_EPOCH = 300_000;
 
     function gRestBound(uint256 b) public pure returns (uint256) {
         return G_REST_BASE + G_REST_PER_EPOCH * b;

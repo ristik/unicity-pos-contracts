@@ -27,6 +27,8 @@ abstract contract SealRegistryBase is Test {
     uint64 internal constant ROOT_EPOCH = 1;
 
     uint256 internal constant FIELD_COUNT = 36;
+    /// The parent block hash the fixtures pass to open unless a test sets its own.
+    bytes32 internal constant PARENT_HASH = keccak256("parent block");
 
     // The fixture profile: B = 2 epochs imported per block (the permanent registry has no window).
     uint64 internal constant MAX_EPOCHS = 2;
@@ -41,7 +43,7 @@ abstract contract SealRegistryBase is Test {
     uint256 internal constant TRACK_MEMBERS = 4;
 
     /// @dev The open arguments in ABI order: 23 scalars, the static assignment projection (9 words)
-    /// and the dynamic B1 update, so the head is 33 words and the update tail follows.
+    /// the dynamic B1 update and the parent hash, so the head is 34 words and the update tail follows.
     struct OpenArgs {
         uint64 n;
         uint64 rootRound;
@@ -68,10 +70,11 @@ abstract contract SealRegistryBase is Test {
         bytes32 activeConfHash;
         SealRegistry.AssignmentProjection assignment;
         B1Update update;
+        bytes32 parentHash;
     }
 
     string internal constant OPEN_SIGNATURE =
-        "open(uint64,uint64,uint64,uint64,bytes32,bytes32,bytes32,bytes32,uint64,uint64,uint64,bytes32,bool,bytes32,bytes32,uint64,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,(uint64,uint64,bytes32,uint64,uint64,bytes32,uint64,bytes32,bytes32),(uint64,bool,uint64,(uint64,uint64,bytes32,bytes32,uint64,bool,uint64,uint64,bytes32,(uint64,bytes32[4],bytes32[2],uint64)[])[]))";
+        "open(uint64,uint64,uint64,uint64,bytes32,bytes32,bytes32,bytes32,uint64,uint64,uint64,bytes32,bool,bytes32,bytes32,uint64,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32,(uint64,uint64,bytes32,uint64,uint64,bytes32,uint64,bytes32,bytes32),(uint64,bool,uint64,(uint64,uint64,bytes32,bytes32,uint64,bool,uint64,uint64,bytes32,(uint64,bytes32[4],bytes32[2],uint64)[])[]),bytes32)";
     string internal constant FINALIZE_SIGNATURE = "finalize(uint64,bytes32)";
 
     /// @dev Never deployed on chain: the genesis builder runs the runtime's entry checks off chain.
@@ -418,6 +421,30 @@ abstract contract SealRegistryBase is Test {
         return keccak256(abi.encodePacked("unicity.seal-registry/", name));
     }
 
+    // ---------------------------------------------------------------- block history
+
+    function branchSlotOf(uint256 h) internal pure returns (bytes32) {
+        return keccak256(abi.encode(fixedSlot("history.branch"), h));
+    }
+
+    /// @dev f = 0: the root stored with epoch e; f = 1: the count stored with it.
+    function historyEpochSlot(uint256 e, uint256 f) internal pure returns (bytes32) {
+        return keccak256(abi.encode(fixedSlot("history.epoch"), e, f));
+    }
+
+    /// @dev The words of the block history: the count, the frontier and the tracked epoch records.
+    function historyDigest() internal view returns (bytes32 d) {
+        d = keccak256(abi.encode(vm.load(A_SR, fixedSlot("history.count"))));
+        for (uint256 h = 0; h < 33; h++) {
+            d = keccak256(abi.encode(d, vm.load(A_SR, branchSlotOf(h))));
+        }
+        for (uint256 e = 0; e < TRACK_EPOCHS; e++) {
+            for (uint256 f = 0; f < 2; f++) {
+                d = keccak256(abi.encode(d, vm.load(A_SR, historyEpochSlot(e, f))));
+            }
+        }
+    }
+
     function word(string memory name) internal view returns (bytes32) {
         return vm.load(A_SR, slotKey(name));
     }
@@ -475,7 +502,8 @@ abstract contract SealRegistryBase is Test {
                 a.successorTR,
                 a.activeConfHash,
                 a.assignment,
-                a.update
+                a.update,
+                a.parentHash
             )
         );
     }
@@ -526,7 +554,8 @@ abstract contract SealRegistryBase is Test {
                 supersessionCommitment: bytes32(0),
                 projectionHash: bytes32(0)
             }),
-            update: emptyUpdate(ROOT_EPOCH)
+            update: emptyUpdate(ROOT_EPOCH),
+            parentHash: PARENT_HASH
         });
     }
 
@@ -603,12 +632,14 @@ abstract contract SealRegistryBase is Test {
     function assertRefused(address from, bytes memory data, bytes4 errorSelector) internal {
         bytes32[FIELD_COUNT] memory before = allWords();
         bytes32 b1Before = b1Digest();
+        bytes32 historyBefore = historyDigest();
         (bool ok, bytes memory ret) = callAs(from, data);
         assertFalse(ok, "call must revert");
         assertEq(ret.length, 4, "a custom error with no arguments");
         assertEq(bytes4(ret), errorSelector, "revert reason");
         assertWordsEqual(before, allWords());
         assertEq(b1Before, b1Digest(), "B1 words changed");
+        assertEq(historyBefore, historyDigest(), "history words changed");
     }
 
     /// @dev Requires data from `from` to revert with empty returndata (an ABI decoding or dispatch
@@ -616,6 +647,7 @@ abstract contract SealRegistryBase is Test {
     function assertRefusedWithoutReason(address from, bytes memory data, uint256 value) internal {
         bytes32[FIELD_COUNT] memory before = allWords();
         bytes32 b1Before = b1Digest();
+        bytes32 historyBefore = historyDigest();
         vm.deal(from, value);
         vm.prank(from);
         (bool ok, bytes memory ret) = A_SR.call{value: value}(data);
@@ -623,5 +655,6 @@ abstract contract SealRegistryBase is Test {
         assertEq(ret.length, 0, "no revert data");
         assertWordsEqual(before, allWords());
         assertEq(b1Before, b1Digest(), "B1 words changed");
+        assertEq(historyBefore, historyDigest(), "history words changed");
     }
 }
