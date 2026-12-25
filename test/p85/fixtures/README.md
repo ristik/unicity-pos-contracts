@@ -5,7 +5,7 @@ Retirement, which the projection holds as opaque labels and the test replaces wi
 formulas are shared.
 
 UC time: the times in these vectors are quorum-approved wall-clock times of the root seal, bounded by root consensus (monotonic against the
-parent, 30 s voter clock skew: ristik/bft-core#445, merged in ristik/bft-core#447) and imported monotonically on one lineage (bft-core `rootrecords.Clock`).
+parent, 5 s voter clock skew: ristik/bft-core#445, merged in ristik/bft-core#447, lowered from 30 s in ristik/bft-core#1827) and imported monotonically on one lineage (bft-core `rootrecords.Clock`).
 
 # root-records-import-vectors.json
 Produced by bft-core `rootrecords` (branch p85/pr1c-import, commit c63e6fd122b9e05ff644a9bf1dab209bca68795c; the `registry-kinds` scenario,
