@@ -617,6 +617,122 @@ contract PosStandingCompactTest is PosStandingFixture {
         _checkNativeReservation(custody.lastAckedAssignment(), 16);
     }
 
+    /// @dev The registry counts its own results from 0. The registry does not look at the time: past its lifetime a result
+    /// stays open until the root, which checks the expiry, writes OutputRejected and SessionClosed. These two records end
+    /// the first repair in the registry and in custody and free its scheduled work. The election of the same block then
+    /// reserves a second repair under attempt 1, which is acknowledged like any other result.
+    function test_expiredFirstNativeRepairIsFollowedByAttemptOne() public {
+        uint64 fee = _queueBoundary(
+            VRC.K_FEE_PARAMS, abi.encode(uint64(2_000_000), uint64(8), address(0xFEE))
+        );
+        vm.etch(ADAPTER, hex"60006000fd");
+        _vrElect(ORIGIN);
+        _advance(200, 400);
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
+        bytes32 first = vr.openOutput();
+        bytes32 incumbent = custody.lastAckedAssignment();
+        assertEq(vr.output(first).attempt, 0);
+        assertEq(vr.change(fee).state, VRC.CH_BOUND);
+
+        // The lifetime alone changes nothing.
+        _advance(VRC.LIFETIME, 400);
+        _vrElect(ORIGIN);
+        assertEq(vr.openOutput(), first);
+        assertEq(vr.output(first).state, VRC.OUT_PUBLISHED);
+        assertEq(vr.change(fee).state, VRC.CH_BOUND);
+
+        _advance(1, 1);
+        _rejectedRecord(first, VRC.REJ_EXPIRED);
+        _closedRecord(first);
+        _vrApply(1);
+        assertEq(vr.output(first).state, VRC.OUT_REJECTED);
+        assertEq(vr.openOutput(), first);
+        _vrApply(1);
+        assertEq(vr.output(first).state, VRC.OUT_CLOSED);
+        assertEq(vr.openOutput(), bytes32(0));
+        assertEq(vr.change(fee).state, VRC.CH_SCHEDULED);
+        assertEq(vr.recordCursor(), roots.recordCount());
+        assertEq(custody.recordCursor(), roots.recordCount());
+        assertEq(custody.lastAckedAssignment(), incumbent);
+
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
+        bytes32 second = vr.openOutput();
+        assertNotEq(second, first);
+        OutputView memory out = vr.output(second);
+        assertTrue(out.native);
+        assertEq(out.attempt, 1);
+        assertEq(vr.change(fee).state, VRC.CH_BOUND);
+        (bool exists, QualityResult memory r) = IQuality(VR_ADDR).qualityOutput(second);
+        assertTrue(exists);
+        assertEq(r.attempt, 1);
+        assertEq(r.authority, 2);
+
+        _advance(10, 10);
+        lastH = 150 + progress;
+        pushRecord(RecordKind.Ack, ackData(second, lastH, 160 + progress, 161 + progress));
+        _boundaryRecord(second, false);
+        pushRecord(RecordKind.Closure, closureData(incumbent, lastH, "native predecessor"));
+        _applyHookPrefix();
+        _checkResolved(second);
+        assertEq(vr.change(fee).state, VRC.CH_ACTIVE);
+        assertEq(
+            custody.lastAckedAssignment(),
+            keccak256(abi.encode(VRNativeCustody.ASSIGNMENT_DOMAIN, second))
+        );
+    }
+
+    /// @dev The vector shared with bft-core (its xrepo/fixtures.json): the certified result of the first election of a
+    /// deployment and of the first repair that the registry carries out itself, exactly as qualityOutput returns them.
+    /// The election contract counts its results from 1, the registry its own from 0, and the root must read both.
+    /// Compared on every run; regenerate with VR_WRITE_FIXTURES=true.
+    function test_firstRegistryRepairVector() public {
+        _bondAndDelegate(0, 1_000 * UCT);
+        bytes32 old = custody.lastAckedAssignment();
+        bytes32 election = _electFromStake();
+        bytes memory first = _certifiedResult(election, 1, 1);
+        _ackNext(election);
+        pushRecord(RecordKind.Closure, closureData(old, lastH, "previous"));
+        _vrApplyAll();
+
+        _queueBoundary(VRC.K_FEE_PARAMS, abi.encode(uint64(2_000_000), uint64(8), address(0xFEE)));
+        vm.etch(ADAPTER, hex"60006000fd");
+        _vrElect(ORIGIN);
+        assertEq(vr.health(), VRC.FAULTED);
+        _advance(200, 400);
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
+        bytes32 repair = vr.openOutput();
+        assertTrue(vr.output(repair).native);
+        assertEq(vr.output(repair).attempt, 0);
+
+        string memory json = string.concat(
+            '{"format":"unicity.vr.first-registry-repair/v1","election":"',
+            vm.toString(first),
+            '","repair":"',
+            vm.toString(_certifiedResult(repair, 2, 0)),
+            '"}\n'
+        );
+        string memory path =
+            string.concat(vm.projectRoot(), "/test/vr/fixtures/first-registry-repair.json");
+        if (vm.envOr("VR_WRITE_FIXTURES", false)) vm.writeFile(path, json);
+        assertEq(
+            vm.readFile(path),
+            json,
+            "first-registry-repair.json is stale; regenerate with VR_WRITE_FIXTURES=true"
+        );
+    }
+
+    function _certifiedResult(bytes32 rid, uint8 authority, uint64 attempt)
+        private
+        view
+        returns (bytes memory)
+    {
+        (bool exists, QualityResult memory r) = IQuality(VR_ADDR).qualityOutput(rid);
+        assertTrue(exists);
+        assertEq(r.authority, authority);
+        assertEq(r.attempt, attempt);
+        return abi.encode(r);
+    }
+
     /// @dev The deployed custody under the native repair's worst: the full 16-member committee, the pending queue full (32 Scheduled
     /// changes: four ForceRemove candidates through all 16 trials of the search, and 28 others of which the output binds 16), and a continuity budget none of them passes (the generation's budget narrowed to maxM 1 and distance
     /// 1/100 once the committee is full), so the native output publishes all 16 seats: StakeCustody reserves 16 lots and VR captures
