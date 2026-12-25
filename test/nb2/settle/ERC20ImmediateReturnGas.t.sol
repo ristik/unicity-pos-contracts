@@ -2,15 +2,16 @@
 pragma solidity 0.8.37;
 
 import {ERC20} from "openzeppelin-contracts/contracts/token/ERC20/ERC20.sol";
-import {ERC20BridgeVault} from "../../../src/nb2/erc20/ERC20BridgeVault.sol";
 import {ERC20Config} from "../../../src/nb2/erc20/ERC20Config.sol";
 import {ERC20Context} from "../../../src/nb2/erc20/ERC20Context.sol";
 import {ERC20FlatLineage} from "../../../src/nb2/erc20/generated/ERC20FlatLineage.sol";
 import {FlatBindings} from "../../../src/nb2/verifier/flat/FlatBindings.sol";
 import {FlatVerdict, FlatWire} from "../../../src/nb2/verifier/flat/FlatTypes.sol";
+import {ERC20VectorOrdinary} from "../erc20/ERC20Proofs.t.sol";
 import {CertBatchDouble} from "../verifier/Nb2Doubles.sol";
 import {PathHarness} from "../flat/PathHarness.sol";
 import {MeteredCertBatch, MeteredMembership} from "./NB2ImmediateReturnGas.t.sol";
+import {CorpusERC20Vault} from "./NB2SettleFresh.t.sol";
 
 contract PlainToken is ERC20 {
     constructor() ERC20("Plain", "PLN") {}
@@ -20,11 +21,11 @@ contract PlainToken is ERC20 {
 ///         evidence comes from the bft-core reference (script/nb2-erc20/README.md).
 contract ERC20ImmediateReturnGasTest is PathHarness {
     string private constant FILES = "test/nb2/erc20/immediate/";
-    address private constant VAULT = address(0xf210);
     address private constant VERIFIER = address(bytes20(keccak256("fixture-verifier")));
     uint256 private constant K = 64;
 
     bytes private config20;
+    CorpusERC20Vault private vault;
     address private lineage20;
     address private token;
 
@@ -32,15 +33,18 @@ contract ERC20ImmediateReturnGasTest is PathHarness {
         super.setUp();
         config20 = vm.readFileBinary(string.concat(FILES, "gamma.bin"));
         lineage20 = deployCode("ERC20FlatLineage.sol:ERC20FlatLineage", abi.encode(receipts));
-        address ordinary20 = deployCode(
-            "ERC20Proofs.t.sol:ERC20VectorOrdinary", abi.encode(ERC20FlatLineage(lineage20))
+        ERC20VectorOrdinary ordinary20 = ERC20VectorOrdinary(
+            deployCode(
+                "ERC20Proofs.t.sol:ERC20VectorOrdinary", abi.encode(ERC20FlatLineage(lineage20))
+            )
         );
         vm.etch(address(0xf201), address(receipts).code);
         // The reference configuration pins the hash of this placeholder as the ordinary verifier's runtime hash.
         vm.etch(VERIFIER, "fixture-verifier-code");
-        deployCodeTo("NB2SettleFresh.t.sol:CorpusERC20Vault", VAULT);
-        vm.etch(VERIFIER, ordinary20.code);
-        token = ERC20BridgeVault(VAULT).TOKEN();
+        vault = CorpusERC20Vault(ERC20Config.decode(config20).base.vault);
+        deployCodeTo("NB2SettleFresh.t.sol:CorpusERC20Vault", address(vault));
+        vm.etch(VERIFIER, address(ordinary20).code);
+        token = vault.TOKEN();
         vm.etch(token, type(PlainToken).runtimeCode);
         vm.etch(address(0xce47), type(CertBatchDouble).runtimeCode);
         vm.etch(address(0x0100), type(MeteredCertBatch).runtimeCode);
@@ -60,9 +64,7 @@ contract ERC20ImmediateReturnGasTest is PathHarness {
 
     function erc20Bindings() external view returns (bytes32, bytes32, address) {
         ERC20Config.Config memory c = ERC20Config.decode(config20);
-        return (
-            FlatBindings.generation(c.generation, sha256(config20)), c.pins, address(0xf201)
-        );
+        return (FlatBindings.generation(c.generation, sha256(config20)), c.pins, address(0xf201));
     }
 
     function _evidence() private view returns (bytes memory evidence) {
@@ -74,7 +76,7 @@ contract ERC20ImmediateReturnGasTest is PathHarness {
 
     function _cool(address recipient) private {
         address[9] memory all = [
-            VAULT,
+            address(vault),
             VERIFIER,
             lineage20,
             address(receipts),
@@ -95,29 +97,29 @@ contract ERC20ImmediateReturnGasTest is PathHarness {
             abi.decode(vm.readFileBinary(string.concat(FILES, "verdict.bin")), (FlatVerdict));
         uint256 c = v.minSegment;
         for (uint256 i; i < 2 * K; ++i) {
-            vm.store(VAULT, bytes32(16 + i), keccak256(abi.encode("earlier", i)));
+            vm.store(address(vault), bytes32(16 + i), keccak256(abi.encode("earlier", i)));
         }
         for (uint256 i = 1; i < 5; ++i) {
-            vm.store(VAULT, bytes32(i), keccak256(abi.encode("word", i)));
+            vm.store(address(vault), bytes32(i), keccak256(abi.encode("word", i)));
         }
         vm.store(
-            VAULT,
+            address(vault),
             bytes32(0),
             bytes32((uint256(3) << 200) | (c << 152) | (uint256(10) << 144) | (v.amount * 2))
         );
-        deal(token, VAULT, v.amount * 2);
+        deal(token, address(vault), v.amount * 2);
         deal(token, v.recipient, 1);
         deal(token, address(this), v.amount * 2);
-        ERC20(token).approve(VAULT, type(uint256).max);
+        ERC20(token).approve(address(vault), type(uint256).max);
 
         bytes memory owner =
             hex"d99878830141015821021111111111111111111111111111111111111111111111111111111111111111";
         _cool(v.recipient);
-        ERC20BridgeVault(VAULT).depositERC20(v.amount, v.amount, owner, keccak256("secret"));
+        vault.depositERC20(v.amount, v.amount, owner, keccak256("secret"));
         uint256 deposited = vm.lastFrameGas().gasTotalUsed;
 
         _cool(v.recipient);
-        ERC20BridgeVault(VAULT).redeem(evidence, v.eta, v.minSegment, "");
+        vault.redeem(evidence, v.eta, v.minSegment, "");
         uint256 returned = vm.lastFrameGas().gasTotalUsed;
         assertEq(ERC20(token).balanceOf(v.recipient), 1 + v.amount);
 
@@ -129,10 +131,10 @@ contract ERC20ImmediateReturnGasTest is PathHarness {
     }
 
     function testImmediateReturn() external {
-        _measure("erc20", _evidence(), 5_000_000);
+        _measure("erc20", _evidence(), 815_000);
     }
 
     function testImmediateReturnWithOneCertificate() external {
-        _measure("erc20, one certificate", this.oneCertificate(_evidence()), 5_000_000);
+        _measure("erc20, one certificate", this.oneCertificate(_evidence()), 775_000);
     }
 }

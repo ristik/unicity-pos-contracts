@@ -38,6 +38,11 @@ Gamma supplies `foreign-gamma.bin`. Solidity runs the receipt and lineage
 logic over those bytes with B1 and RSMT responses supplied by the test harness.
 The Go oracle checks the signed witnesses against fixture authorities.
 
+The files in `test/nb2/erc20/immediate` are one deposit, its mint and its
+return, for the gas measurement. They come from the same commit's test
+helpers: the `immediate.certificate` case of `fresh_lineage_test.go`, built
+on `newFreshFixture(t, "erc20", true)`.
+
 Deploy or reuse the pinned FlatReceipts implementation and deploy the ERC20
 lineage, ordinary verifier and factory under the selected release pins.
 Set the factory release's final `uint64 sealSpacing` field to the minimum

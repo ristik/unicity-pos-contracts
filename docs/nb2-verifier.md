@@ -48,9 +48,9 @@ certificate: the registry's 32 hashes replace a claim of the native batch.
 
 ### Gas of a deposit and its return in one go
 
-`test/nb2/settle/NB2ImmediateReturnGas.t.sol` measures whole transactions: the base cost, calldata, cold accounts and the native charge
-of each precompile call. The vault's slots hold values of an earlier segment. "Before" is the same measurement on the contracts for
-version 0x0101.
+`NB2ImmediateReturnGas.t.sol` and `ERC20ImmediateReturnGas.t.sol` in `test/nb2/settle` measure whole transactions: the base cost,
+calldata, cold accounts and the native charge of each precompile call. The vault's slots hold values of an earlier segment. "Before"
+is the same measurement on the contracts for version 0x0101. The ERC20 approval is an earlier transaction and is not counted.
 
 | Token | Evidence bytes | Deposit | Return before | Return | Deposit and return before | Deposit and return |
 |---|---:|---:|---:|---:|---:|---:|
@@ -59,6 +59,8 @@ version 0x0101.
 | after one split | 12,425 | 31,781 | 2,548,054 | 1,834,235 | 2,579,835 | 1,866,016 |
 | after transfers | 17,683 | 31,781 | 3,612,096 | 2,582,480 | 3,643,877 | 2,614,261 |
 | from one deposit, late, by path | 5,701 | 31,781 | – | 684,913 | – | 716,694 |
+| ERC20, from one deposit | 4,674 | 53,646 | 1,060,879 | 737,176 | 1,114,525 | 790,822 |
+| ERC20, both proofs under one certificate | 4,674 | 53,646 | 1,021,712 | 698,003 | 1,075,358 | 751,649 |
 
 Most of the saving is memory: a verifier now reserves the certificate batch for the evidence it got, not for the largest one. The rest
 comes from reading receipts, certificates and the identity string with less work. In the first row about 203,000 gas is the native
