@@ -617,11 +617,14 @@ contract PosStandingCompactTest is PosStandingFixture {
         _checkNativeReservation(custody.lastAckedAssignment(), 16);
     }
 
-    /// @dev The registry counts its own results from 0. When the first one expires, the root's OutputRejected and
-    /// SessionClosed end it in the registry and in custody. The election of the same block then reserves a second
-    /// repair under attempt 1, which is acknowledged like any other result.
+    /// @dev The registry counts its own results from 0. The registry does not look at the time: past its lifetime a result
+    /// stays open until the root, which checks the expiry, writes OutputRejected and SessionClosed. These two records end
+    /// the first repair in the registry and in custody and free its scheduled work. The election of the same block then
+    /// reserves a second repair under attempt 1, which is acknowledged like any other result.
     function test_expiredFirstNativeRepairIsFollowedByAttemptOne() public {
-        _queueBoundary(VRC.K_FEE_PARAMS, abi.encode(uint64(2_000_000), uint64(8), address(0xFEE)));
+        uint64 fee = _queueBoundary(
+            VRC.K_FEE_PARAMS, abi.encode(uint64(2_000_000), uint64(8), address(0xFEE))
+        );
         vm.etch(ADAPTER, hex"60006000fd");
         _vrElect(ORIGIN);
         _advance(200, 400);
@@ -629,13 +632,25 @@ contract PosStandingCompactTest is PosStandingFixture {
         bytes32 first = vr.openOutput();
         bytes32 incumbent = custody.lastAckedAssignment();
         assertEq(vr.output(first).attempt, 0);
+        assertEq(vr.change(fee).state, VRC.CH_BOUND);
 
+        // The lifetime alone changes nothing.
         _advance(VRC.LIFETIME, 400);
+        _vrElect(ORIGIN);
+        assertEq(vr.openOutput(), first);
+        assertEq(vr.output(first).state, VRC.OUT_PUBLISHED);
+        assertEq(vr.change(fee).state, VRC.CH_BOUND);
+
+        _advance(1, 1);
         _rejectedRecord(first, VRC.REJ_EXPIRED);
         _closedRecord(first);
-        _applyHookPrefix();
+        _vrApply(1);
+        assertEq(vr.output(first).state, VRC.OUT_REJECTED);
+        assertEq(vr.openOutput(), first);
+        _vrApply(1);
         assertEq(vr.output(first).state, VRC.OUT_CLOSED);
         assertEq(vr.openOutput(), bytes32(0));
+        assertEq(vr.change(fee).state, VRC.CH_SCHEDULED);
         assertEq(vr.recordCursor(), roots.recordCount());
         assertEq(custody.recordCursor(), roots.recordCount());
         assertEq(custody.lastAckedAssignment(), incumbent);
@@ -646,6 +661,7 @@ contract PosStandingCompactTest is PosStandingFixture {
         OutputView memory out = vr.output(second);
         assertTrue(out.native);
         assertEq(out.attempt, 1);
+        assertEq(vr.change(fee).state, VRC.CH_BOUND);
         (bool exists, QualityResult memory r) = IQuality(VR_ADDR).qualityOutput(second);
         assertTrue(exists);
         assertEq(r.attempt, 1);
@@ -658,6 +674,7 @@ contract PosStandingCompactTest is PosStandingFixture {
         pushRecord(RecordKind.Closure, closureData(incumbent, lastH, "native predecessor"));
         _applyHookPrefix();
         _checkResolved(second);
+        assertEq(vr.change(fee).state, VRC.CH_ACTIVE);
         assertEq(
             custody.lastAckedAssignment(),
             keccak256(abi.encode(VRNativeCustody.ASSIGNMENT_DOMAIN, second))
