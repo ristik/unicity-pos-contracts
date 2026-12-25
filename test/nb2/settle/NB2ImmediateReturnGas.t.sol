@@ -5,6 +5,7 @@ import {NativeBridgeVault11} from "../../../src/nb2/NativeBridgeVault11.sol";
 import {FlatVerdict, FlatWire} from "../../../src/nb2/verifier/flat/FlatTypes.sol";
 import {CertBatchDouble} from "../verifier/Nb2Doubles.sol";
 import {FlatHarness} from "../flat/FlatHarness.sol";
+import {CorpusVault11} from "./NB2Settle.t.sol";
 
 /// @dev Accepts every certificate batch and uses exactly the native charge for it. The verdicts themselves are tested by the
 ///      vector suites with the checking double.

@@ -187,15 +187,62 @@ library Nb2Evm {
         return ok && next == p + len;
     }
 
-    /// @dev The children of a checked list (at most `max`; `n` is the true count).
+    /// @dev One item that `decodes` has accepted, alone or inside a list: nothing is checked again.
+    function _next(uint256 p)
+        private
+        pure
+        returns (bool list, uint256 pos, uint256 len, uint256 end)
+    {
+        assembly ("memory-safe") {
+            let b := byte(0, calldataload(p))
+            switch lt(b, 0x80)
+            case 1 {
+                pos := p
+                len := 1
+            }
+            default {
+                list := gt(b, 0xbf)
+                len := and(b, 0x3f)
+                pos := add(p, 1)
+                if gt(len, 55) {
+                    let ll := sub(len, 55)
+                    len := shr(sub(256, shl(3, ll)), calldataload(pos))
+                    pos := add(pos, ll)
+                }
+            }
+            end := add(pos, len)
+        }
+    }
+
+    function _item(uint256 p) private pure returns (Item memory it) {
+        (it.list, it.pos, it.len, it.end) = _next(p);
+    }
+
+    /// @dev The children of a checked list, at most `max`. `n` is the true count: the caller reads no element at or above it.
     function kids(Item memory l, uint256 max) internal pure returns (Item[] memory out, uint256 n) {
-        out = new Item[](max);
+        assembly ("memory-safe") {
+            out := mload(0x40)
+            mstore(out, max)
+            mstore(0x40, add(out, shl(5, add(max, 1))))
+        }
         uint256 q = l.pos;
-        while (q < l.end) {
-            (, Item memory it) = head(q, l.end);
+        uint256 end = l.end;
+        while (q < end) {
+            Item memory it = _item(q);
             if (n < max) out[n] = it;
             ++n;
             q = it.end;
+        }
+    }
+
+    /// @dev The number of children of a checked list and the position of child `index`, zero when there is none.
+    function _child(Item memory l, uint256 index) private pure returns (uint256 n, uint256 at) {
+        uint256 q = l.pos;
+        uint256 end = l.end;
+        while (q < end) {
+            if (n == index) at = q;
+            ++n;
+            (,,, q) = _next(q);
         }
     }
 
@@ -334,19 +381,19 @@ library Nb2Evm {
         uint256 used = 1;
         while (true) {
             if (!cur.list) return (false, 0, 0);
-            (Item[] memory k, uint256 n) = kids(cur, 17);
+            // A branch is followed at the next nibble, or ends in its value.
+            (uint256 n, uint256 at) = _child(cur, ni == nn ? 16 : nib[ni]);
             Item memory child;
             if (n == 17) {
+                child = _item(at);
                 if (ni == nn) {
-                    Item memory v = k[16];
-                    if (v.list || v.len == 0 || used != total) return (false, 0, 0);
-                    return (true, v.pos, v.len);
+                    if (child.list || child.len == 0 || used != total) return (false, 0, 0);
+                    return (true, child.pos, child.len);
                 }
-                child = k[nib[ni]];
                 ++ni;
                 if (!child.list && child.len == 0) return (false, 0, 0);
             } else if (n == 2) {
-                Item memory hp = k[0];
+                Item memory hp = _item(cur.pos);
                 if (hp.list || hp.len == 0) return (false, 0, 0);
                 uint256 f0 = _byte(hp.pos);
                 uint256 flag = f0 >> 4;
@@ -369,7 +416,7 @@ library Nb2Evm {
                     pl += 2;
                 }
                 ni += pl;
-                Item memory v = k[1];
+                Item memory v = _item(hp.end);
                 if (leaf) {
                     if (ni != nn || v.list || v.len == 0 || used != total) return (false, 0, 0);
                     return (true, v.pos, v.len);
@@ -441,20 +488,12 @@ library Nb2Evm {
         if (f[0].len != 1 || _byte(f[0].pos) != 1) return (2, lg);
         // logs[logIndex]
         uint256 q = f[3].pos;
-        uint256 i;
-        Item memory lgItem;
-        bool found;
-        while (q < f[3].end) {
-            (, Item memory it) = head(q, f[3].end);
-            if (i == logIndex) {
-                lgItem = it;
-                found = true;
-                break;
-            }
-            ++i;
-            q = it.end;
+        for (uint256 i; i < logIndex && q < f[3].end; ++i) {
+            (,,, q) = _next(q);
         }
-        if (!found || !lgItem.list) return (3, lg);
+        if (q >= f[3].end) return (3, lg);
+        Item memory lgItem = _item(q);
+        if (!lgItem.list) return (3, lg);
         (Item[] memory lk, uint256 ln) = kids(lgItem, 3);
         if (ln != 3 || lk[0].list || lk[0].len != 20 || !lk[1].list || lk[2].list) return (3, lg);
         // The emitter is read before the topics' shape: the caller checks it first (LogEmitter before LogTopics).
@@ -462,10 +501,10 @@ library Nb2Evm {
         lg.topicsPos = lk[1].pos;
         uint256 tq = lk[1].pos;
         while (tq < lk[1].end) {
-            (, Item memory t) = head(tq, lk[1].end);
-            if (t.list || t.len != 32) return (4, lg);
+            (bool list,, uint256 size, uint256 end) = _next(tq);
+            if (list || size != 32) return (4, lg);
             ++lg.topicCount;
-            tq = t.end;
+            tq = end;
         }
         lg.dataPos = lk[2].pos;
         lg.dataLen = lk[2].len;

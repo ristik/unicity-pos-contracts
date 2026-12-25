@@ -129,11 +129,8 @@ contract FlatPathTest is FlatHarness {
     function testDepositByPathGivesTheSameVerdict() external {
         bytes memory evidence = _root();
         (bytes memory witness,) = _depositWitness(evidence);
-        FlatVerdict memory byPath =
-            ordinary.verifyReturn(gamma, _withAllocation(evidence, witness));
-        assertEq(
-            abi.encode(byPath), vm.readFileBinary(string.concat(_path("root"), "verdict.bin"))
-        );
+        FlatVerdict memory byPath = ordinary.verifyReturn(gamma, _withAllocation(evidence, witness));
+        assertEq(abi.encode(byPath), vm.readFileBinary(string.concat(_path("root"), "verdict.bin")));
         // The certificate route never asks the registry.
         vm.expectCall(REGISTRY, bytes(""), 0);
         FlatVerdict memory byCertificate = ordinary.verifyReturn(gamma, evidence);
@@ -151,8 +148,7 @@ contract FlatPathTest is FlatHarness {
         // Another length, with the right bytes as far as they go.
         uint256[5] memory lengths = [uint256(1), 1000, 1031, 1033, 1064];
         for (uint256 i; i < lengths.length; ++i) {
-            bytes memory other =
-                _bytes(bytes.concat(witness, new bytes(64)), 0, lengths[i]);
+            bytes memory other = _bytes(bytes.concat(witness, new bytes(64)), 0, lengths[i]);
             _refused(_withAllocation(evidence, other));
         }
         // A flipped bit in the epoch and in the first, a middle and the last sibling.
@@ -204,7 +200,9 @@ contract FlatPathTest is FlatHarness {
     }
 
     /// @dev Replays one accepted packet with its predecessor receipt by path, then with faults of the path.
-    function _predecessorByPath(bytes memory input, uint256 where, bytes memory eventBytes) private {
+    function _predecessorByPath(bytes memory input, uint256 where, bytes memory eventBytes)
+        private
+    {
         (bytes memory witness, bytes memory v2, uint256 height) = _forProof(_blob(input, where));
         bytes memory packet = _replace(input, where, v2);
         _event(packet, eventBytes);
@@ -236,8 +234,7 @@ contract FlatPathTest is FlatHarness {
 
     function testRunPredecessorByPath() external {
         _loadTrust(_path("shared-claim"));
-        bytes memory trace =
-            vm.readFileBinary(string.concat(_path("shared-claim"), "trace.bin"));
+        bytes memory trace = vm.readFileBinary(string.concat(_path("shared-claim"), "trace.bin"));
         uint256 cursor;
         for (uint256 i; i < 6; ++i) {
             (, cursor) = _field(trace, cursor);
@@ -256,8 +253,7 @@ contract FlatPathTest is FlatHarness {
         (uint256 at, uint256 len) = this.depositProof(evidence);
         bytes memory v1 = _bytes(evidence, at, len);
         (bytes memory witness, bytes memory v2,) = _forProof(v1);
-        FlatReceipts.ReceiptEnv memory env =
-            FlatReceipts.ReceiptEnv(3, 7, hex"80", address(0xf200));
+        FlatReceipts.ReceiptEnv memory env = FlatReceipts.ReceiptEnv(3, 7, hex"80", address(0xf200));
         (FlatClaim memory claim,, bytes memory data) = receipts.deposit(env, v1, witness);
         assertEq(claim.packed.length, 0);
         bytes memory other;

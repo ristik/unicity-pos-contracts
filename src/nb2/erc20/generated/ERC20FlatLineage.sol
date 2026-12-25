@@ -101,6 +101,7 @@ contract ERC20FlatLineage {
         );
         if (scalar == 0 || scalar >= X.N) revert BadStep();
         bytes32 source = sha256(abi.encodePacked(hex"825820", m.tokenID, hex"5820", TOKENID));
+        _scan(proof, true);
         (sid,, claim) = _source(
             cfg, proof, rawMint, m.deadline, source, FlatOwner(0, 0), X.scalarAddress(scalar)
         );
@@ -355,6 +356,7 @@ contract ERC20FlatLineage {
         if (sum != parent.amount || h != parent.parentManifest) revert BadStep();
     }
 
+    /// @dev `proof` is one item of a scanned unit: the mint's own blob, or the second element of a transfer's pair.
     function _source(
         FlatConfig calldata cfg,
         bytes calldata proof,
@@ -364,7 +366,6 @@ contract ERC20FlatLineage {
         FlatOwner memory owner,
         address minter
     ) private view returns (bytes32 sid, bytes32 txHash, FlatClaim memory claim) {
-        _scan(proof, true);
         uint256 p = C.version(C.array(C.tagged(W.offset(proof), 39033), 5), 1);
         p = C.version(C.array(C.tagged(p, 39031), 6), 2);
         uint256 predStart = p;
