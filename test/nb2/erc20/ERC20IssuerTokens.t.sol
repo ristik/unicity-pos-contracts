@@ -43,6 +43,8 @@ contract ERC20IssuerTokensTest is IssuerDeployer {
     uint144 private constant QMAX = type(uint144).max;
     uint256 private constant SEGMENT = 64;
     uint256 private constant RECEIPT_LIMIT = 4_083;
+    /// The wallet policy's transaction gas ceiling (bridge binding `ingress.gas`).
+    uint256 private constant GAS_LIMIT = 24_000_000;
 
     FlatReceipts private receipts;
     ERC20BridgeVerifier private ordinary;
@@ -412,6 +414,7 @@ contract ERC20IssuerTokensTest is IssuerDeployer {
         private
     {
         uint256 gasUsed = vm.lastFrameGas().gasTotalUsed;
+        assertLe(gasUsed, GAS_LIMIT);
         Vm.Log[] memory logs = vm.getRecordedLogs();
         assertEq(logs.length, logCount);
         uint256 measured = _receiptLength(logs);

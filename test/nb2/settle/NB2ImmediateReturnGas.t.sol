@@ -39,6 +39,8 @@ contract NB2ImmediateReturnGasTest is PathHarness {
     address private constant VAULT = address(0xf200);
     address private constant VERIFIER = address(0xf203);
     uint256 private constant K = 64;
+    /// The wallet policy's transaction gas ceiling (bridge binding `ingress.gas`).
+    uint256 private constant GAS_LIMIT = 24_000_000;
 
     function setUp() public override {
         super.setUp();
@@ -82,8 +84,18 @@ contract NB2ImmediateReturnGasTest is PathHarness {
 
     /// @param ceiling of the whole flow: a little above the measured gas
     function _measure(string memory name, bytes memory evidence, uint256 ceiling) private {
-        FlatVerdict memory v =
-            abi.decode(vm.readFileBinary(string.concat(_path(name), "verdict.bin")), (FlatVerdict));
+        _measureAt(name, evidence, ceiling, 10);
+    }
+
+    function _measureAt(
+        string memory name,
+        bytes memory evidence,
+        uint256 ceiling,
+        uint256 population
+    ) private returns (uint64) {
+        FlatVerdict memory v = abi.decode(
+            vm.readFileBinary(string.concat(_path(name), "verdict.bin")), (FlatVerdict)
+        );
         uint256 c = v.minSegment;
         for (uint256 i; i < 2 * K; ++i) {
             vm.store(VAULT, bytes32(16 + i), keccak256(abi.encode("earlier", i)));
@@ -91,10 +103,20 @@ contract NB2ImmediateReturnGasTest is PathHarness {
         for (uint256 i = 1; i < 5; ++i) {
             vm.store(VAULT, bytes32(i), keccak256(abi.encode("word", i)));
         }
+        if (population == K - 1) {
+            for (uint256 p; p < 2; ++p) {
+                uint256 tags;
+                for (uint256 i; i < K; ++i) {
+                    uint256 id = uint256(vm.load(VAULT, bytes32(16 + p * K + i)));
+                    tags |= (id >> 252) << (4 * i);
+                }
+                vm.store(VAULT, bytes32(3 + p), bytes32(tags));
+            }
+        }
         vm.store(
             VAULT,
             bytes32(0),
-            bytes32((uint256(3) << 200) | (c << 152) | (uint256(10) << 144) | (v.amount * 2))
+            bytes32((uint256(3) << 200) | (c << 152) | (population << 144) | (v.amount * 2))
         );
         vm.deal(VAULT, v.amount * 2);
         vm.deal(v.recipient, 1);
@@ -116,6 +138,7 @@ contract NB2ImmediateReturnGasTest is PathHarness {
         emit log_named_uint(string.concat(name, " return"), returned);
         emit log_named_uint(string.concat(name, " deposit and return"), deposited + returned);
         assertLe(deposited + returned, ceiling);
+        return uint64(c);
     }
 
     function testImmediateReturn() external {
@@ -125,6 +148,14 @@ contract NB2ImmediateReturnGasTest is PathHarness {
     /// @dev The wallet asks for the proofs of the mint and of the return together, so both have the same certificate.
     function testImmediateReturnWithOneCertificate() external {
         _measure("root", this.oneCertificate(_evidence("root")), 740_000);
+    }
+
+    /// @dev The closing payment of a full 64-payment segment pays and seals within the policy gas ceiling.
+    function testImmediateReturnAtClosingSegment() external {
+        uint64 beforeSegment = _measureAt("root", _evidence("root"), GAS_LIMIT, 63);
+        (, uint64 segment, uint16 population,,,) = NativeBridgeVault11(payable(VAULT)).state();
+        assertEq(segment, beforeSegment + 1, "segment");
+        assertEq(population, 0, "population");
     }
 
     function testReturnAfterOneSplit() external {

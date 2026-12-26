@@ -131,6 +131,8 @@ contract NB2SettleTest is FlatHarness {
     address private constant VERIFIER = address(0xf203);
     address private constant RECIPIENT = 0x96f21e5603aff0A874383f28d66b2f68e6B51e2d;
     uint256 private constant K = 64;
+    /// The wallet policy's transaction gas ceiling (bridge binding `ingress.gas`).
+    uint256 private constant GAS_LIMIT = 24_000_000;
     bytes32 private constant PAID = keccak256("Paid(bytes32,address,uint256)");
     bytes32 private constant SEALED = keccak256("SegmentSealed(uint64,bytes32,bytes32,bytes)");
 
@@ -329,6 +331,34 @@ contract NB2SettleTest is FlatHarness {
         assertTrue(ok, vm.toString(out));
         assertEq(logs.length, 1);
         _assertSide(raw, "After");
+    }
+
+    /// @dev A closing payment on a full 64-payment segment through the recovery route stays under the policy gas ceiling.
+    function testRecoverySealingPaymentFitsGasLimit() external {
+        string memory name = "settle-seal-rollback-and-retry";
+        string memory raw = vm.readFile(string.concat(_cold(name), "outcome.json"));
+        _apply(raw, "Before");
+        address[8] memory all = [
+            VAULT,
+            RECOVERY,
+            address(receipts),
+            address(lineage),
+            RECIPIENT,
+            address(0x0100),
+            address(0x0102),
+            REGISTRY
+        ];
+        for (uint256 i; i < all.length; ++i) {
+            vm.cool(all[i]);
+        }
+        uint256 start = gasleft();
+        (bool ok, bytes memory out, Vm.Log[] memory logs) = _run(name);
+        uint256 used = start - gasleft();
+        assertTrue(ok, vm.toString(out));
+        assertEq(logs.length, 2, "Paid and SegmentSealed");
+        assertEq(logs[0].topics[0], PAID);
+        assertEq(logs[1].topics[0], SEALED);
+        assertLe(used, GAS_LIMIT);
     }
 
     function testForcedSealRollsBackWithThePayoutThenRetries() external {

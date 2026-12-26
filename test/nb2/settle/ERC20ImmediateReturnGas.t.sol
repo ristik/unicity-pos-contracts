@@ -23,6 +23,8 @@ contract ERC20ImmediateReturnGasTest is PathHarness {
     string private constant FILES = "test/nb2/erc20/immediate/";
     address private constant VERIFIER = address(bytes20(keccak256("fixture-verifier")));
     uint256 private constant K = 64;
+    /// The wallet policy's transaction gas ceiling (bridge binding `ingress.gas`).
+    uint256 private constant GAS_LIMIT = 24_000_000;
 
     bytes private config20;
     CorpusERC20Vault private vault;
@@ -93,8 +95,18 @@ contract ERC20ImmediateReturnGasTest is PathHarness {
 
     /// @param ceiling of the whole flow: a little above the measured gas
     function _measure(string memory name, bytes memory evidence, uint256 ceiling) private {
-        FlatVerdict memory v =
-            abi.decode(vm.readFileBinary(string.concat(FILES, "verdict.bin")), (FlatVerdict));
+        _measureAt(name, evidence, ceiling, 10);
+    }
+
+    function _measureAt(
+        string memory name,
+        bytes memory evidence,
+        uint256 ceiling,
+        uint256 population
+    ) private returns (uint64) {
+        FlatVerdict memory v = abi.decode(
+            vm.readFileBinary(string.concat(FILES, "verdict.bin")), (FlatVerdict)
+        );
         uint256 c = v.minSegment;
         for (uint256 i; i < 2 * K; ++i) {
             vm.store(address(vault), bytes32(16 + i), keccak256(abi.encode("earlier", i)));
@@ -102,10 +114,20 @@ contract ERC20ImmediateReturnGasTest is PathHarness {
         for (uint256 i = 1; i < 5; ++i) {
             vm.store(address(vault), bytes32(i), keccak256(abi.encode("word", i)));
         }
+        if (population == K - 1) {
+            for (uint256 p; p < 2; ++p) {
+                uint256 tags;
+                for (uint256 i; i < K; ++i) {
+                    uint256 id = uint256(vm.load(address(vault), bytes32(16 + p * K + i)));
+                    tags |= (id >> 252) << (4 * i);
+                }
+                vm.store(address(vault), bytes32(3 + p), bytes32(tags));
+            }
+        }
         vm.store(
             address(vault),
             bytes32(0),
-            bytes32((uint256(3) << 200) | (c << 152) | (uint256(10) << 144) | (v.amount * 2))
+            bytes32((uint256(3) << 200) | (c << 152) | (population << 144) | (v.amount * 2))
         );
         deal(token, address(vault), v.amount * 2);
         deal(token, v.recipient, 1);
@@ -128,6 +150,7 @@ contract ERC20ImmediateReturnGasTest is PathHarness {
         emit log_named_uint(string.concat(name, " return"), returned);
         emit log_named_uint(string.concat(name, " deposit and return"), deposited + returned);
         assertLe(deposited + returned, ceiling);
+        return uint64(c);
     }
 
     function testImmediateReturn() external {
@@ -136,5 +159,13 @@ contract ERC20ImmediateReturnGasTest is PathHarness {
 
     function testImmediateReturnWithOneCertificate() external {
         _measure("erc20, one certificate", this.oneCertificate(_evidence()), 775_000);
+    }
+
+    /// @dev The closing payment of a full 64-payment segment pays and seals within the policy gas ceiling.
+    function testImmediateReturnAtClosingSegment() external {
+        uint64 beforeSegment = _measureAt("erc20 closing", _evidence(), GAS_LIMIT, 63);
+        (, uint64 segment, uint16 population,,,) = vault.state();
+        assertEq(segment, beforeSegment + 1, "segment");
+        assertEq(population, 0, "population");
     }
 }
