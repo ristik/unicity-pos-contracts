@@ -103,7 +103,7 @@ contract ERC20ImmediateReturnGasTest is PathHarness {
         bytes memory evidence,
         uint256 ceiling,
         uint256 population
-    ) private {
+    ) private returns (uint64) {
         FlatVerdict memory v = abi.decode(
             vm.readFileBinary(string.concat(FILES, "verdict.bin")), (FlatVerdict)
         );
@@ -150,6 +150,7 @@ contract ERC20ImmediateReturnGasTest is PathHarness {
         emit log_named_uint(string.concat(name, " return"), returned);
         emit log_named_uint(string.concat(name, " deposit and return"), deposited + returned);
         assertLe(deposited + returned, ceiling);
+        return uint64(c);
     }
 
     function testImmediateReturn() external {
@@ -162,6 +163,9 @@ contract ERC20ImmediateReturnGasTest is PathHarness {
 
     /// @dev The closing payment of a full 64-payment segment pays and seals within the policy gas ceiling.
     function testImmediateReturnAtClosingSegment() external {
-        _measureAt("erc20 closing", _evidence(), GAS_LIMIT, 63);
+        uint64 beforeSegment = _measureAt("erc20 closing", _evidence(), GAS_LIMIT, 63);
+        (, uint64 segment, uint16 population,,,) = vault.state();
+        assertEq(segment, beforeSegment + 1, "segment");
+        assertEq(population, 0, "population");
     }
 }
