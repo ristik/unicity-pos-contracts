@@ -38,15 +38,24 @@ library Nb2Cbor {
     ///      certificate); negative integers, floats and simple values other than null are always refused. Returns 0 or the
     ///      first rule violated: Truncated, NonCanonical, InputTooLarge (depth), Trailing.
     function scan(uint256 p, uint256 end, bool native) internal pure returns (bytes4 err) {
+        (err, p) = scanItems(p, end, native, 1);
+        if (err == 0 && p != end) err = R.TRAILING;
+    }
+
+    /// @dev Strict scan of `count` >= 1 items one after another inside [p, end), and the position after them.
+    function scanItems(uint256 p, uint256 end, bool native, uint256 count)
+        internal
+        pure
+        returns (bytes4 err, uint256 q)
+    {
         bytes4 eTruncated = R.TRUNCATED;
         bytes4 eNonCanonical = R.NON_CANONICAL;
         bytes4 eTooLarge = R.INPUT_TOO_LARGE;
-        bytes4 eTrailing = R.TRAILING;
         assembly ("memory-safe") {
             // rem[d], the items left at depth d, in scratch memory past the free pointer (17 words).
             let rem := mload(0x40)
             let d := 0
-            mstore(rem, 1)
+            mstore(rem, count)
             // bit b set: initial byte b is forbidden (negative integers, simple values other than null; text and maps outside
             // a native certificate)
             let forbidden := 0xffbfffff0000000000000000000000000000000000000000ffffffff00000000
@@ -152,7 +161,7 @@ library Nb2Cbor {
                     d := sub(d, 1)
                 }
             }
-            if and(done, iszero(eq(p, end))) { err := eTrailing }
+            q := p
         }
     }
 

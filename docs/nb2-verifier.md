@@ -26,6 +26,46 @@ The native v1.1 vault constructors take a final `uint64 sealSpacing` argument in
 
 Point the bft-core NB2 qualification tools at `out-nb2/` when picking up this build. `drive.sh` accepts `NB2_ARTIFACTS` and `check-qualification.py` accepts `--artifacts`. The bridge tools image can copy the isolated native artifacts into its artifact directory for the deployer. A coordinated pin bump is the place to switch those consumers together.
 
+## Fresh seals and the block-hash route (packet version 0x0102)
+
+The v1.1 contracts, native and ERC20, take evidence and packets of version 0x0102 only. The rules are in bft-core
+`docs/design/nb2-fresh-seals-block-history.md`, sections 2 and 4.
+
+- **Certificates must be fresh.** Every certificate batch has the native flag for fresh seals, so each seal must be of the current
+  root epoch or the one before it. `NativeBridgeVerifierV2` is of the earlier protocol and stays without the flag.
+- **A receipt has two routes.** A version 1 container proves its block header with a certificate. A version 2 container has a path in
+  the block-hash history of the SealRegistry in its place: the epoch of a record and 32 siblings. `FlatReceipts` reads the header,
+  computes its hash and asks the registry's `blockInHistory`. This route has no age limit.
+- **A deposit has its path outside the signed reason.** The first allocation blob of the evidence is empty, or it is the 1,032 bytes of
+  a path. With a path the certificate in the deposit proof is not read. In a recovery run opcode 4 mints such a deposit.
+
+`FlatReceipts` answers with an empty `claim.packed` for a receipt by path: nothing is left to certify. The vault pins the registry's
+runtime hash next to the recovery verifier's, because the registry now vouches for a receipt.
+
+A wallet that returns a token at once uses certificates only, because no record covers the deposit's block before the next root epoch
+starts. The path is for a wallet that comes back after the deposit's certificate has become too old. It costs less than the
+certificate: the registry's 32 hashes replace a claim of the native batch.
+
+### Gas of a deposit and its return in one go
+
+`NB2ImmediateReturnGas.t.sol` and `ERC20ImmediateReturnGas.t.sol` in `test/nb2/settle` measure whole transactions: the base cost,
+calldata, cold accounts and the native charge of each precompile call. The vault's slots hold values of an earlier segment. "Before"
+is the same measurement on the contracts for version 0x0101. The ERC20 approval is an earlier transaction and is not counted.
+
+| Token | Evidence bytes | Deposit | Return before | Return | Deposit and return before | Deposit and return |
+|---|---:|---:|---:|---:|---:|---:|
+| from one deposit | 4,669 | 31,781 | 1,074,733 | 727,045 | 1,106,514 | 758,826 |
+| from one deposit, both proofs under one certificate | 4,669 | 31,781 | 1,035,346 | 687,652 | 1,067,127 | 719,433 |
+| after one split | 12,425 | 31,781 | 2,548,054 | 1,834,235 | 2,579,835 | 1,866,016 |
+| after transfers | 17,683 | 31,781 | 3,612,096 | 2,582,480 | 3,643,877 | 2,614,261 |
+| from one deposit, late, by path | 5,701 | 31,781 | – | 684,913 | – | 716,694 |
+| ERC20, from one deposit | 4,674 | 53,646 | 1,060,879 | 737,176 | 1,114,525 | 790,822 |
+| ERC20, both proofs under one certificate | 4,674 | 53,646 | 1,021,712 | 698,003 | 1,075,358 | 751,649 |
+
+Most of the saving is memory: a verifier now reserves the certificate batch for the evidence it got, not for the largest one. The rest
+comes from reading receipts, certificates and the identity string with less work. In the first row about 203,000 gas is the native
+certificate batch and 65,000 gas is calldata.
+
 ## What is built
 
 `src/nb2/verifier/`. `NativeBridgeVerifierV2` implements `INativeBridgeVerifierV2.verifyReturn(Γ, evidence)`. It checks

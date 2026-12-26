@@ -25,8 +25,7 @@ contract FlatClaimConflictTest is Test {
         bytes memory retryState = _read("retry-state.bin");
         assertEq(retryState.length, 290);
         bytes32 intermediateRoot = W.mword(retryState, 65);
-        (bytes memory opening, bytes32 candidateRoot) =
-            this.conflictOpening(_read("BadStep.calldata.bin"), candidate);
+        (bytes memory opening, bytes32 candidateRoot) = this.conflictOpening(_packet(), candidate);
         assertEq(W.mword(opening, 2), committed.value);
         assertNotEq(candidateRoot, intermediateRoot);
 
@@ -54,7 +53,7 @@ contract FlatClaimConflictTest is Test {
     {
         bytes32[257] memory empty = FlatSparse.defaults(FlatHash.CLAIM_NODE);
         FlatSparse.Cache memory cache;
-        FlatNative.Batch memory pending = FlatNative.batch();
+        FlatNative.Batch memory pending = FlatNative.batch(claim.packed.length);
         uint256 end;
         (updated, end) = FlatSparse.claim(opening, 0, claim, root, empty, cache, pending);
         assertEq(end, opening.length);
@@ -117,6 +116,13 @@ contract FlatClaimConflictTest is Test {
             empty = FlatHash.node(FlatHash.CLAIM_NODE, empty, empty);
         }
         assertEq(p, opening.length);
+    }
+
+    /// @dev The fixture is of packet version 0x0101. Only the openings are used, and their format is the same in 0x0102.
+    function _packet() private view returns (bytes memory input) {
+        input = _read("BadStep.calldata.bin");
+        assertEq(uint8(input[69]), 1);
+        input[69] = 0x02;
     }
 
     function _read(string memory name) private view returns (bytes memory) {

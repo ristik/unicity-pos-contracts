@@ -27,14 +27,21 @@ The measurement reads the shared `FlatReceipts` artifact from `out-nb2`. The
 native hash comparison uses the same isolated build on both checkouts.
 
 The binary proof fixtures come from the ERC20 vectors at bft-core
-`5bf749649d1f61c8ac81c1fc9983019833462115`. Run the Go oracle with
+`273bbc18e1dd66da6719b63a964ab24b8b3c1ee6`, made for packet version
+0x0102: in a disposable copy set `flatFresh = true` and build the verifier of
+the other generation with `fixtureVerifier`. Run the Go oracle with
 `NB2_ERC20_VECTORS` pointing to the JSON output path and
-`go test ./nb2ref -run '^TestERC20FlatReturnVectors$' -count=1`.
+`go test ./reference/nativebridge -run '^TestERC20FlatReturnVectors$' -count=1`.
 Decode the first asset's Gamma, Evidence, Verdict, Packet, Complete and
 Recovery fields as hex into their lowercase `.bin` files. The second asset's
 Gamma supplies `foreign-gamma.bin`. Solidity runs the receipt and lineage
 logic over those bytes with B1 and RSMT responses supplied by the test harness.
 The Go oracle checks the signed witnesses against fixture authorities.
+
+The files in `test/nb2/erc20/immediate` are one deposit, its mint and its
+return, for the gas measurement. They come from the same commit's test
+helpers: the `immediate.certificate` case of `fresh_lineage_test.go`, built
+on `newFreshFixture(t, "erc20", true)`.
 
 Deploy or reuse the pinned FlatReceipts implementation and deploy the ERC20
 lineage, ordinary verifier and factory under the selected release pins.

@@ -187,15 +187,62 @@ library Nb2Evm {
         return ok && next == p + len;
     }
 
-    /// @dev The children of a checked list (at most `max`; `n` is the true count).
+    /// @dev One item that `decodes` has accepted, alone or inside a list: nothing is checked again.
+    function _next(uint256 p)
+        private
+        pure
+        returns (bool list, uint256 pos, uint256 len, uint256 end)
+    {
+        assembly ("memory-safe") {
+            let b := byte(0, calldataload(p))
+            switch lt(b, 0x80)
+            case 1 {
+                pos := p
+                len := 1
+            }
+            default {
+                list := gt(b, 0xbf)
+                len := and(b, 0x3f)
+                pos := add(p, 1)
+                if gt(len, 55) {
+                    let ll := sub(len, 55)
+                    len := shr(sub(256, shl(3, ll)), calldataload(pos))
+                    pos := add(pos, ll)
+                }
+            }
+            end := add(pos, len)
+        }
+    }
+
+    function _item(uint256 p) private pure returns (Item memory it) {
+        (it.list, it.pos, it.len, it.end) = _next(p);
+    }
+
+    /// @dev The children of a checked list, at most `max`. `n` is the true count: the caller reads no element at or above it.
     function kids(Item memory l, uint256 max) internal pure returns (Item[] memory out, uint256 n) {
-        out = new Item[](max);
+        assembly ("memory-safe") {
+            out := mload(0x40)
+            mstore(out, max)
+            mstore(0x40, add(out, shl(5, add(max, 1))))
+        }
         uint256 q = l.pos;
-        while (q < l.end) {
-            (, Item memory it) = head(q, l.end);
+        uint256 end = l.end;
+        while (q < end) {
+            Item memory it = _item(q);
             if (n < max) out[n] = it;
             ++n;
             q = it.end;
+        }
+    }
+
+    /// @dev The number of children of a checked list and the position of child `index`, zero when there is none.
+    function _child(Item memory l, uint256 index) private pure returns (uint256 n, uint256 start) {
+        uint256 q = l.pos;
+        uint256 end = l.end;
+        while (q < end) {
+            if (n == index) start = q;
+            ++n;
+            (,,, q) = _next(q);
         }
     }
 
@@ -221,54 +268,68 @@ library Nb2Evm {
         return !it.list && it.len == n;
     }
 
-    /// @dev The pinned Cancun header (go-ethereum v1.14.11 types.Header, exactly 20 fields) bound to the certified input
-    ///      record: keccak(header) == blockHash and stateRoot == the state hash. Returns the receipts root.
+    struct Header {
+        bytes32 hash;
+        uint256 number;
+        bytes32 stateRoot;
+        bytes32 receiptsRoot;
+    }
+
+    /// @dev The pinned Cancun header bound to the certified input record: keccak(header) == blockHash and stateRoot == the
+    ///      state hash. Returns the receipts root.
     function header(
         uint256 p,
         uint256 len,
         bool blockHashNull,
         bytes32 blockHash,
         bytes32 stateHash
-    ) internal pure returns (bool ok, bytes32 receiptsRoot) {
-        if (!decodes(p, len)) return (false, 0);
+    ) internal pure returns (bool, bytes32) {
+        (bool ok, Header memory h) = readHeader(p, len);
+        if (!ok || blockHashNull || h.hash != blockHash || h.stateRoot != stateHash) {
+            return (false, 0);
+        }
+        return (true, h.receiptsRoot);
+    }
+
+    /// @dev The pinned Cancun header (go-ethereum v1.14.11 types.Header, exactly 20 fields) on its own. The caller binds its
+    ///      hash to a block of the chain.
+    function readHeader(uint256 p, uint256 len) internal pure returns (bool, Header memory h) {
+        if (!decodes(p, len)) return (false, h);
         (, Item memory l) = head(p, p + len);
-        if (!l.list) return (false, 0);
+        if (!l.list) return (false, h);
         (Item[] memory f, uint256 n) = kids(l, 20);
-        if (n != 20) return (false, 0);
+        if (n != 20) return (false, h);
         uint256[20] memory widths =
             [uint256(32), 32, 20, 32, 32, 32, 256, 0, 0, 0, 0, 0, 0, 32, 8, 0, 32, 0, 0, 32];
         for (uint256 i; i < 20; ++i) {
-            if (f[i].list) return (false, 0);
-            if (widths[i] != 0 && f[i].len != widths[i]) return (false, 0);
+            if (f[i].list) return (false, h);
+            if (widths[i] != 0 && f[i].len != widths[i]) return (false, h);
         }
         bool okInt;
         uint256 v;
         // difficulty: a canonical big integer, zero
         (okInt, v) = _int(f[7], 32);
-        if (!okInt || v != 0) return (false, 0);
+        if (!okInt || v != 0) return (false, h);
         // number: below 2^63
         (okInt, v) = _int(f[8], 8);
-        if (!okInt || v > uint256(type(uint64).max) >> 1) return (false, 0);
+        if (!okInt || v > uint256(type(uint64).max) >> 1) return (false, h);
+        h.number = v;
         for (uint256 i = 9; i <= 11; ++i) {
             (okInt,) = _int(f[i], 8); // gasLimit, gasUsed, timestamp
-            if (!okInt) return (false, 0);
+            if (!okInt) return (false, h);
         }
-        if (f[12].len > 32) return (false, 0); // extraData
+        if (f[12].len > 32) return (false, h); // extraData
         (okInt, v) = _int(f[15], 8); // baseFeePerGas: 0 < v < 2^64
-        if (!okInt || v == 0) return (false, 0);
+        if (!okInt || v == 0) return (false, h);
         (okInt, v) = _int(f[17], 8); // blobGasUsed
-        if (!okInt || v != 0) return (false, 0);
+        if (!okInt || v != 0) return (false, h);
         (okInt, v) = _int(f[18], 8); // excessBlobGas
-        if (!okInt || v != 0) return (false, 0);
-        if (_word(f[1].pos) != EMPTY_UNCLES || _word(f[16].pos) != EMPTY_TRIE) return (false, 0);
-        bytes32 bh;
-        assembly ("memory-safe") {
-            let m := mload(0x40)
-            calldatacopy(m, p, len)
-            bh := keccak256(m, len)
-        }
-        if (blockHashNull || bh != blockHash || _word(f[3].pos) != stateHash) return (false, 0);
-        return (true, _word(f[5].pos));
+        if (!okInt || v != 0) return (false, h);
+        if (_word(f[1].pos) != EMPTY_UNCLES || _word(f[16].pos) != EMPTY_TRIE) return (false, h);
+        h.hash = _keccakItem(p, len);
+        h.stateRoot = _word(f[3].pos);
+        h.receiptsRoot = _word(f[5].pos);
+        return (true, h);
     }
 
     function _keccakItem(uint256 p, uint256 len) private pure returns (bytes32 h) {
@@ -320,19 +381,19 @@ library Nb2Evm {
         uint256 used = 1;
         while (true) {
             if (!cur.list) return (false, 0, 0);
-            (Item[] memory k, uint256 n) = kids(cur, 17);
+            // A branch is followed at the next nibble, or ends in its value.
+            (uint256 n, uint256 start) = _child(cur, ni == nn ? 16 : nib[ni]);
             Item memory child;
             if (n == 17) {
+                child = _item(start);
                 if (ni == nn) {
-                    Item memory v = k[16];
-                    if (v.list || v.len == 0 || used != total) return (false, 0, 0);
-                    return (true, v.pos, v.len);
+                    if (child.list || child.len == 0 || used != total) return (false, 0, 0);
+                    return (true, child.pos, child.len);
                 }
-                child = k[nib[ni]];
                 ++ni;
                 if (!child.list && child.len == 0) return (false, 0, 0);
             } else if (n == 2) {
-                Item memory hp = k[0];
+                Item memory hp = _item(cur.pos);
                 if (hp.list || hp.len == 0) return (false, 0, 0);
                 uint256 f0 = _byte(hp.pos);
                 uint256 flag = f0 >> 4;
@@ -355,7 +416,7 @@ library Nb2Evm {
                     pl += 2;
                 }
                 ni += pl;
-                Item memory v = k[1];
+                Item memory v = _item(hp.end);
                 if (leaf) {
                     if (ni != nn || v.list || v.len == 0 || used != total) return (false, 0, 0);
                     return (true, v.pos, v.len);
@@ -427,20 +488,12 @@ library Nb2Evm {
         if (f[0].len != 1 || _byte(f[0].pos) != 1) return (2, lg);
         // logs[logIndex]
         uint256 q = f[3].pos;
-        uint256 i;
-        Item memory lgItem;
-        bool found;
-        while (q < f[3].end) {
-            (, Item memory it) = head(q, f[3].end);
-            if (i == logIndex) {
-                lgItem = it;
-                found = true;
-                break;
-            }
-            ++i;
-            q = it.end;
+        for (uint256 i; i < logIndex && q < f[3].end; ++i) {
+            (,,, q) = _next(q);
         }
-        if (!found || !lgItem.list) return (3, lg);
+        if (q >= f[3].end) return (3, lg);
+        Item memory lgItem = _item(q);
+        if (!lgItem.list) return (3, lg);
         (Item[] memory lk, uint256 ln) = kids(lgItem, 3);
         if (ln != 3 || lk[0].list || lk[0].len != 20 || !lk[1].list || lk[2].list) return (3, lg);
         // The emitter is read before the topics' shape: the caller checks it first (LogEmitter before LogTopics).
@@ -448,10 +501,10 @@ library Nb2Evm {
         lg.topicsPos = lk[1].pos;
         uint256 tq = lk[1].pos;
         while (tq < lk[1].end) {
-            (, Item memory t) = head(tq, lk[1].end);
-            if (t.list || t.len != 32) return (4, lg);
+            (bool list,, uint256 size, uint256 end) = _next(tq);
+            if (list || size != 32) return (4, lg);
             ++lg.topicCount;
-            tq = t.end;
+            tq = end;
         }
         lg.dataPos = lk[2].pos;
         lg.dataLen = lk[2].len;

@@ -2,6 +2,18 @@
 pragma solidity 0.8.37;
 
 import {NativeBridgeVault11} from "../../../src/nb2/NativeBridgeVault11.sol";
+import {NB2Config} from "../../../src/nb2/NB2Config.sol";
+import {FlatBindings} from "../../../src/nb2/verifier/flat/FlatBindings.sol";
+import {
+    BadBinding,
+    BadPage,
+    BadPredecessor,
+    BadStep,
+    FlatClaim,
+    FlatVerdict,
+    FlatWire
+} from "../../../src/nb2/verifier/flat/FlatTypes.sol";
+import {INativeBridgeRecovery11} from "../../../src/nb2/verifier/flat/NativeBridgeRecovery11.sol";
 import {ProdHarness} from "./ProdHarness.sol";
 
 /// A recovery verifier that publishes whatever bindings it is given.
@@ -12,6 +24,7 @@ contract MockRecovery {
     bytes32 public ORDINARY_HASH;
     address public RECEIPTS;
     bytes32 public RECEIPTS_HASH;
+    bytes32 public REGISTRY_HASH = 0xff00000000000000000000000000000000000002.codehash;
     bytes32 public PINS;
     bytes32 public GENERATION;
 
@@ -151,9 +164,107 @@ contract NB2Vault11BuildTest is ProdHarness {
             bytes32(uint256(1))
         );
         _vault(gr.gamma, address(good), address(good).codehash, gr.profile);
+        // The registry answers for receipts by path: its installed code must be the one the recovery verifier pinned.
+        bytes memory registry = REGISTRY.code;
+        vm.etch(REGISTRY, hex"600300");
+        _refused(gr.gamma, address(good), address(good).codehash, gr.profile, 14);
+        vm.etch(REGISTRY, registry);
         // The ordinary verifier's runtime hash in Γ is checked against the live code.
         vm.etch(address(gr.ordinary), hex"00");
         _refused(gr.gamma, address(good), address(good).codehash, gr.profile, 15);
+    }
+
+    /// @dev Each contract is asked with other code at the registry and with the pinned code: only the first is a binding failure.
+    function testVerifierRefusesAReplacedRegistry() external {
+        Graph memory gr = _production();
+        vm.etch(REGISTRY, hex"600300");
+        vm.expectRevert(BadBinding.selector);
+        gr.ordinary.verifyReturn(gr.gamma, "");
+        vm.etch(REGISTRY, hex"600200");
+        vm.expectRevert(BadStep.selector);
+        gr.ordinary.verifyReturn(gr.gamma, "");
+    }
+
+    function testRecoveryRefusesAReplacedRegistry() external {
+        Graph memory gr = _production();
+        // One page of 14 bytes that isn't under the claimed root, and one operation: the page is read after the bindings.
+        bytes memory input = abi.encodeWithSelector(
+            INativeBridgeRecovery11.run.selector,
+            abi.encodePacked(
+                FlatWire.VERSION,
+                uint64(14),
+                keccak256("root"),
+                hex"0001",
+                uint64(0),
+                bytes14(0),
+                hex"0103",
+                bytes32(0),
+                hex"01"
+            )
+        );
+        vm.etch(REGISTRY, hex"600300");
+        (bool ok, bytes memory out) = address(gr.recovery).call(input);
+        assertFalse(ok);
+        assertEq(out, abi.encodeWithSelector(BadPredecessor.selector));
+        vm.etch(REGISTRY, hex"600200");
+        (ok, out) = address(gr.recovery).call(input);
+        assertFalse(ok);
+        assertEq(out, abi.encodeWithSelector(BadPage.selector));
+    }
+
+    function testVaultRefusesARecoveredReceiptWithAReplacedRegistry() external {
+        Graph memory gr = _production();
+        _vault(gr.gamma, address(gr.recovery), address(gr.recovery).codehash, gr.profile);
+        NativeBridgeVault11 v = NativeBridgeVault11(payable(VAULT_ADDRESS));
+        address recipient = address(0xcafe);
+        vm.deal(address(this), 1 ether);
+        v.deposit{value: 40}(
+            hex"d99878830141015821021111111111111111111111111111111111111111111111111111111111111111",
+            keccak256("secret")
+        );
+        bytes memory input = _recovered(
+            v, FlatVerdict(v.domain(), bytes32(uint256(1)), 0, NB2Config.ASSET_UCT, recipient, 40)
+        );
+        vm.etch(REGISTRY, hex"600300");
+        (bool ok, bytes memory out) = VAULT_ADDRESS.call(input);
+        assertFalse(ok);
+        assertEq(out, abi.encodeWithSelector(BadPredecessor.selector));
+        assertEq(recipient.balance, 0);
+        vm.etch(REGISTRY, hex"600200");
+        (ok, out) = VAULT_ADDRESS.call(input);
+        assertTrue(ok, vm.toString(out));
+        assertEq(recipient.balance, 40);
+    }
+
+    /// @dev A `redeemRecovered` call whose receipt the mocked helper accepts by path.
+    function _recovered(NativeBridgeVault11 v, FlatVerdict memory verdict)
+        private
+        returns (bytes memory)
+    {
+        bytes32 root = keccak256("page root");
+        bytes32[] memory topics = new bytes32[](2);
+        topics[0] = INativeBridgeRecovery11.NB2Complete11.selector;
+        topics[1] = FlatBindings.session(
+            v.RECOVERY_GENERATION(),
+            v.domain(),
+            address(v),
+            v.RECOVERY(),
+            v.RECOVERY_RUNTIME(),
+            v.RECOVERY_PINS(),
+            14,
+            root
+        );
+        vm.mockCall(
+            address(v.RECEIPTS()),
+            abi.encodeWithSelector(receipts.receipt.selector),
+            abi.encode(FlatClaim(0, 0, ""), topics, abi.encode(uint64(1), verdict))
+        );
+        return abi.encodeWithSignature(
+            "redeemRecovered(bytes)",
+            abi.encodePacked(
+                FlatWire.VERSION, uint64(14), root, uint8(1), uint32(1), hex"00", uint16(0)
+            )
+        );
     }
 
     function testTestAndProductionBuildsAreDisjoint() external {

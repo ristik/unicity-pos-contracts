@@ -294,12 +294,19 @@ library NB2Config {
     }
 
     function _hex(bytes32 v) private pure returns (bytes memory out) {
-        bytes16 digits = "0123456789abcdef";
-        out = new bytes(64);
-        for (uint256 i = 0; i < 32; i++) {
-            uint8 x = uint8(v[i]);
-            out[2 * i] = digits[x >> 4];
-            out[2 * i + 1] = digits[x & 15];
-        }
+        return bytes.concat(_hex16(uint256(v) >> 128), _hex16(uint256(v) & type(uint128).max));
+    }
+
+    /// @dev The 32 lowercase hex digits of a 128-bit value: its nibbles are spread to one per byte, then every byte gets its
+    ///      digit at once, '0' + x, and 39 more ('a' - '9' - 1) where x > 9.
+    function _hex16(uint256 x) private pure returns (bytes32) {
+        x = (x | (x << 64)) & 0x0000000000000000ffffffffffffffff0000000000000000ffffffffffffffff;
+        x = (x | (x << 32)) & 0x00000000ffffffff00000000ffffffff00000000ffffffff00000000ffffffff;
+        x = (x | (x << 16)) & 0x0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff0000ffff;
+        x = (x | (x << 8)) & 0x00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff00ff;
+        x = (x | (x << 4)) & 0x0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f;
+        uint256 ones = 0x0101010101010101010101010101010101010101010101010101010101010101;
+        uint256 letters = ((x + ones * 6) >> 4) & ones;
+        return bytes32(x + ones * 48 + letters * 39);
     }
 }

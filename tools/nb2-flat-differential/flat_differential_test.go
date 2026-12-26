@@ -1,7 +1,7 @@
 package nb2ref
 
-// Differential corpus for the Solidity verifiers. Copy this file into nb2ref at the pinned
-// bft-core commit (see run.sh), then run it (NB2_DIFF_OUT, default /tmp/nb2-diff-out). It mutates the published
+// Differential corpus for the Solidity verifiers. Copy this file into reference/nativebridge at the
+// pinned bft-core commit (see run.sh), then run it (NB2_DIFF_OUT, default /tmp/nb2-diff-out). It mutates the published
 // evidence and packets deterministically and records the oracle's verdict or refusal stage for
 // every mutation. The Foundry suite applies the same mutations and must agree exactly.
 //
@@ -32,7 +32,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/unicitynetwork/bft-core/b1ref"
+	"github.com/unicitynetwork/bft-core/reference/sealregistry"
 )
 
 type diffRng uint64
@@ -143,7 +143,7 @@ func diffScenarioVerifier(t *testing.T, dir string) *FlatVerifier {
 	gamma := flatGolden(t, "gamma")
 	deploy := FlatDeployment{Salt: [32]byte(flatGolden(t, "generation-salt")), Pins: [32]byte(flatGolden(t, "pins")),
 		Runtime: [32]byte(mustHex(ctx.RecoveryRuntimeHash)), Recovery: [20]byte(mustHex(ctx.RecoveryAddress))}
-	v, err := NewFlatVerifier(gamma, deploy, FlatAuthority{Registry: registry,
+	v, err := NewFreshVerifier(gamma, deploy, FlatAuthority{Registry: registry,
 		Pins: b1ref.Pins{GenesisCommitment: [32]byte(mustHex(ctx.GenesisCommitment)), ProfileHash: [32]byte(mustHex(ctx.RegistryProfile))}})
 	require.NoError(t, err)
 	return v
@@ -154,7 +154,9 @@ func TestFlatDifferentialCorpus(t *testing.T) {
 	if outDir == "" {
 		outDir = "/tmp/nb2-diff-out"
 	}
-	root := filepath.Join(flatVectorDir, "transcripts")
+	flatFresh = true // the cases with version 0x0102
+	defer func() { flatFresh = false }()
+	root := filepath.Join(freshDir, "transcripts")
 	ordinary := []string{"root", "transfers", "one-split", "shared-claim", "alternate-certificate", "capped-root",
 		"combined-large-receipt-and-paths", "depth-20", "held-sibling-0"}
 	runs := []string{"root", "transfers", "one-split", "shared-claim", "alternate-certificate", "capped-root",
@@ -202,7 +204,7 @@ func TestFlatDifferentialCorpus(t *testing.T) {
 			}
 			// Targeted: only the framed operations (sparse openings and opcodes), so the step
 			// logic of later records is reached instead of page authentication.
-			pk, err := DecodeFlatRun(calldata)
+			pk, err := fixtureDecodeRun(calldata)
 			require.NoError(t, err)
 			opsLen := 1
 			for _, op := range pk.Operations {
@@ -232,7 +234,7 @@ func TestFlatDifferentialCorpus(t *testing.T) {
 		rd := flatReader{raw: trace}
 		first := rd.blob(FlatMaxCalldata)
 		require.NoError(t, rd.err)
-		packet, err := DecodeFlatRun(first)
+		packet, err := fixtureDecodeRun(first)
 		require.NoError(t, err)
 		op := packet.Operations[0]
 		opBytes := op.SID.appendTo([]byte{byte(op.Code)})
@@ -249,7 +251,7 @@ func TestFlatDifferentialCorpus(t *testing.T) {
 		pages := (end-1)/FlatPageBytes + 1
 		for _, m := range diffMutations("S/"+name, end, 300) {
 			mutated := m.apply(evidence)
-			e, err := NewFlatEvidence(mutated)
+			e, err := NewFreshEvidence(mutated)
 			if err != nil {
 				continue
 			}
@@ -281,7 +283,7 @@ func TestFlatDifferentialCorpus(t *testing.T) {
 		span := min(len(packet.Pages)*FlatPageBytes, len(evidence))
 		for _, m := range diffMutationsIn("M/"+name, 0, span, 120) {
 			mutated := m.apply(evidence)
-			e, err := NewFlatEvidence(mutated)
+			e, err := NewFreshEvidence(mutated)
 			if err != nil {
 				continue
 			}

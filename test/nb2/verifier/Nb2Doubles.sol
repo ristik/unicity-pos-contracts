@@ -25,6 +25,7 @@ contract CertBatchDouble {
     }
 
     uint256 public network;
+    uint256 public tip; // the newest loaded epoch
     mapping(uint256 => Epoch) internal epochs;
     mapping(uint256 => Member[]) internal members;
     uint256[] internal loaded;
@@ -35,12 +36,14 @@ contract CertBatchDouble {
             delete members[loaded[i]];
         }
         delete loaded;
+        tip = 0;
         network = network_;
     }
 
     function nb2Epoch(uint256 epoch, uint256 start, uint256 end, uint256 total) external {
         epochs[epoch] = Epoch(true, start, end, total);
         loaded.push(epoch);
+        if (epoch > tip) tip = epoch;
     }
 
     function nb2Member(uint256 epoch, bytes calldata id, bytes calldata key33) external {
@@ -117,7 +120,7 @@ contract CertBatchDouble {
 
     fallback(bytes calldata req) external returns (bytes memory) {
         require(
-            req.length >= 4 && uint8(req[0]) == 2 && uint8(req[1]) == 0, "CertBatchDouble: header"
+            req.length >= 4 && uint8(req[0]) == 2 && uint8(req[1]) <= 1, "CertBatchDouble: header"
         );
         uint256 k = (uint256(uint8(req[2])) << 8) | uint8(req[3]);
         require(k >= 1 && k <= 16, "CertBatchDouble: count");
@@ -129,14 +132,18 @@ contract CertBatchDouble {
         bool valid = true;
         for (uint256 i; i < k; ++i) {
             (uint256 ucPos, uint256 ucLen, uint256 next) = _claimUc(pos);
-            valid = _claim(pos, ucPos, ucLen) && valid;
+            valid = _claim(pos, ucPos, ucLen, uint8(req[1]) == 1) && valid;
             pos = next;
         }
         require(pos == base + req.length, "CertBatchDouble: trailing");
         return abi.encode(uint256(2), valid);
     }
 
-    function _claim(uint256 pos, uint256 ucPos, uint256 ucLen) internal view returns (bool) {
+    function _claim(uint256 pos, uint256 ucPos, uint256 ucLen, bool fresh)
+        internal
+        view
+        returns (bool)
+    {
         (bool ok, Nb2Cert.Uc memory u) = Nb2Cert.parse(ucPos, ucLen);
         require(ok, "CertBatchDouble: malformed UC");
         uint256 partition;
@@ -165,6 +172,8 @@ contract CertBatchDouble {
         if (!Nb2Cert.valid(u, u.partition, 0, 0) || !Nb2Cert.folds(u)) return false;
         Epoch memory e = epochs[u.epoch];
         if (!e.exists || u.network != network) return false;
+        // The fresh flag: only the imported tip and the epoch before it count.
+        if (fresh && u.epoch + 1 < tip) return false;
         if (u.sealRound < e.start || (e.end != 0 && u.sealRound >= e.end)) return false;
         return _quorum(u, e);
     }

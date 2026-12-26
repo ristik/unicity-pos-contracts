@@ -195,7 +195,7 @@ contract FlatDifferentialTest is FlatHarness {
         }
         uint256 used = templatePages < pages ? templatePages : pages;
         bytes memory body =
-            abi.encodePacked(uint16(0x0101), uint64(n), tree[depth][0], uint8(0), uint8(used));
+            abi.encodePacked(uint16(0x0102), uint64(n), tree[depth][0], uint8(0), uint8(used));
         for (uint256 i; i < used; ++i) {
             body = bytes.concat(
                 body, abi.encodePacked(uint64(i), _slice(evidence, i * 4096, _pageLen(n, i)))

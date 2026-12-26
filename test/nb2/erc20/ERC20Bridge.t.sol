@@ -11,7 +11,14 @@ import {ERC20FlatLineage} from "../../../src/nb2/erc20/generated/ERC20FlatLineag
 import {ERC20VaultBase} from "../../../src/nb2/erc20/generated/ERC20VaultBase.sol";
 import {FlatBindings} from "../../../src/nb2/verifier/flat/FlatBindings.sol";
 import {FlatReceipts} from "../../../src/nb2/verifier/flat/FlatReceipts.sol";
-import {FlatClaim, FlatVerdict} from "../../../src/nb2/verifier/flat/FlatTypes.sol";
+import {
+    BadBinding,
+    BadPage,
+    BadPredecessor,
+    BadStep,
+    FlatClaim,
+    FlatVerdict
+} from "../../../src/nb2/verifier/flat/FlatTypes.sol";
 
 contract HostileToken {
     enum Mode {
@@ -281,17 +288,17 @@ contract ERC20BridgeTest is Test {
             abi.encodeCall(
                 receipts.receipt, (FlatReceipts.ReceiptEnv(3, 8, hex"80", v.RECOVERY()), proof)
             ),
-            abi.encode(FlatClaim(0, 0, ""), topics, data)
+            abi.encode(FlatClaim(0, 0, hex"c1a1"), topics, data)
         );
         vm.mockCall(
             address(0x0100),
-            abi.encodePacked(uint32(0x02000001)),
+            abi.encodePacked(uint32(0x02010001)),
             abi.encode(uint256(2), uint256(1))
         );
         return abi.encodeWithSignature(
             "redeemRecovered(bytes)",
             abi.encodePacked(
-                uint16(0x0101),
+                uint16(0x0102),
                 uint64(14),
                 pageRoot,
                 uint8(1),
@@ -385,6 +392,51 @@ contract ERC20BridgeTest is Test {
         assertEq(qA, 0);
         assertEq(qB, 30);
         assertEq(tokenB.balanceOf(address(b)), 30);
+    }
+
+    /// @dev Every contract of the graph is asked with other code at the registry and with the pinned code: only the first is a
+    ///      binding failure.
+    function testReplacedRegistryIsRefused() public {
+        HostileToken token = new HostileToken();
+        ERC20BridgeVault v = _activate(token);
+        _deposit(v, 40, 40);
+        bytes memory packet = _recoveredPacket(v, _verdict(v, 1, 40));
+        bytes memory config = v.config();
+        // One page of 14 bytes that isn't under the claimed root, and one operation: the page is read after the bindings.
+        bytes memory run = abi.encodeWithSignature(
+            "run(bytes)",
+            abi.encodePacked(
+                uint16(0x0102),
+                uint64(14),
+                keccak256("root"),
+                hex"0001",
+                uint64(0),
+                bytes14(0),
+                hex"0103",
+                bytes32(0),
+                hex"01"
+            )
+        );
+        address recovery = v.RECOVERY();
+
+        vm.etch(REGISTRY, hex"600300");
+        vm.expectRevert(BadPredecessor.selector);
+        _recovered(v, packet);
+        vm.expectRevert(BadBinding.selector);
+        ordinary.verifyReturn(config, "");
+        (bool ok, bytes memory out) = recovery.call(run);
+        assertFalse(ok);
+        assertEq(out, abi.encodeWithSelector(BadPredecessor.selector));
+        assertEq(token.balanceOf(RECIPIENT), 0);
+
+        vm.etch(REGISTRY, hex"600200");
+        vm.expectRevert(BadStep.selector);
+        ordinary.verifyReturn(config, "");
+        (ok, out) = recovery.call(run);
+        assertFalse(ok);
+        assertEq(out, abi.encodeWithSelector(BadPage.selector));
+        _recovered(v, packet);
+        assertEq(token.balanceOf(RECIPIENT), 40);
     }
 
     function testFeesNoReturnAndCallbacks() public {
