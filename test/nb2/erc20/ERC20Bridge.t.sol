@@ -11,6 +11,7 @@ import {ERC20FlatLineage} from "../../../src/nb2/erc20/generated/ERC20FlatLineag
 import {ERC20VaultBase} from "../../../src/nb2/erc20/generated/ERC20VaultBase.sol";
 import {FlatBindings} from "../../../src/nb2/verifier/flat/FlatBindings.sol";
 import {FlatReceipts} from "../../../src/nb2/verifier/flat/FlatReceipts.sol";
+import {NB2Ref} from "../NB2TestBase.sol";
 import {
     BadBinding,
     BadPage,
@@ -265,6 +266,14 @@ contract ERC20BridgeTest is Test {
         private
         returns (bytes memory)
     {
+        return _recoveredPacket(v, vd, abi.encodePacked(uint16(0)));
+    }
+
+    /// @dev `suffix` is the gap count, followed for a positive count by the start head and one proof per segment.
+    function _recoveredPacket(ERC20BridgeVault v, FlatVerdict memory vd, bytes memory suffix)
+        private
+        returns (bytes memory)
+    {
         bytes32 pageRoot = keccak256("page root");
         bytes32 session = FlatBindings.session(
             v.RECOVERY_GENERATION(),
@@ -298,13 +307,7 @@ contract ERC20BridgeTest is Test {
         return abi.encodeWithSignature(
             "redeemRecovered(bytes)",
             abi.encodePacked(
-                uint16(0x0102),
-                uint64(14),
-                pageRoot,
-                uint8(1),
-                uint32(proof.length),
-                proof,
-                uint16(0)
+                uint16(0x0102), uint64(14), pageRoot, uint8(1), uint32(proof.length), proof, suffix
             )
         );
     }
@@ -588,6 +591,84 @@ contract ERC20BridgeTest is Test {
                 n, c, m, q, head, prev, token.balanceOf(address(vault)), token.balanceOf(RECIPIENT)
             )
         );
+    }
+
+    /// @dev Proofs for segments [0, to). For the segment that holds eta there is none, so its authentic gap proof of
+    ///      eta - 1 stands in: a real leaf of the sealed segment that does not exclude eta.
+    function _gapProofs(bytes32[][3] memory segments, bytes32 eta, uint256 to)
+        private
+        pure
+        returns (bytes memory proofs)
+    {
+        for (uint256 j; j < to; ++j) {
+            (bool paid, bytes memory one) = NB2Ref.proof(segments[j], eta);
+            if (paid) (, one) = NB2Ref.proof(segments[j], bytes32(uint256(eta) - 1));
+            proofs = bytes.concat(proofs, one);
+        }
+    }
+
+    function testPaidReturnEvictedFromBothBuffersCannotBeDebitedAgain() public {
+        HostileToken token = new HostileToken();
+        ERC20BridgeVault vault = _activate(token);
+        _deposit(vault, 256, 256);
+        vm.recordLogs();
+        for (uint64 segment; segment < 3; ++segment) {
+            _fillToClosingPayment(vault, segment);
+            FlatVerdict memory closing = _verdict(vault, uint256(segment) * 64 + 64, 1);
+            closing.minSegment = segment;
+            _ordinary(vault, closing);
+        }
+        bytes32[][3] memory segments;
+        bytes32 startHead;
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 found;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].topics[0] != keccak256("SegmentSealed(uint64,bytes32,bytes32,bytes)")) {
+                continue;
+            }
+            (bytes32 before_,, bytes memory ids) =
+                abi.decode(logs[i].data, (bytes32, bytes32, bytes));
+            if (found == 0) startHead = before_;
+            bytes32[] memory z = new bytes32[](ids.length / 32);
+            for (uint256 j; j < z.length; ++j) {
+                assembly ("memory-safe") {
+                    mstore(add(add(z, 32), mul(j, 32)), mload(add(add(ids, 32), mul(j, 32))))
+                }
+            }
+            segments[found++] = z;
+        }
+        assertEq(found, 3);
+
+        // Eta 1 was paid in segment 0, which neither live buffer holds after two more seals.
+        FlatVerdict memory paid = _verdict(vault, 1, 1);
+        bytes32 custody = _custodyDigest(vault, token);
+        _ordinary(vault, paid, abi.encodeWithSelector(ERC20VaultBase.StaleEndpoint.selector, 0, 3));
+        bytes memory packet = _recoveredPacket(vault, paid);
+        vm.expectRevert(abi.encodeWithSelector(ERC20VaultBase.StaleEndpoint.selector, 0, 3));
+        _recovered(vault, packet);
+        for (uint256 end = 2; end <= 3; ++end) {
+            bytes memory history = bytes.concat(startHead, _gapProofs(segments, paid.eta, end));
+            bytes memory refused = abi.encodeWithSelector(ERC20VaultBase.BadGapProof.selector, 0);
+            vm.expectRevert(refused);
+            vault.redeem(abi.encode(paid.eta), paid.eta, 0, history);
+            // forge-lint: disable-next-line(unsafe-typecast)
+            packet = _recoveredPacket(vault, paid, abi.encodePacked(uint16(end), history));
+            vm.expectRevert(refused);
+            _recovered(vault, packet);
+        }
+        assertEq(_custodyDigest(vault, token), custody);
+
+        // The same construction pays a return that is in none of the segments.
+        FlatVerdict memory unpaid = _verdict(vault, 1000, 1);
+        _recovered(
+            vault,
+            _recoveredPacket(
+                vault,
+                unpaid,
+                abi.encodePacked(uint16(3), startHead, _gapProofs(segments, unpaid.eta, 3))
+            )
+        );
+        assertEq(token.balanceOf(RECIPIENT), 193);
     }
 
     function testSealSpacingAcrossRoutesAndAfterIdle() public {
