@@ -16,7 +16,8 @@ USER_BLOCK_GAS = 60_000_000
 POOL_INPUT_BYTES = 4_194_304
 WALLET_BYTES = 524_288
 CHAIN_ID = 1038
-ERC20_PROFILE = "0xf05dd5c3563165d73c1cf91a5af79ec7afcaa77edc90061c6e7666bf53a8b0b6"
+# SHA-256 of native-bridge-plugins protocol/profile-erc20.json (wire version 0x0102).
+ERC20_PROFILE = "0x87c4e0e4d82985e8d4612c52e4521796938fa62ee7461cc673c985c2f9def477"
 
 
 def cast(*args):

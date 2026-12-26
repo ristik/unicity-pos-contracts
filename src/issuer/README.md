@@ -94,5 +94,23 @@ larger of the two templates' figures is shown.
 A transfer emits one `Transfer` event, and `transferFrom` emits no `Approval`. The receipt sizes are
 for a direct call to the vault. A contract that wraps the call can add its own events to the receipt.
 
+If a custom token's events push the receipt over 4,083 bytes, the payout that closes the segment
+is refused. If every transfer produces too many events, the vault can't make any more payouts and
+the deposited value stays locked. We recommend our templates because their events stay well below
+the limit.
+
+For a custom token, budget **1,379 bytes** for all events from one `transfer`, including events
+from contracts it calls. This keeps every 64th payout within 4,083 bytes even with the widest
+cumulative gas field used in the table. With four bytes of cumulative gas, a type 2 receipt
+allows 1,383 bytes for those events. To count the RLP-encoded bytes, set `TX` to the hash of a
+standalone transfer and `RPC` to your node's URL, then run this with Foundry and `jq`.
+
+```sh
+cast receipt "$TX" --rpc-url "$RPC" --json |
+  jq -r '.logs[] | [.address, .topics, .data] | tojson' |
+  while read -r log; do cast to-rlp "$log"; done |
+  awk '{bytes += (length($0) - 2) / 2} END {print bytes}'
+```
+
 The figures are in [`snapshots/ERC20IssuerTokens.json`](../../snapshots/ERC20IssuerTokens.json). The
 tests are `test/issuer` and `test/nb2/erc20/ERC20IssuerTokens.t.sol`.
