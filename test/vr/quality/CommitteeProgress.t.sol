@@ -248,6 +248,36 @@ contract BondFloorTest is CommitteeCases {
         _checkFloor();
     }
 
+    function test_settlementAfterAckWaitsForBoundaryBeforeAnotherElection() public {
+        uint256[] memory lots = custody.generationLots(8, 1);
+        bytes32 caseId = _case(7, 10);
+        _applicant();
+        _advance(600, 1200);
+        assertEq(consume(sample(gate())), VRC.ELECT_RESERVED);
+        bytes32 rid = vr.openOutput();
+        assertEq(_publishResult2(rid), VRC.PUB_PUBLISHED);
+        _blocked(caseId, lots);
+        _ackRecord(rid);
+        _vrApply(1);
+        assertEq(vr.pendingPair(), rid);
+        assertEq(custody.assignmentPrincipal(custody.lastAckedAssignment(), 8), 0);
+        assertEq(evidence.settleEvidence(caseId, lots), UCT);
+        assertEq(coverage(8), 99 * UCT);
+        (,,,, Seat[] memory outgoing) = quality.qualityAssignment();
+        assertEq(outgoing[7].id, 8);
+        assertFalse(quality.qualityStatus().acknowledged);
+        _advance(600, 1200);
+        assertEq(gate().path, 0);
+        _boundaryRecord(rid, false);
+        _vrApplyAll();
+        assertEq(vr.pendingPair(), bytes32(0));
+        _checkFloor();
+        (,,,, Seat[] memory installed) = quality.qualityAssignment();
+        for (uint256 i; i < installed.length; ++i) {
+            assertTrue(installed[i].id != 8);
+        }
+    }
+
     function test_reservedIncumbentKeepsItsBond() public {
         _applicant();
         _advance(600, 1200);
