@@ -146,7 +146,7 @@ contract SelectionPropertyTest is QualityBase {
         uint256 total = 0;
         for (uint256 i; i < x.q.offers.length; ++i) {
             uint256 r = uint256(keccak256(abi.encode(seed, i)));
-            uint64 votes = uint64(10 + r % (n == 5 ? 4 : 11));
+            uint64 votes = uint64(10 + r % (n == 5 ? 4 : n == 6 ? 7 : 11));
             _weight(x, i, votes);
             if (i >= n) continue;
             total += votes;

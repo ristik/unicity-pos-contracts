@@ -244,12 +244,12 @@ library QualitySelection {
         ++s.trials;
         // A failed size trial still consumes a slot, but must never write
         // beyond the sixteen-seat tally.
-        if (s.old.length - d + a > 16) return false;
         Limits.Trial memory t = s.trial;
         t.capped = 0;
         uint256 n = 0;
         for (uint256 j = 0; members != 0; ++j) {
             if (members & 1 != 0) {
+                if (n == 16) return false;
                 t.units[n] = s.units[j];
                 if (s.capped & (1 << j) != 0 || s.units[j] < s.maximum[j]) t.capped |= 1 << n;
                 t.bit[n] = s.oldBit[j];
@@ -323,7 +323,7 @@ library QualitySelection {
             members &= ~(1 << s.index[i]);
             departed |= 1 << i;
             ++d;
-            if (why == Departure.HigherBid) why = _reason(s, 1 << i, why);
+            why = _reason(s, 1 << i, why);
         }
         if (add) {
             members |= 1 << j;
@@ -363,8 +363,7 @@ library QualitySelection {
     function _depart(State memory s, uint256 i, Departure why) private pure returns (bool) {
         if (i == s.old.length || s.departed & (1 << i) != 0) return false;
         s.requested = true;
-        uint256 bit = 1 << i;
-        why = _reason(s, bit, why);
+        why = _reason(s, 1 << i, why);
         uint256 group = why == Departure.GovernanceRemoval
             ? 16
             : why == Departure.EvidenceExclusion || why == Departure.BondIneligible ? 0 : 32;
@@ -373,6 +372,7 @@ library QualitySelection {
         // Interchangeable outgoing seats have the same limits until the
         // next acceptance. Include every per-seat input to the tally.
         Limits.Base memory b = s.base;
+        uint256 bit = 1 << i;
         // For proven exclusions the loss bit identifies the proof unless
         // silence also applies. Silent seats are poor, so doubleSignPoor
         // then distinguishes the proof and its sole-swap exception.
@@ -437,7 +437,7 @@ library QualitySelection {
         // discard earlier feasible work because it cannot also fit.
         for (uint256 i = 0; i < s.old.length && s.rebound != 0; ++i) {
             uint256 bit = 1 << i;
-            if ((s.rebound & ~s.departed) & bit == 0) continue;
+            if ((s.rebound & ~s.departed & ~s.q.underbonded) & bit == 0) continue;
             s.requested = true;
             if (!_enter(s, 48 + i)) continue;
             // A new binding changes authority but keeps the member.
@@ -629,7 +629,7 @@ library QualitySelection {
         s.bounded = p.maxVotingStake != type(uint128).max;
 
         s.changed = changed;
-        s.rebound = rebound & ~(q.excluded | q.underbonded);
+        s.rebound = rebound & ~q.excluded;
         s.old = old;
         s.q = q;
         Limits.load(old, p, s.trial, false);

@@ -16,8 +16,8 @@ contract RepairPagesTest is QualityBase {
         x.q.offers[12].principal = 2;
         x.q.offers[0].eligible = false;
         x.q.offers[2].eligible = false;
-        // The two heavy departures are strict, for different reasons.
-        // Neither the bare exclusion nor governance spends the old allowance.
+        // The silent seats qualify even when the reason is an exclusion
+        // or a scheduled removal.
         x.q.excluded = 5;
         x.q.removals = new ChangeRef[](1);
         x.q.removals[0] = ChangeRef(1, 2, 1, 1, bytes32("remove"));
@@ -38,21 +38,16 @@ contract RepairPagesTest is QualityBase {
         next = QualitySelection.progress(d.resume, d.classes.silent, r, e, d.mode);
     }
 
-    function test_thirdSilentFitsBeyondFirstPage() public view {
+    function test_silentRemovalFitsOnFirstPage() public view {
         Input memory x = _eleven();
         (Decision memory d, uint176 work, uint256 n) = _page(x, 0);
         assertEq(uint8(d.mode), uint8(Mode.EmergencyRepair));
-        assertEq(n, 32);
-        assertEq(d.primary.length, 0);
-        assertEq(d.resume, uint128(3) << 112);
-        (d, work, n) = _page(x, work);
-        assertEq(n, 12); // 24 completed trials on page one, 11 plus final check on page two
+        assertEq(n, 18);
         assertEq(d.primary.length, 10);
-        assertEq(d.departures[6], 4);
+        assertEq(d.departures[0], uint8(Departure.EvidenceExclusion));
         assertEq(work, 0);
 
-        // The unpaged profile tries the same removal after both strict
-        // departures fail. No incoming bid fits the emergency reserve.
+        // Compare with the unpaged selector on the same roster.
         x.p.maxVotingStake = type(uint128).max;
         x.gate.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), x.p));
         (Decision memory single,) =
@@ -81,7 +76,7 @@ contract RepairPagesTest is QualityBase {
                 ++since;
                 assertLe(since, 3);
                 if (d.primary.length != 0) {
-                    assertEq(d.departures[6], 4);
+                    assertEq(d.departures[0], uint8(Departure.EvidenceExclusion));
                     ++repairs;
                     since = 0;
                 }
