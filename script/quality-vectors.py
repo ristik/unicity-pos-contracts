@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 SOURCE = 'core/continuity/testdata/validator_quality/vectors.json'
-HASH = '44548b0aebd9eadb43c77c8822075a71d7018ad0d7953a3bc0b6ebc37e31c5df'
+HASH = 'ca67be9f8b8fbbc585867b7bde49d188b7e4d2ec68b7434e787fb8d9d43d92d5'
 OUT = Path(__file__).resolve().parents[1] / 'test/p85/fixtures/quality-vectors.json'
 MODES = ('Hold', 'Routine', 'EmergencyRepair')
 CLASSES = ('healthy', 'poor', 'unmeasured', 'silent')
