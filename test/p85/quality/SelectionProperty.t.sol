@@ -45,6 +45,7 @@ contract SelectionPropertyTest is QualityBase {
             Pick memory pick = d.primary[i];
             uint256 j = pick.offerIndex;
             Offer memory o = x.q.offers[j];
+            assertGe(o.principal, x.p.minBond);
             Seat memory seat = next[i];
             seat.id = o.id;
             seat.generation = o.generation;
@@ -105,7 +106,7 @@ contract SelectionPropertyTest is QualityBase {
             // A reservation closes the election. Its next sweep starts
             // from the installed committee, with fresh evidence.
             if (d.resume == 0 || d.reason == Reason.Reserved) {
-                if (d.resume == 0) {
+                if (d.resume == 0 && x.q.underbonded == 0) {
                     assertEq(uint8(d.reason), uint8(single.reason), "reason");
                     assertEq(abi.encode(d.primary), abi.encode(single.primary), "primary");
                     assertEq(abi.encode(d.departures), abi.encode(single.departures), "departures");
@@ -157,7 +158,10 @@ contract SelectionPropertyTest is QualityBase {
             uint256 r = uint256(keccak256(abi.encode(seed, i)));
             uint64 votes = uint64(10 + r % (n == 5 ? 4 : n == 6 ? 7 : 11));
             _weight(x, i, votes);
-            if (i >= n) continue;
+            if (i >= n) {
+                if ((r >> 32) % 100 < 2) x.q.offers[i].principal = 99 ether;
+                continue;
+            }
             total += votes;
             // At most sixteen incumbents.
             // forge-lint: disable-next-line(unsafe-typecast)
@@ -165,11 +169,9 @@ contract SelectionPropertyTest is QualityBase {
             if (r & 16 != 0) c.marks |= uint160(bit) << 128;
             if (r & 32 != 0) c.marks |= uint160(bit) << 144;
             if ((r >> 8) % 100 < 20) x.q.offers[i].exitPending = true;
-            if ((r >> 32) % 100 < 2) {
-                x.q.underbonded |= bit;
-                x.q.offers[i].principal = 90 ether;
-                x.q.offers[i].eligible = false;
-            }
+            // The governed custody blocks penalty debits while a seat
+            // is installed or reserved. Maturity requires no references.
+            // The minimum is fixed, so short incumbents are tested separately.
             if ((r >> 16) % 100 < 8) {
                 x.q.excluded |= bit;
                 if (r & 64 != 0) c.proof |= bit;
@@ -197,6 +199,28 @@ contract SelectionPropertyTest is QualityBase {
             x.q.removals[i] =
                 ChangeRef(uint64(i + 1), uint64(1 + (seed >> (16 + i * 4)) % n), 1, 1, bytes32(i));
         }
+    }
+
+    function testFuzz_syntheticShortBond(uint256 seed, uint8 size, uint8 count) public view {
+        Case memory c = _case(seed, size, count);
+        uint256 i = seed % c.x.old.length;
+        c.x.q.underbonded = uint16(1 << i);
+        c.x.q.offers[i].principal = 99 ether;
+        c.x.q.offers[i].eligible = false;
+        // A mandatory departure can consume its page before a later trial.
+        // Every reservation must pass the roster check and the sweep must end.
+        _compare(c);
+    }
+
+    function test_shortApplicantIsSkipped() public view {
+        Case memory c = _committee(7, 9);
+        for (uint256 i; i < 9; ++i) {
+            _weight(c.x, i, 10);
+        }
+        c.x.q.offers[7].principal = 99 ether;
+        (Decision memory d,) = _compare(c);
+        assertEq(d.primary.length, 8);
+        assertEq(d.primary[7].offerIndex, 8);
     }
 
     function testFuzz_selection(uint256 seed, uint8 size, uint8 count) public view {

@@ -540,7 +540,6 @@ library QualitySelection {
     }
 
     function _run(State memory s, bool boundary) private pure {
-        uint128 previous = s.done;
         uint256 bars = s.q.excluded | s.q.underbonded;
         bool routine = s.result.mode == Mode.Routine;
         // A bar survives an Ack in Evidence. Never require several departures
@@ -572,15 +571,6 @@ library QualitySelection {
             _resize(s, survivors);
         }
         if (s.q.underbonded & ~s.departed != 0) {
-            // A refused page installs no prefix. Replay accepted bars only
-            // while a mandatory removal remains and the sweep made progress.
-            // forge-lint: disable-next-line(unsafe-typecast)
-            uint128 retry = s.result.resume & ~uint128(s.departed & bars);
-            if (routine && retry != previous && s.q.underbonded & ~s.departed & ~retry != 0) {
-                s.result.resume = retry;
-            } else {
-                s.result.resume &= routine ? REPAIR : ~REPAIR;
-            }
             s.result.reason = Reason.Infeasible;
             s.result.departures = new uint8[](s.old.length);
             return;
