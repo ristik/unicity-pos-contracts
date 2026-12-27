@@ -12,7 +12,7 @@ from collections import Counter
 from pathlib import Path
 
 SOURCE = 'core/continuity/testdata/validator_quality_reference.py'
-HASH = '8867b05eb97f9eeac06ea16abc5803c85fbcc25c3397ed3e19cc7a8ecbd4ee13'
+HASH = '56292869c1e0d02d71355e1e96f9420d140eaea54bfef3e3923ad595afd13e85'
 OUT = Path(__file__).resolve().parents[1] / 'test/p85/fixtures/quality-crosscheck.bin'
 REASONS = {'excluded': 1, 'governance': 3, 'service': 4, 'exit': 5, 'displacement': 6}
 
