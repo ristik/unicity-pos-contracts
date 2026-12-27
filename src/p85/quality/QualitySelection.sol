@@ -626,6 +626,7 @@ library QualitySelection {
         // On interruption _test saves both, excluding the unfinished action.
         // The high two masks are read from the previous completed
         // measurement. They are never persisted as page progress.
+        // forge-lint: disable-next-line(unsafe-typecast)
         s.done = uint128(resume);
         result.resume = s.done & (result.mode == Mode.Routine ? REPAIR : ~REPAIR);
         result.queueDigest = keccak256(abi.encode(keccak256("unicity.vr.queue.v1"), q));

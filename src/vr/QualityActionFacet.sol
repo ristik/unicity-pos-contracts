@@ -133,13 +133,13 @@ contract QualityActionFacet is VRShared {
         QualityEvidence calldata e,
         uint256 silent
     ) private {
-        uint256 total;
+        uint256 total = 0;
         for (uint256 i = 0; i < old.length; ++i) {
             total += old[i].weight;
             if (e.rows[i].evmTurns < s.spec.turnMin) return;
         }
         if (2 * uint256(e.collectorWeight) <= total) return;
-        uint256 j;
+        uint256 j = 0;
         for (uint256 i = 0; i < old.length; ++i) {
             while (q.offers[j].id < old[i].id) ++j;
             Quality.Waiting storage w = s.waiting[old[i].id];
