@@ -107,12 +107,11 @@ contract QualityQueueFacet is VRShared {
             } else if (stake < p.minBond || plan.units[i] == 0) {
                 plan.reasons[i] = 2;
             }
-            VRLayout.ConsentState storage consent = VRLayout.load().consent[a.id];
             if (plan.reasons[i] != 0) todo |= 1 << i;
-            if (plan.reasons[i] != 0 || consent.firstEligible > consent.current) {
-                plan.base.carryMask |= 1 << i;
-            }
+            VRLayout.ConsentState storage consent = VRLayout.load().consent[a.id];
+            if (consent.firstEligible > consent.current) plan.base.carryMask |= 1 << i;
         }
+        plan.base.carryMask |= todo;
         while (todo != 0) {
             uint256 best = 0;
             uint256 votes = 0;

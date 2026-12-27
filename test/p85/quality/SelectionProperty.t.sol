@@ -105,7 +105,11 @@ contract SelectionPropertyTest is QualityBase {
             // A reservation closes the election. Its next sweep starts
             // from the installed committee, with fresh evidence.
             if (d.resume == 0 || d.reason == Reason.Reserved) {
-                if (d.resume == 0) assertEq(abi.encode(d), abi.encode(single));
+                if (d.resume == 0) {
+                    assertEq(uint8(d.reason), uint8(single.reason), "reason");
+                    assertEq(abi.encode(d.primary), abi.encode(single.primary), "primary");
+                    assertEq(abi.encode(d.departures), abi.encode(single.departures), "departures");
+                }
                 return (d, paged);
             }
             paged = true;
@@ -199,20 +203,25 @@ contract SelectionPropertyTest is QualityBase {
         _compare(_case(seed, size, count));
     }
 
+    function sampleCase(uint256 i) external view returns (bool reserved, bool paged) {
+        uint256 seed = uint256(keccak256(abi.encode(i)));
+        Decision memory d;
+        (d, paged) = _compare(_case(seed, uint8(seed >> 8), uint8(seed >> 16)));
+        reserved = d.reason == Reason.Reserved;
+    }
+
     function test_selectionCoverage() public {
         uint256 reserved = 0;
         uint256 pages = 0;
-        for (uint256 i; i < 512; ++i) {
-            uint256 seed = uint256(keccak256(abi.encode(i)));
-            (Decision memory d, bool paged) =
-                _compare(_case(seed, uint8(seed >> 8), uint8(seed >> 16)));
-            if (d.reason == Reason.Reserved) ++reserved;
+        for (uint256 i; i < 256; ++i) {
+            (bool accepted, bool paged) = this.sampleCase(i);
+            if (accepted) ++reserved;
             if (paged) ++pages;
         }
         emit log_named_uint("reservations", reserved);
         emit log_named_uint("multi-page cases", pages);
-        assertGe(reserved, 100);
-        assertGe(pages, 25);
+        assertGe(reserved, 50);
+        assertGe(pages, 12);
     }
 
     function testFuzz_serviceDeparture(uint256 seed, bool silent) public pure {

@@ -570,6 +570,14 @@ library QualitySelection {
             _resize(s, survivors);
         }
         if (s.q.underbonded & ~s.departed != 0) {
+            // A refused page installs no prefix. Replay accepted bars only
+            // while a mandatory removal still has an unfinished trial.
+            if (routine && s.q.underbonded & ~s.departed & ~s.result.resume != 0) {
+                // forge-lint: disable-next-line(unsafe-typecast)
+                s.result.resume &= ~uint128(s.departed & bars);
+            } else {
+                s.result.resume &= routine ? REPAIR : ~REPAIR;
+            }
             s.result.reason = Reason.Infeasible;
             s.result.departures = new uint8[](s.old.length);
             return;
