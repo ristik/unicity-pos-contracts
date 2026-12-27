@@ -4,7 +4,7 @@ import "./QualityBase.sol";
 
 contract LostMembersTest is QualityBase {
     // Each row gives size, one large incumbent, mode, reason, departures from
-    // the end, proof, silence, first member's raise and expected authorization.
+    // the end, proof, service (0 healthy, 1 silent, 2 poor), first member's raise and expected authorization.
     function test_sharedLostMembers() public view {
         string memory raw = vm.readFile("test/p85/fixtures/lost-members.json");
         uint256[][] memory rows = abi.decode(vm.parseJson(raw, ".rows"), (uint256[][]));
@@ -48,7 +48,7 @@ contract LostMembersTest is QualityBase {
                     c.poor |= bit;
                     c.poorEvm |= bit;
                 }
-                if (row[6] != 0) c.silent |= bit;
+                if (row[6] == 1) c.silent |= bit;
             }
             if (c.poor & bit == 0) c.healthy |= bit;
         }

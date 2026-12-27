@@ -456,17 +456,18 @@ library Limits {
             if (why[i] == uint8(Departure.PoorService)) {
                 if (!service || c.poor & (1 << i) == 0) return false;
                 if (c.silent & (1 << i) == 0 && ++servicePoor > p.otherPoorMax) return false;
-                b.lostMask |= c.silent & (1 << i);
                 swap = true;
             }
-            if (why[i] == uint8(Departure.VoluntaryExit) && c.poor & (1 << i) != 0) return false;
             if (why[i] == uint8(Departure.HigherBid) && c.healthy & (1 << i) == 0) return false;
             if (mode == Mode.EmergencyRepair && why[i] > uint8(Departure.PoorService)) {
                 return false;
             }
             // The selector authenticates the wait. The certified reason
             // is the only evidence of it available to the roster check.
-            if (why[i] == uint8(Departure.VoluntaryExit)) b.lostMask |= 1 << i;
+            if (!present && (why[i] == uint8(Departure.VoluntaryExit) || c.silent & (1 << i) != 0))
+            {
+                b.lostMask |= 1 << i;
+            }
             mask |= 1 << i;
             ++d;
         }

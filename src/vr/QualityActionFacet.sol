@@ -136,7 +136,6 @@ contract QualityActionFacet is VRShared {
         uint256 total = 0;
         for (uint256 i = 0; i < old.length; ++i) {
             total += old[i].weight;
-            if (e.rows[i].evmTurns < s.spec.turnMin) return;
         }
         if (2 * uint256(e.collectorWeight) <= total) return;
         uint256 j = 0;
@@ -145,7 +144,13 @@ contract QualityActionFacet is VRShared {
             Quality.Waiting storage w = s.waiting[old[i].id];
             uint8 prior = Quality.marks(w, old[i].generation);
             w.measuredGeneration = old[i].generation;
-            w.marks = silent & (1 << i) != 0 ? 1 : 0;
+            // Silence requires this seat's own turn sample. A short
+            // sample leaves its prior observation intact.
+            if (e.rows[i].evmTurns >= s.spec.turnMin) {
+                w.marks = silent & (1 << i) != 0 ? 1 : 0;
+            } else {
+                w.marks = prior & 1;
+            }
             if (q.offers[j].exitPending) w.marks |= 2;
             // A newly mature action must not stay skipped behind a
             // completed trial from the previous sweep.

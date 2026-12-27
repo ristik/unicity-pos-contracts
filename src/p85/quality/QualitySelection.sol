@@ -44,10 +44,14 @@ library QualitySelection {
         bool swap;
         bool resized;
         bool bounded;
+        // The internal test harness can compare against a single uncached pass.
+        bool uncached;
+        bool unpaged;
         bool fine;
         uint256 members; // offer bits
         uint256 departed; // O bits
         uint256 governance;
+        uint256 waited;
         uint256 exits;
         uint256 departures;
         uint256 arrivals;
@@ -74,11 +78,8 @@ library QualitySelection {
         return a.id < b.id;
     }
 
-    function _oldIndex(Seat[] memory old, uint64 id) private pure returns (uint256) {
-        for (uint256 i = 0; i < old.length; ++i) {
-            if (old[i].id == id) return i;
-        }
-        return old.length;
+    function _oldIndex(Seat[] memory old, uint64 id) private pure returns (uint256 i) {
+        while (i < old.length && old[i].id != id) ++i;
     }
 
     function _prepare(State memory s, PolicySpec memory p, Clock memory nowClock) private pure {
@@ -235,13 +236,15 @@ library QualitySelection {
         pure
         returns (bool)
     {
-        if (s.bounded && s.trials == 32) {
+        if (s.bounded && !s.unpaged && s.trials == 32) {
             s.stopped = true;
             s.result.resume = s.done & ~s.current;
             return false;
         }
         ++s.trials;
-        if (!Limits.counts(s.base, s.old.length - d + a, d, a)) return false;
+        // A failed size trial still consumes a slot, but must never write
+        // beyond the sixteen-seat tally.
+        if (s.old.length - d + a > 16) return false;
         Limits.Trial memory t = s.trial;
         t.capped = 0;
         uint256 n = 0;
@@ -320,7 +323,7 @@ library QualitySelection {
             members &= ~(1 << s.index[i]);
             departed |= 1 << i;
             ++d;
-            why = _reason(s, 1 << i, why);
+            if (why == Departure.HigherBid) why = _reason(s, 1 << i, why);
         }
         if (add) {
             members |= 1 << j;
@@ -360,7 +363,8 @@ library QualitySelection {
     function _depart(State memory s, uint256 i, Departure why) private pure returns (bool) {
         if (i == s.old.length || s.departed & (1 << i) != 0) return false;
         s.requested = true;
-        why = _reason(s, 1 << i, why);
+        uint256 bit = 1 << i;
+        why = _reason(s, bit, why);
         uint256 group = why == Departure.GovernanceRemoval
             ? 16
             : why == Departure.EvidenceExclusion || why == Departure.BondIneligible ? 0 : 32;
@@ -369,18 +373,20 @@ library QualitySelection {
         // Interchangeable outgoing seats have the same limits until the
         // next acceptance. Include every per-seat input to the tally.
         Limits.Base memory b = s.base;
-        uint256 bit = 1 << i;
-        // For an exclusion the loss bit already identifies a proven signer.
+        // For proven exclusions the loss bit identifies the proof unless
+        // silence also applies. Silent seats are poor, so doubleSignPoor
+        // then distinguishes the proof and its sole-swap exception.
         uint256 flags =
             ((b.riskMask & bit)
                     | ((b.silentMask & bit) << 1)
                     | ((b.lostMask & bit) << 2)
-                    | ((b.carryMask & bit) << 3)) >> i;
+                    | ((b.carryMask & bit) << 3)
+                    | ((b.doubleSignPoor & bit) << 4)) >> i;
         // The installed raw weight bounds units to 64 bits. Pack the
-        // reason above both weights and the four single-bit predicates.
+        // reason above both weights and the single-bit predicates.
         uint256 key = (uint256(why) << 136) | (s.units[s.index[i]] << 72)
             | (uint256(s.old[i].weight) << 8) | flags;
-        if (s.failed == key) return false;
+        if (!s.uncached && s.failed == key) return false;
         if (_withBid(s, i, why) || (!s.stopped && _attempt(s, i, s.q.offers.length, why))) {
             return true;
         }
@@ -409,7 +415,7 @@ library QualitySelection {
 
     function _routine(State memory s) private pure {
         Classes memory c = s.result.classes;
-        uint256 poor = c.poor & ~c.silent & ~s.departed & ~s.q.excluded;
+        uint256 poor = c.poor & ~c.silent & ~s.waited & ~s.departed & ~s.q.excluded;
         uint256 two =
             (c.poorRoot & c.poorVotes) | (c.poorRoot & c.poorEvm) | (c.poorVotes & c.poorEvm);
         uint256 three = c.poorRoot & c.poorEvm & c.poorVotes;
@@ -424,10 +430,9 @@ library QualitySelection {
                 group >>= 1;
             }
         }
-        _ordered(s, s.paused & ~c.poor & ~s.departed & ~s.q.excluded, Departure.VoluntaryExit);
-        _ordered(
-            s, s.exits & ~s.paused & ~c.poor & ~s.departed & ~s.q.excluded, Departure.VoluntaryExit
-        );
+        uint256 leaving = (~c.poor | s.waited) & ~s.departed & ~s.q.excluded;
+        _ordered(s, s.paused & leaving, Departure.VoluntaryExit);
+        _ordered(s, s.exits & ~s.paused & leaving, Departure.VoluntaryExit);
         // A staged authority is an optional departure and arrival. Never
         // discard earlier feasible work because it cannot also fit.
         for (uint256 i = 0; i < s.old.length && s.rebound != 0; ++i) {
@@ -435,9 +440,13 @@ library QualitySelection {
             if ((s.rebound & ~s.departed) & bit == 0) continue;
             s.requested = true;
             if (!_enter(s, 48 + i)) continue;
+            // A new binding changes authority but keeps the member.
+            uint256 lost = s.base.lostMask;
+            s.base.lostMask = lost & ~bit;
             s.oldBit[s.index[i]] = 0;
             if (!_fit(s, s.members, s.departed | bit, s.departures + 1, s.arrivals + 1, s.index[i]))
             {
+                s.base.lostMask = lost;
                 s.oldBit[s.index[i]] = bit;
                 continue;
             }
@@ -533,9 +542,10 @@ library QualitySelection {
         bool routine = s.result.mode == Mode.Routine;
         // A bar survives an Ack in Evidence. Never require several departures
         // to fit one turnover budget. Repair may still touch only silent seats.
-        // Match _reason's priority. Only a requested exit can mature;
-        // a paused offer alone carries no loss allowance.
-        s.base.lostMask = s.base.proven | (s.base.lostMask & ~(bars | s.governance));
+        // Silence follows the member across reason priorities. Only a
+        // voluntary exit can use the wait, even if the offer is paused.
+        s.waited &= ~(bars | s.governance);
+        s.base.lostMask |= s.base.proven | s.waited;
         s.base.carryMask = bars | s.paused | s.exits | (routine ? s.rebound : s.changed);
         _ordered(s, routine ? bars : bars & s.result.classes.silent, Departure.Retained);
         // A failed exclusion stays marked. It cannot veto work that
@@ -545,7 +555,9 @@ library QualitySelection {
                 _depart(s, _oldIndex(s.old, s.q.removals[i].id), Departure.GovernanceRemoval);
             }
         }
-        _ordered(s, s.result.classes.silent & ~s.departed & ~bars, Departure.PoorService);
+        _ordered(
+            s, s.result.classes.silent & ~s.departed & ~bars & ~s.waited, Departure.PoorService
+        );
         if (routine) {
             _routine(s);
             uint256 survivors = ~s.departed;
@@ -608,16 +620,16 @@ library QualitySelection {
         uint16 changed,
         uint16 rebound,
         uint16 proven,
-        uint160 resume
+        uint160 resume,
+        State memory s
     ) internal pure returns (Decision memory result, uint256 trials) {
-        State memory s;
         s.fine = Service.validate(p);
         result.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), p));
         Service.checkGate(gate, origin, e, result.policyDigest);
         s.bounded = p.maxVotingStake != type(uint128).max;
 
         s.changed = changed;
-        s.rebound = rebound & ~q.excluded;
+        s.rebound = rebound & ~(q.excluded | q.underbonded);
         s.old = old;
         s.q = q;
         Limits.load(old, p, s.trial, false);
@@ -640,10 +652,11 @@ library QualitySelection {
             return (result, 0);
         }
         s.base = Limits.base(old, p, result.classes, result.mode, true);
-        s.base.lostMask = result.mode == Mode.Routine
-            ? (result.classes.silent & (resume >> 128))
-                | (s.exits & (resume >> 144) & ~result.classes.poor)
-            : result.classes.silent;
+        s.base.lostMask = result.classes.silent;
+        if (result.mode == Mode.Routine) {
+            s.base.lostMask &= resume >> 128;
+            s.waited = s.exits & (resume >> 144);
+        }
         s.base.excluded = q.excluded;
         s.base.proven = proven & q.excluded;
         s.base.doubleSignPoor = s.base.proven & result.classes.poor;
@@ -683,8 +696,9 @@ contract QualitySelectionEngine {
                     )
                 )
         ) revert InvalidSnapshot();
+        QualitySelection.State memory state;
         return QualitySelection.select(
-            p, old, q, gate, origin, e, boundary, changed, rebound, proven, resume
+            p, old, q, gate, origin, e, boundary, changed, rebound, proven, resume, state
         );
     }
 }

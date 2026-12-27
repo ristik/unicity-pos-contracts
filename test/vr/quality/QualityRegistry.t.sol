@@ -34,7 +34,7 @@ abstract contract QualityRegistryBase is PosBase {
     IQuality internal constant quality = IQuality(VR_ADDR);
     address[4] internal qualityFacets;
 
-    function _electionParams() internal pure override returns (ElectionParams memory) {
+    function _electionParams() internal pure virtual override returns (ElectionParams memory) {
         return ElectionParams(4, 16, 16, 4, 1, 1, 600, 1200);
     }
 
