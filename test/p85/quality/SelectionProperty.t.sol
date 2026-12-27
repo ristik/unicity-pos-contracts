@@ -136,6 +136,22 @@ contract SelectionPropertyTest is QualityBase {
         assertEq(d.departures[0], 0);
     }
 
+    function test_proofDistinguishesEqualExcludedMembers() public view {
+        Case memory c = _committee(7, 8);
+        for (uint256 i; i < 8; ++i) {
+            _weight(c.x, i, 10);
+        }
+        c.x.q.excluded = 3;
+        c.x.e.rows[0].evmSuccesses = c.x.e.rows[1].evmSuccesses = 0;
+        // Only the second exclusion has proof. The first failed trial
+        // cannot rule out a replacement for the second member.
+        c.proof = 2;
+        (Decision memory d,) = _compare(c);
+        assertEq(d.departures[0], 0);
+        assertEq(d.departures[1], uint8(Departure.EvidenceExclusion));
+        assertEq(d.primary[6].offerIndex, 7);
+    }
+
     function test_serviceClasses() public view {
         Case memory c = _committee(8, 9);
         uint64[9] memory weights = [uint64(10), 10, 10, 20, 10, 20, 16, 10, 12];
