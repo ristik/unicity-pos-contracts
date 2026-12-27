@@ -92,7 +92,7 @@ interface IQuality {
         external
         returns (uint8 outcome);
     function qualityStatus() external view returns (QualityStatus memory status);
-    function selectionChanges() external view returns (uint16 moved, uint16 excluded);
+    function selectionChanges() external view returns (uint16 moved, uint16 excluded, uint32 marks);
     function qualityPolicy() external view returns (PolicySpec memory policy);
     function lastAssessment()
         external
@@ -115,7 +115,10 @@ interface IQuality {
             Seat[] memory seats
         );
     function qualityQueue() external view returns (Queue memory queue);
-    function qualityOffer(uint64 id) external view returns (bool known, Offer memory offer);
+    function qualityOffer(uint64 id)
+        external
+        view
+        returns (bool known, Offer memory offer, uint8 marks);
     function qualityOutput(bytes32 resultId)
         external
         view
@@ -203,6 +206,12 @@ library Quality {
         uint256 eligibleTime;
         bool cancelled;
         uint64 deferUntil;
+        uint64 measuredGeneration;
+        uint8 marks; // bit 0 silent, bit 1 waiting for a replacement
+    }
+
+    function marks(Waiting storage w, uint64 generation) internal view returns (uint8) {
+        return w.measuredGeneration == generation ? w.marks : 0;
     }
 
     struct State {

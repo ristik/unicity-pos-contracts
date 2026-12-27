@@ -58,7 +58,7 @@ contract CommitteeProgressTest is QualityRegistryBase {
         _rotate(1);
         assertEq(vr.committee()[1].id, 3);
         _rotate(1);
-        (, Offer memory a) = quality.qualityOffer(2);
+        (, Offer memory a,) = quality.qualityOffer(2);
         assertFalse(a.eligible);
         for (uint256 i = 0; i < vr.committee().length; ++i) {
             assertTrue(vr.committee()[i].id != 2 && vr.committee()[i].id != 3);

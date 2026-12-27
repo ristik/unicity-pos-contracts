@@ -32,6 +32,17 @@ contract QualityExamplesTest is QualityBase {
         assertEq(d.departures[3], 4);
     }
 
+    // A governed network needs at least ten votes per minimum bond.
+    // With unit votes neither individual removal improves the repair margin.
+    function test_coarseProfileTwoSilentOfSevenWithoutApplicants() public view {
+        Input memory x = sample(7, 7, false);
+        silent(x, 0);
+        silent(x, 4);
+        Decision memory d = choose(x);
+        assertEq(uint8(d.mode), uint8(Mode.EmergencyRepair));
+        assertEq(uint8(d.reason), uint8(Reason.Infeasible));
+    }
+
     function test_twoSilentCanBeReplacedWithoutRootOpportunities() public view {
         Input memory x = sample(7, 10, false);
         silent(x, 0);

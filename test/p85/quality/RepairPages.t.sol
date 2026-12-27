@@ -16,7 +16,11 @@ contract RepairPagesTest is QualityBase {
         x.q.offers[12].principal = 2;
         x.q.offers[0].eligible = false;
         x.q.offers[2].eligible = false;
-        x.q.excluded = 4;
+        // The two heavy departures are strict, for different reasons.
+        // Neither the bare exclusion nor governance spends the old allowance.
+        x.q.excluded = 5;
+        x.q.removals = new ChangeRef[](1);
+        x.q.removals[0] = ChangeRef(1, 2, 1, 1, bytes32("remove"));
         for (uint256 i; i < 3; ++i) {
             x.e.rows[i == 2 ? 6 : i] = QualityRow(0, 0, 1, 0, 1, 8, 0, 17, 8, 0);
         }
@@ -46,6 +50,16 @@ contract RepairPagesTest is QualityBase {
         assertEq(d.primary.length, 10);
         assertEq(d.departures[6], 4);
         assertEq(work, 0);
+
+        // The unpaged profile tries the same removal after both strict
+        // departures fail. No incoming bid fits the emergency reserve.
+        x.p.maxVotingStake = type(uint128).max;
+        x.gate.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), x.p));
+        (Decision memory single,) =
+            engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, true, 0, 0, 4, 0);
+        assertEq(single.resume, 0);
+        assertEq(abi.encode(d.primary), abi.encode(single.primary));
+        assertEq(abi.encode(d.departures), abi.encode(single.departures));
     }
 
     function test_alternatingModesWithRepeatedSilence() public view {

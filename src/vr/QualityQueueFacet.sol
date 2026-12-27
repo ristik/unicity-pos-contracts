@@ -102,6 +102,7 @@ contract QualityQueueFacet is VRShared {
             if (IEvidence(s.evidence).excluded(a.id)) {
                 plan.reasons[i] = 1;
                 plan.excluded |= 1 << i;
+                if (IEvidence(s.evidence).doubleSigned(a.id)) plan.base.lostMask |= 1 << i;
             } else if (stake < p.minBond || plan.units[i] == 0) {
                 plan.reasons[i] = 2;
             }
@@ -220,14 +221,20 @@ contract QualityQueueFacet is VRShared {
                 || old.length != r.departures.length
         ) return false;
         for (uint256 i = 0; i < old.length; ++i) {
+            if (r.departures[i] != 0) return false;
             Seat memory a = old[i];
             Seat calldata b = r.primary[i];
-            if (
-                r.departures[i] != uint8(Departure.Retained) || !Limits.same(a, b)
-                    || a.generation != b.generation || a.payee != b.payee
-                    || a.principal != b.principal || a.weight != b.weight
-                    || a.rawWeight != b.rawWeight
-            ) return false;
+            // Compare all static fields except the fresh exposure digest.
+            bool same;
+            assembly ("memory-safe") {
+                let tmp := mload(0x40)
+                calldatacopy(tmp, b, 288)
+                same := and(
+                    eq(keccak256(a, 288), keccak256(tmp, 288)),
+                    eq(mload(add(a, 320)), calldataload(add(b, 320)))
+                )
+            }
+            if (!same) return false;
         }
         return true;
     }
@@ -307,12 +314,19 @@ contract QualityQueueFacet is VRShared {
         a.eligible = true;
     }
 
-    function qualityOffer(uint64 id) external view returns (bool known, Offer memory offer) {
-        known = VRLayout.load().identities[id].owner != address(0)
-            || Quality.state().waiting[id].removals != 0;
+    function qualityOffer(uint64 id)
+        external
+        view
+        returns (bool known, Offer memory offer, uint8 marks)
+    {
+        Quality.State storage s = Quality.state();
+        Quality.Waiting storage w = s.waiting[id];
+        known = VRLayout.load().identities[id].owner != address(0) || w.removals != 0;
         if (known) {
             (offer,) = _offer(id);
-            if (Quality.state().place[id] == 0) offer.eligible = false;
+            marks = Quality.marks(w, offer.generation);
+            if (!offer.exitPending) marks &= 1;
+            if (s.place[id] == 0) offer.eligible = false;
         }
     }
 
@@ -332,7 +346,10 @@ contract QualityQueueFacet is VRShared {
             return;
         }
         IQuality(address(this)).placeOffer(id, a.principal);
-        if (!a.exitPending) delete w.exit;
+        if (!a.exitPending) {
+            delete w.exit;
+            w.marks &= 1;
+        }
         bytes32 h = keccak256(
             abi.encode(a.generation, a.principal, a.bindingRef, a.consentDigest, a.lotsDigest)
         );

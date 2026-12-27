@@ -126,7 +126,7 @@ contract DeferredExitTest is RegistryFeasibility {
             if (boundary) assertEq(vr.change(id).state, VRC.CH_SCHEDULED);
         }
         assertEq(vr.committee().length, 4);
-        (, Offer memory o) = quality.qualityOffer(1);
+        (, Offer memory o,) = quality.qualityOffer(1);
         assertTrue(o.exitPending && o.eligible);
     }
 }

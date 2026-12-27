@@ -68,9 +68,9 @@ library QualitySelection {
 
     function _better(Offer memory a, Offer memory b) private pure returns (bool) {
         if (a.principal != b.principal) return a.principal > b.principal;
-        if (_pos(a.completeAt) != _pos(b.completeAt)) {
-            return _pos(a.completeAt) < _pos(b.completeAt);
-        }
+        uint256 ap = _pos(a.completeAt);
+        uint256 bp = _pos(b.completeAt);
+        if (ap != bp) return ap < bp;
         return a.id < b.id;
     }
 
@@ -96,24 +96,20 @@ library QualitySelection {
             if (o.principal > p.maxVotingStake) s.capped |= 1 << j;
             if (k < s.old.length && o.id == s.old[k].id) {
                 Seat memory prior = s.old[k];
+                // The four key words and payee are consecutive static
+                // fields of Seat, in the order of the binding preimage.
+                bytes32 binding;
+                assembly ("memory-safe") { binding := keccak256(add(prior, 128), 160) }
                 if (
                     o.generation != prior.generation
-                        || (s.changed & (1 << k) == 0
-                            && o.bindingRef
-                                != keccak256(
-                                    abi.encode(
-                                        prior.rootNodeWord,
-                                        prior.rootKeyHash,
-                                        prior.evmNodeWord,
-                                        prior.evmKeyHash,
-                                        prior.payee
-                                    )
-                                ))
-                ) revert InvalidSnapshot();
+                        || (s.changed & (1 << k) == 0 && o.bindingRef != binding)
+                ) {
+                    revert InvalidSnapshot();
+                }
                 uint256 bit = 1 << k;
                 s.index[k] = j;
                 s.oldBit[j] = bit;
-                s.oldVote[j] = s.old[k].weight;
+                s.oldVote[j] = prior.weight;
                 if (s.units[j] > prior.rawWeight) s.units[j] = prior.rawWeight;
                 s.members |= 1 << j;
                 if (o.exitPending) s.exits |= bit;
@@ -373,20 +369,17 @@ library QualitySelection {
         // Interchangeable outgoing seats have the same limits until the
         // next acceptance. Include every per-seat input to the tally.
         Limits.Base memory b = s.base;
-        uint256 key = uint256(
-            keccak256(
-                abi.encode(
-                    why,
-                    s.old[i].weight,
-                    s.units[s.index[i]],
-                    (b.proven >> i) & 1,
-                    (b.doubleSignPoor >> i) & 1,
-                    (b.riskMask >> i) & 1,
-                    (b.silentMask >> i) & 1,
-                    (b.carryMask >> i) & 1
-                )
-            )
-        );
+        uint256 bit = 1 << i;
+        // For an exclusion the loss bit already identifies a proven signer.
+        uint256 flags =
+            ((b.riskMask & bit)
+                    | ((b.silentMask & bit) << 1)
+                    | ((b.lostMask & bit) << 2)
+                    | ((b.carryMask & bit) << 3)) >> i;
+        // The installed raw weight bounds units to 64 bits. Pack the
+        // reason above both weights and the four single-bit predicates.
+        uint256 key = (uint256(why) << 136) | (s.units[s.index[i]] << 72)
+            | (uint256(s.old[i].weight) << 8) | flags;
         if (s.failed == key) return false;
         if (_withBid(s, i, why) || (!s.stopped && _attempt(s, i, s.q.offers.length, why))) {
             return true;
@@ -540,6 +533,9 @@ library QualitySelection {
         bool routine = s.result.mode == Mode.Routine;
         // A bar survives an Ack in Evidence. Never require several departures
         // to fit one turnover budget. Repair may still touch only silent seats.
+        // Match _reason's priority. Only a requested exit can mature;
+        // a paused offer alone carries no loss allowance.
+        s.base.lostMask = s.base.proven | (s.base.lostMask & ~(bars | s.governance));
         s.base.carryMask = bars | s.paused | s.exits | (routine ? s.rebound : s.changed);
         _ordered(s, routine ? bars : bars & s.result.classes.silent, Departure.Retained);
         // A failed exclusion stays marked. It cannot veto work that
@@ -612,7 +608,7 @@ library QualitySelection {
         uint16 changed,
         uint16 rebound,
         uint16 proven,
-        uint128 resume
+        uint160 resume
     ) internal pure returns (Decision memory result, uint256 trials) {
         State memory s;
         s.fine = Service.validate(p);
@@ -628,22 +624,28 @@ library QualitySelection {
         (result.classes, result.mode) = Service.classify(old, e, p);
         // Disjoint sweeps. On completion clear only the active sweep.
         // On interruption _test saves both, excluding the unfinished action.
-        s.done = resume;
-        result.resume = resume & (result.mode == Mode.Routine ? REPAIR : ~REPAIR);
+        // The high two masks are read from the previous completed
+        // measurement. They are never persisted as page progress.
+        s.done = uint128(resume);
+        result.resume = s.done & (result.mode == Mode.Routine ? REPAIR : ~REPAIR);
         result.queueDigest = keccak256(abi.encode(keccak256("unicity.vr.queue.v1"), q));
         result.evidenceDigest = keccak256(abi.encode(keccak256("unicity.vr.evidence.v1"), e));
         result.departures = new uint8[](old.length);
         s.result = result;
         _prepare(s, p, gate.nowClock);
         if (result.mode == Mode.Hold) {
-            result.resume = resume;
+            result.resume = s.done;
             result.reason = Reason.Hold;
             return (result, 0);
         }
         s.base = Limits.base(old, p, result.classes, result.mode, true);
+        s.base.lostMask = result.mode == Mode.Routine
+            ? (result.classes.silent & (resume >> 128))
+                | (s.exits & (resume >> 144) & ~result.classes.poor)
+            : result.classes.silent;
         s.base.excluded = q.excluded;
         s.base.proven = proven & q.excluded;
-        s.base.doubleSignPoor = proven & q.excluded & result.classes.poor;
+        s.base.doubleSignPoor = s.base.proven & result.classes.poor;
         _run(s, boundary);
         return (s.result, s.trials);
     }
@@ -664,7 +666,7 @@ contract QualitySelectionEngine {
         uint16 changed,
         uint16 rebound,
         uint16 proven,
-        uint128 resume
+        uint160 resume
     ) external pure returns (Decision memory result, uint256 trials) {
         if (
             proven & ~q.excluded != 0 || rebound & ~changed != 0

@@ -293,6 +293,8 @@ contract VRPosGenesis is VRGenesis {
         bool governed = vm.keyExistsJson(json, ".qualityProfile");
         if (governed) {
             require(g.vMax > 8 && g.lMax == 1, "governed custody");
+            // Coarser votes can prevent a single-seat repair from improving the margin.
+            require(c.minBond / unit >= 10, "governed minimum needs ten votes");
             require(
                 vm.parseJsonUint(json, ".pos.emergencyRounds") == c.electionParams.cadenceRounds
                     && vm.parseJsonUint(json, ".pos.emergencySeconds")

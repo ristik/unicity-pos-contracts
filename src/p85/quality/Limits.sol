@@ -32,6 +32,8 @@ library Limits {
         uint256 silent;
         uint256 riskMask;
         uint256 silentMask;
+        uint256 lostMask;
+        Seat[] old;
         uint256 carryMask;
         uint256 doubleSignPoor;
         uint256 excluded;
@@ -157,6 +159,7 @@ library Limits {
         pure
         returns (Base memory b)
     {
+        b.old = old;
         b.n = old.length;
         b.minSeats = p.minSeats;
         b.maxSeats = p.maxSeats;
@@ -174,38 +177,64 @@ library Limits {
         if (b.silent > b.fault) revert InvalidSnapshot();
     }
 
-    /// Largest new vote sum over subsets costing at most the old F.
+    /// Only actual departures can spend the old fault allowance. Several
+    /// simultaneous exits can exhaust it, leaving only the empty group.
+    function _budget(Base memory b, uint256 removed) private pure returns (uint256 budget) {
+        Seat[] memory old = b.old;
+        uint256 lost = removed & b.lostMask;
+        budget = b.fault;
+        // The masks are in O order. A set bit always indexes a member
+        // of old, whose third word is its effective weight.
+        assembly ("memory-safe") {
+            let cursor := add(old, 32)
+            for {} lost {
+                lost := shr(1, lost)
+                cursor := add(cursor, 32)
+            } {
+                if and(lost, 1) {
+                    let votes := mload(add(mload(cursor), 64))
+                    if iszero(lt(votes, budget)) {
+                        budget := 0
+                        break
+                    }
+                    budget := sub(budget, votes)
+                }
+            }
+        }
+    }
+
+    /// Largest surviving vote sum over subsets costing at most the residual F.
     /// Descending capacities use each surviving identity once, including
     /// a changed key. An entrant has no prior votes. K itself is frozen O.
     function _groups(Trial memory t, uint256 budget, uint256 limit) private pure returns (bool) {
         uint256[] memory best = new uint256[](budget + 1);
-        unchecked {
-            for (uint256 i = 0; i < t.n; ++i) {
-                uint256 cost = t.prior[i];
-                if (cost == 0) continue;
-                uint256 value = t.votes[i];
-                // This is the hot loop at 320 votes. Both indices stay in
-                // [0, budget]: visit k = budget down to cost, reading k-cost
-                // before that cell is updated. Vote sums fit in 65536.
-                bool exceeded = false;
-                assembly ("memory-safe") {
-                    let delta := shl(5, cost)
-                    let end := add(best, delta)
-                    for { let cell := add(add(best, 32), shl(5, budget)) } gt(cell, end) {
-                        cell := sub(cell, 32)
-                    } {
-                        let gain := add(mload(sub(cell, delta)), value)
-                        if gt(gain, limit) {
-                            exceeded := true
-                            break
-                        }
-                        if gt(gain, mload(cell)) { mstore(cell, gain) }
+        uint256[16] memory prior = t.prior;
+        uint256[16] memory votes = t.votes;
+        uint256 n = t.n;
+        bool ok = true;
+        // Descending cells keep the preceding row available at k-cost.
+        // Each array has 16 cells, and the budget is at most 21845.
+        assembly ("memory-safe") {
+            let last := add(add(best, 32), shl(5, budget))
+            for { let i := 0 } lt(i, shl(5, n)) { i := add(i, 32) } {
+                let cost := mload(add(prior, i))
+                if iszero(cost) { continue }
+                let value := mload(add(votes, i))
+                if gt(value, cost) { value := cost }
+                let delta := shl(5, cost)
+                let end := add(best, delta)
+                for { let cell := last } gt(cell, end) { cell := sub(cell, 32) } {
+                    let gain := add(mload(sub(cell, delta)), value)
+                    if gt(gain, limit) {
+                        ok := 0
+                        break
                     }
+                    if gt(gain, mload(cell)) { mstore(cell, gain) }
                 }
-                if (exceeded) return false;
+                if iszero(ok) { break }
             }
         }
-        return true;
+        return ok;
     }
 
     function _distance(Base memory b, uint256 n) private pure returns (uint256) {
@@ -233,7 +262,6 @@ library Limits {
         uint256 silent;
         uint256 min;
         uint256 barred;
-        bool gains;
     }
 
     /// @dev Widen before products. The sums fit uint256 because W and W_S <= 65536.
@@ -272,7 +300,6 @@ library Limits {
                 }
                 if (bit == 0 || b.riskMask & bit != 0) v.risk += vote;
                 uint256 prior = t.prior[i];
-                if (prior != 0 && vote > prior) v.gains = true;
                 if (bit == 0) continue;
                 if (b.carryMask & bit != 0 && vote > prior) return false;
                 if (b.mode == Mode.Hold && vote != prior) return false;
@@ -312,12 +339,23 @@ library Limits {
                     }
                 }
             }
-            // No survivor gains and a nondecreasing F imply the group rule.
-            return (!v.gains && f >= b.fault) || _groups(t, b.fault, f);
+            return groups(b, t, removed, f);
         }
     }
 
     // forge-lint: disable-end(divide-before-multiply)
+
+    function groups(Base memory b, Trial memory t, uint256 removed, uint256 f)
+        internal
+        pure
+        returns (bool)
+    {
+        // A group cannot gain weight from a member's own top-up.
+        if (f >= b.fault) return true;
+        uint256 budget = _budget(b, removed);
+        return budget <= f || _groups(t, budget, f);
+    }
+
     function same(Seat memory x, Seat memory y) internal pure returns (bool) {
         return x.id == y.id && x.rootNodeWord == y.rootNodeWord && x.rootKeyHash == y.rootKeyHash
             && x.evmNodeWord == y.evmNodeWord && x.evmKeyHash == y.evmKeyHash;
@@ -372,6 +410,7 @@ library Limits {
         Base memory b = base(old, p, c, mode, service);
         b.proven = proven;
         b.excluded = excluded;
+        b.lostMask = proven & excluded;
 
         uint256 mask = 0;
         uint256 d = 0;
@@ -417,6 +456,7 @@ library Limits {
             if (why[i] == uint8(Departure.PoorService)) {
                 if (!service || c.poor & (1 << i) == 0) return false;
                 if (c.silent & (1 << i) == 0 && ++servicePoor > p.otherPoorMax) return false;
+                b.lostMask |= c.silent & (1 << i);
                 swap = true;
             }
             if (why[i] == uint8(Departure.VoluntaryExit) && c.poor & (1 << i) != 0) return false;
@@ -424,6 +464,9 @@ library Limits {
             if (mode == Mode.EmergencyRepair && why[i] > uint8(Departure.PoorService)) {
                 return false;
             }
+            // The selector authenticates the wait. The certified reason
+            // is the only evidence of it available to the roster check.
+            if (why[i] == uint8(Departure.VoluntaryExit)) b.lostMask |= 1 << i;
             mask |= 1 << i;
             ++d;
         }

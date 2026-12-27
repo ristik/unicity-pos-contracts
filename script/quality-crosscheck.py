@@ -7,14 +7,12 @@ import argparse
 import hashlib
 import random
 import struct
-import subprocess
 import types
 from collections import Counter
 from pathlib import Path
 
-REV = '2918c780059aca95382d7efac5708745f9555228'
 SOURCE = 'core/continuity/testdata/validator_quality_reference.py'
-HASH = 'dc0bd247c205b74542d607b3dd86cbfc2465c5f7729e17c8f4ebc1d0f437096f'
+HASH = '8867b05eb97f9eeac06ea16abc5803c85fbcc25c3397ed3e19cc7a8ecbd4ee13'
 OUT = Path(__file__).resolve().parents[1] / 'test/p85/fixtures/quality-crosscheck.bin'
 REASONS = {'excluded': 1, 'governance': 3, 'service': 4, 'exit': 5, 'displacement': 6}
 
@@ -119,7 +117,7 @@ if __name__ == '__main__':
     parser.add_argument('bft')
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    source = subprocess.check_output(['git', '-C', args.bft, 'show', REV + ':' + SOURCE])
+    source = (Path(args.bft) / SOURCE).read_bytes()
     if hashlib.sha256(source).hexdigest() != HASH:
         raise SystemExit('reference source mismatch')
     model = types.ModuleType('validator_quality_reference')

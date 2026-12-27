@@ -133,11 +133,11 @@ contract EligibilityReader {
         uint128 resume = 0;
         uint16 routine = 0;
         uint16 repair = 0;
+        (uint16 moved, uint16 priorExcluded, uint32 marks) = vr.selectionChanges();
         if (work != 0) {
-            (uint16 moved, uint16 prior) = vr.selectionChanges();
             (Classes memory c,) = Service.classify(old, e, spec);
             (resume, routine, repair) =
-                QualitySelection.reopen(work, moved, q.excluded & ~prior, c.silent);
+                QualitySelection.reopen(work, moved, q.excluded & ~priorExcluded, c.silent);
         }
         // The policy only consumes the decision.
         // forge-lint: disable-start(unused-return)
@@ -152,7 +152,7 @@ contract EligibilityReader {
             changed,
             rebound,
             proven,
-            resume
+            uint160(resume) | (uint160(marks) << 128)
         );
         // forge-lint: disable-end(unused-return)
         // Preserve the digest of the original queue. For custody only,

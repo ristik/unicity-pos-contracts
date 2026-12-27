@@ -245,7 +245,7 @@ contract PosStandingCompactTest is PosStandingFixture {
         request.expiry = type(uint64).max;
         digest = election.delegationDigest(request);
         election.admitDelegation(request, sign(ownerPk(0), digest), sign(key, digest));
-        (, Offer memory offer) = IQuality(VR_ADDR).qualityOffer(id);
+        (, Offer memory offer,) = IQuality(VR_ADDR).qualityOffer(id);
         assertTrue(election.isIndexed(id) && offer.eligible);
         assertEq(offer.consentDigest, next.digest);
         assertNotEq(offer.consentDigest, prior.digest);
@@ -292,23 +292,23 @@ contract PosStandingCompactTest is PosStandingFixture {
         assertEq(result.departures[0], 4);
         _ackNext(rid);
         assertEq(vr.committee()[0].id, 2);
-        (uint16 moved, uint16 prior) = quality.selectionChanges();
+        (uint16 moved, uint16 prior,) = quality.selectionChanges();
         assertEq(moved, 15); // [1,2,3,4] became [2,3,4,5]
         assertEq(prior, 0);
-        (, Offer memory a) = quality.qualityOffer(1);
+        (, Offer memory a,) = quality.qualityOffer(1);
         assertFalse(a.eligible);
         assertFalse(election.isIndexed(1));
         assertEq(a.removals, 1);
         assertEq(a.eligibleProgress, progress + 400);
         assertEq(a.eligibleTime, ucTime + 800);
         _topUp(1, GENESIS_BOND, UCT);
-        (, Offer memory raised) = quality.qualityOffer(1);
+        (, Offer memory raised,) = quality.qualityOffer(1);
         assertEq(raised.principal, GENESIS_BOND + UCT);
         assertFalse(raised.eligible);
         assertEq(raised.eligibleProgress, a.eligibleProgress);
         assertEq(raised.eligibleTime, a.eligibleTime);
         _advance(400, 800);
-        (, a) = quality.qualityOffer(1);
+        (, a,) = quality.qualityOffer(1);
         assertFalse(a.eligible);
         _resume(changed);
         rid = _electFromStake();
@@ -331,12 +331,12 @@ contract PosStandingCompactTest is PosStandingFixture {
         VRStandingFacet standing = VRStandingFacet(VR_ADDR);
         vm.prank(vm.addr(ownerPk(0)));
         standing.pauseStandingBinding(1, 1, "");
-        (, Offer memory a) = IQuality(VR_ADDR).qualityOffer(1);
+        (, Offer memory a,) = IQuality(VR_ADDR).qualityOffer(1);
         assertFalse(a.eligible);
         _resume(false);
         vm.prank(vm.addr(ownerPk(0)));
         standing.pauseStandingBinding(1, 2, "");
-        (, a) = IQuality(VR_ADDR).qualityOffer(1);
+        (, a,) = IQuality(VR_ADDR).qualityOffer(1);
         assertFalse(a.eligible);
     }
 
@@ -428,11 +428,11 @@ contract PosStandingCompactTest is PosStandingFixture {
     function test_fullIndexTopUpRepricesAndRollsBackOnTie() public {
         _fillIndex();
         IQuality quality = IQuality(VR_ADDR);
-        (, Offer memory first) = quality.qualityOffer(17);
+        (, Offer memory first,) = quality.qualityOffer(17);
         for (uint64 id = 17; id < 20; ++id) {
             _topUp(id, 1_100 * UCT, 100 * UCT);
         }
-        (, Offer memory raised) = quality.qualityOffer(17);
+        (, Offer memory raised,) = quality.qualityOffer(17);
         assertGt(raised.completeAt.counter, first.completeAt.counter);
         assertNotEq(raised.lotsDigest, first.lotsDigest);
         assertEq(raised.consentDigest, first.consentDigest);
@@ -481,7 +481,7 @@ contract PosStandingCompactTest is PosStandingFixture {
         _bondAndDelegate(16, GENESIS_BOND + 3 * UCT);
         assertTrue(election.isIndexed(5));
         assertFalse(election.isIndexed(20));
-        (, Offer memory a) = quality.qualityOffer(5);
+        (, Offer memory a,) = quality.qualityOffer(5);
         assertEq(a.principal, GENESIS_BOND + UCT);
         (, QualityResult memory frozen) = quality.qualityOutput(rid);
         assertEq(keccak256(abi.encode(frozen)), keccak256(abi.encode(r)));
