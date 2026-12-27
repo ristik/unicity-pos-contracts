@@ -321,7 +321,6 @@ library QualitySelection {
             members &= ~(1 << s.index[i]);
             departed |= 1 << i;
             ++d;
-            why = _reason(s, 1 << i, why);
         }
         if (add) {
             members |= 1 << j;
@@ -477,7 +476,9 @@ library QualitySelection {
             }
             if (lowest == s.old.length || s.q.offers[j].principal <= least) break;
             s.requested = true;
-            if (_enter(s, 96 + k)) _attempt(s, lowest, j, Departure.HigherBid);
+            if (_enter(s, 96 + k)) {
+                _attempt(s, lowest, j, _reason(s, 1 << lowest, Departure.HigherBid));
+            }
         }
     }
 
@@ -539,6 +540,7 @@ library QualitySelection {
     }
 
     function _run(State memory s, bool boundary) private pure {
+        uint128 previous = s.done;
         uint256 bars = s.q.excluded | s.q.underbonded;
         bool routine = s.result.mode == Mode.Routine;
         // A bar survives an Ack in Evidence. Never require several departures
@@ -571,10 +573,11 @@ library QualitySelection {
         }
         if (s.q.underbonded & ~s.departed != 0) {
             // A refused page installs no prefix. Replay accepted bars only
-            // while a mandatory removal still has an unfinished trial.
-            if (routine && s.q.underbonded & ~s.departed & ~s.result.resume != 0) {
-                // forge-lint: disable-next-line(unsafe-typecast)
-                s.result.resume &= ~uint128(s.departed & bars);
+            // while a mandatory removal remains and the sweep made progress.
+            // forge-lint: disable-next-line(unsafe-typecast)
+            uint128 retry = s.result.resume & ~uint128(s.departed & bars);
+            if (routine && retry != previous && s.q.underbonded & ~s.departed & ~retry != 0) {
+                s.result.resume = retry;
             } else {
                 s.result.resume &= routine ? REPAIR : ~REPAIR;
             }
