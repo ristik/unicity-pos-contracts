@@ -48,10 +48,11 @@ contract RepairPagesTest is QualityBase {
         assertEq(work, 0);
 
         // Compare with the unpaged selector on the same roster.
-        x.p.maxVotingStake = type(uint128).max;
-        x.gate.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), x.p));
-        (Decision memory single,) =
-            engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, true, 0, 0, 4, 0);
+        QualitySelection.State memory state;
+        state.unpaged = true;
+        (Decision memory single,) = QualitySelection.select(
+            x.p, x.old, x.q, x.gate, x.e.origin, x.e, true, 0, 0, 4, 0, state
+        );
         assertEq(single.resume, 0);
         assertEq(abi.encode(d.primary), abi.encode(single.primary));
         assertEq(abi.encode(d.departures), abi.encode(single.departures));
