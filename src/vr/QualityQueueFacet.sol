@@ -92,6 +92,7 @@ contract QualityQueueFacet is VRShared {
         PolicySpec memory p = s.spec;
         Classes memory empty;
         plan.base = Limits.base(old, p, empty, Mode.Routine, false);
+        uint256 todo = 0;
         for (uint256 i = 0; i < old.length; ++i) {
             Seat memory a = old[i];
             uint256 stake = QualityRoster.stake(IStakeCustody(s.custody), a.id, a.generation);
@@ -107,13 +108,10 @@ contract QualityQueueFacet is VRShared {
                 plan.reasons[i] = 2;
             }
             VRLayout.ConsentState storage consent = VRLayout.load().consent[a.id];
+            if (plan.reasons[i] != 0) todo |= 1 << i;
             if (plan.reasons[i] != 0 || consent.firstEligible > consent.current) {
                 plan.base.carryMask |= 1 << i;
             }
-        }
-        uint256 todo = 0;
-        for (uint256 i = 0; i < old.length; ++i) {
-            if (plan.reasons[i] != 0) todo |= 1 << i;
         }
         while (todo != 0) {
             uint256 best = 0;

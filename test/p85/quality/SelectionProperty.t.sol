@@ -51,7 +51,7 @@ contract SelectionPropertyTest is QualityBase {
             seat.principal = o.principal;
             seat.weight = pick.weight;
             seat.rawWeight = pick.rawWeight;
-            if (j < x.old.length && c.keys & (1 << j) != 0) {
+            if (j < x.old.length && d.departures[j] == uint8(Departure.AuthorizedRebinding)) {
                 seat.rootKeyHash = o.bindingRef;
             }
         }
@@ -82,7 +82,7 @@ contract SelectionPropertyTest is QualityBase {
         _check(c, d);
     }
 
-    function _compare(Case memory c) private view returns (Decision memory d) {
+    function _compare(Case memory c) private view returns (Decision memory d, bool paged) {
         Input memory x = c.x;
         Decision memory single = _single(c, false);
         assertEq(abi.encode(_single(c, true)), abi.encode(single));
@@ -102,10 +102,13 @@ contract SelectionPropertyTest is QualityBase {
                 c.marks | done
             );
             _check(c, d);
-            if (d.resume == 0) {
-                assertEq(abi.encode(d), abi.encode(single));
-                return d;
+            // A reservation closes the election. Its next sweep starts
+            // from the installed committee, with fresh evidence.
+            if (d.resume == 0 || d.reason == Reason.Reserved) {
+                if (d.resume == 0) assertEq(abi.encode(d), abi.encode(single));
+                return (d, paged);
             }
+            paged = true;
             assertGt(d.resume, done);
             done = d.resume;
         }
@@ -124,7 +127,8 @@ contract SelectionPropertyTest is QualityBase {
         c.keys = 1;
         c.marks = 1 << 128;
         c.x.q.offers[0].bindingRef = bytes32("new");
-        assertEq(_compare(c).departures[0], 0);
+        (Decision memory d,) = _compare(c);
+        assertEq(d.departures[0], 0);
     }
 
     function test_serviceClasses() public view {
@@ -136,12 +140,13 @@ contract SelectionPropertyTest is QualityBase {
         c.x.q.excluded = c.proof = 40;
         c.x.e.rows[3].evmTurns = c.x.e.rows[3].evmSuccesses = 2;
         c.x.e.rows[5].evmSuccesses = 0;
-        assertEq(_compare(c).departures[5], uint8(Departure.EvidenceExclusion));
+        (Decision memory d,) = _compare(c);
+        assertEq(d.departures[5], uint8(Departure.EvidenceExclusion));
     }
 
-    function testFuzz_selection(uint256 seed, uint8 size, uint8 count) public view {
+    function _case(uint256 seed, uint8 size, uint8 count) private pure returns (Case memory c) {
         uint256 n = 5 + size % 12;
-        Case memory c = _committee(n, n + count % (21 - n));
+        c = _committee(n, n + count % (21 - n));
         Input memory x = c.x;
         uint256 total = 0;
         for (uint256 i; i < x.q.offers.length; ++i) {
@@ -155,21 +160,29 @@ contract SelectionPropertyTest is QualityBase {
             uint16 bit = uint16(1 << i);
             if (r & 16 != 0) c.marks |= uint160(bit) << 128;
             if (r & 32 != 0) c.marks |= uint160(bit) << 144;
-            if (r & 64 != 0) x.q.offers[i].exitPending = true;
-            if (r & 128 != 0) {
+            if ((r >> 8) % 100 < 20) x.q.offers[i].exitPending = true;
+            if ((r >> 32) % 100 < 2) {
+                x.q.underbonded |= bit;
+                x.q.offers[i].principal = 90 ether;
+                x.q.offers[i].eligible = false;
+            }
+            if ((r >> 16) % 100 < 8) {
                 x.q.excluded |= bit;
-                if (r & 256 != 0) c.proof |= bit;
-            } else if (r & 512 != 0) {
+                if (r & 64 != 0) c.proof |= bit;
+            } else if ((r >> 24) % 100 < 17 && !x.q.offers[i].exitPending && x.q.offers[i].eligible)
+            {
                 c.keys |= bit;
                 x.q.offers[i].bindingRef = bytes32(r);
             }
-            if (r & 1024 != 0) x.q.underbonded |= bit;
-            if (r & 2048 != 0) x.e.rows[i].evmSuccesses = 0;
-            else if (r & 4096 != 0) x.e.rows[i].evmTurns = x.e.rows[i].evmSuccesses = 2;
+            uint256 service = (r >> 40) % 100;
+            if (service < 10) x.e.rows[i].evmSuccesses = 0;
+            else if (service < 18) x.e.rows[i].evmTurns = x.e.rows[i].evmSuccesses = 2;
         }
         for (uint256 i; i < n; ++i) {
-            if (seed & (1 << i) != 0 && 3 * (total - x.e.collectorWeight + x.old[i].weight) < total)
-            {
+            if (
+                uint256(keccak256(abi.encode(seed, i, n))) % 100 < 10
+                    && 3 * (total - x.e.collectorWeight + x.old[i].weight) < total
+            ) {
                 _silent(x, i);
             }
         }
@@ -180,6 +193,55 @@ contract SelectionPropertyTest is QualityBase {
             x.q.removals[i] =
                 ChangeRef(uint64(i + 1), uint64(1 + (seed >> (16 + i * 4)) % n), 1, 1, bytes32(i));
         }
-        _compare(c);
+    }
+
+    function testFuzz_selection(uint256 seed, uint8 size, uint8 count) public view {
+        _compare(_case(seed, size, count));
+    }
+
+    function test_selectionCoverage() public {
+        uint256 reserved = 0;
+        uint256 pages = 0;
+        for (uint256 i; i < 512; ++i) {
+            uint256 seed = uint256(keccak256(abi.encode(i)));
+            (Decision memory d, bool paged) =
+                _compare(_case(seed, uint8(seed >> 8), uint8(seed >> 16)));
+            if (d.reason == Reason.Reserved) ++reserved;
+            if (paged) ++pages;
+        }
+        emit log_named_uint("reservations", reserved);
+        emit log_named_uint("multi-page cases", pages);
+        assertGe(reserved, 100);
+        assertGe(pages, 25);
+    }
+
+    function testFuzz_serviceDeparture(uint256 seed, bool silent) public pure {
+        uint256 n = 7 + seed % 8;
+        Case memory c = _committee(n, n + 1);
+        uint256 member = (seed >> 8) % n;
+        for (uint256 i; i <= n; ++i) {
+            _weight(c.x, i, i == member ? 20 : 10);
+        }
+        c.x.e.rows[member].evmSuccesses = 0;
+        if (silent) {
+            _silent(c.x, member);
+            c.marks = uint160(1 << (128 + member));
+        }
+        // Add other service measurements independently of the request.
+        for (uint256 i; i < n; ++i) {
+            if (i != member && (seed >> (16 + i)) & 1 != 0) c.x.e.rows[i].evmSuccesses = 0;
+        }
+        Decision memory original = _single(c, false);
+        c.x.q.offers[member].exitPending = true;
+        c.marks |= uint160(1 << (144 + member));
+        Decision memory leaving = _single(c, false);
+        c.x.q.offers[member].exitPending = false;
+        c.x.q.removals = new ChangeRef[](1);
+        c.x.q.removals[0] = ChangeRef(1, uint64(member + 1), 1, 1, bytes32("remove"));
+        Decision memory scheduled = _single(c, false);
+        if (original.reason == Reason.Reserved) {
+            assertEq(uint8(leaving.reason), uint8(Reason.Reserved));
+            assertEq(uint8(scheduled.reason), uint8(Reason.Reserved));
+        }
     }
 }

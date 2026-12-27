@@ -39,9 +39,7 @@ library QualitySelection {
         uint256 applicants;
         uint256 capped;
         uint256[20] maximum;
-        // Scope the service-swap exception to the current attempt. Keeping it in
-        // memory lets the optimizer share _fit and _test across both paths.
-        bool swap;
+        bool poorDeparture;
         bool resized;
         bool bounded;
         // The internal test harness can compare against a single uncached pass.
@@ -259,7 +257,7 @@ library QualitySelection {
             members >>= 1;
         }
         t.n = n;
-        return Limits.feasible(s.base, t, departed, d, a, s.swap);
+        return Limits.feasible(s.base, t, departed, d, a, s.poorDeparture);
     }
 
     /// Start with the largest award. A failed trial must leave the entire
@@ -329,10 +327,13 @@ library QualitySelection {
             members |= 1 << j;
             ++a;
         }
-        s.swap = why == Departure.PoorService;
-        bool accepted = _fit(s, members, departed, d, a, add ? j : 0);
-        s.swap = false;
-        if (!accepted) return false;
+        // Preserve the accepted prefix when the next trial fails.
+        bool prior = s.poorDeparture;
+        if (remove && s.result.classes.poor & (1 << i) != 0) s.poorDeparture = true;
+        if (!_fit(s, members, departed, d, a, add ? j : 0)) {
+            s.poorDeparture = prior;
+            return false;
+        }
         s.failed = 0;
         s.members = members;
         s.departed = departed;
@@ -373,15 +374,15 @@ library QualitySelection {
         // next acceptance. Include every per-seat input to the tally.
         Limits.Base memory b = s.base;
         uint256 bit = 1 << i;
-        // For proven exclusions the loss bit identifies the proof unless
-        // silence also applies. Silent seats are poor, so doubleSignPoor
-        // then distinguishes the proof and its sole-swap exception.
+        // Poor service and proof are independent inputs to the swap test.
+        // The loss bit alone can also represent a silent member.
         uint256 flags =
             ((b.riskMask & bit)
                     | ((b.silentMask & bit) << 1)
                     | ((b.lostMask & bit) << 2)
                     | ((b.carryMask & bit) << 3)
-                    | ((b.doubleSignPoor & bit) << 4)) >> i;
+                    | ((b.proven & bit) << 4)
+                    | ((s.result.classes.poor & bit) << 5)) >> i;
         // The installed raw weight bounds units to 64 bits. Pack the
         // reason above both weights and the single-bit predicates.
         uint256 key = (uint256(why) << 136) | (s.units[s.index[i]] << 72)
@@ -585,11 +586,6 @@ library QualitySelection {
         }
         // The accepted prefix has its own final check outside the page.
         s.bounded = false;
-        if (s.departures == 1) {
-            for (uint256 i = 0; i < s.old.length; ++i) {
-                if (s.result.departures[i] == uint8(Departure.PoorService)) s.swap = true;
-            }
-        }
         if (!_test(s, s.members, s.departed, s.departures, s.arrivals)) {
             s.result.departures = new uint8[](s.old.length);
             s.result.reason = Reason.Infeasible;
@@ -659,7 +655,6 @@ library QualitySelection {
         }
         s.base.excluded = q.excluded;
         s.base.proven = proven & q.excluded;
-        s.base.doubleSignPoor = s.base.proven & result.classes.poor;
         _run(s, boundary);
         return (s.result, s.trials);
     }

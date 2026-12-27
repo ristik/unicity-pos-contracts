@@ -144,11 +144,13 @@ contract QualityActionFacet is VRShared {
             Quality.Waiting storage w = s.waiting[old[i].id];
             uint8 prior = Quality.marks(w, old[i].generation);
             w.measuredGeneration = old[i].generation;
-            // Silence requires this seat's own turn sample. A short
-            // sample leaves its prior observation intact.
-            if (e.rows[i].evmTurns >= s.spec.turnMin) {
-                w.marks = silent & (1 << i) != 0 ? 1 : 0;
-            } else {
+            // Any observed participation breaks the streak. Only an
+            // incomplete turn sample with no activity preserves it.
+            w.marks = silent & (1 << i) != 0 ? 1 : 0;
+            if (
+                e.rows[i].evmTurns < s.spec.turnMin && e.rows[i].inclusions == 0
+                    && e.rows[i].rootSuccesses == 0 && e.rows[i].evmSuccesses == 0
+            ) {
                 w.marks = prior & 1;
             }
             if (q.offers[j].exitPending) w.marks |= 2;

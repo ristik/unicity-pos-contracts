@@ -35,7 +35,6 @@ library Limits {
         uint256 lostMask;
         Seat[] old;
         uint256 carryMask;
-        uint256 doubleSignPoor;
         uint256 excluded;
         uint256 proven;
         uint256 minSeats;
@@ -266,8 +265,9 @@ library Limits {
 
     /// @dev Widen before products. The sums fit uint256 because W and W_S <= 65536.
     /// 'removed' uses O's index, including rebindings. A nonzero bit in t is a
-    /// surviving authority. The caller checks exact K and flags only a genuine
-    /// single service swap, never a rebinding or a governance departure.
+    /// surviving authority. The caller identifies actual departures in the
+    /// certified poor set, independently of the reason. A change of keys
+    /// retains the identity and cannot use the service swap.
     // forge-lint: disable-start(divide-before-multiply)
     function feasible(
         Base memory b,
@@ -275,7 +275,7 @@ library Limits {
         uint256 removed,
         uint256 d,
         uint256 a,
-        bool swap
+        bool poorDeparture
     ) internal pure returns (bool) {
         if (!counts(b, t.n, d, a)) return false;
         if (b.mode == Mode.EmergencyRepair && removed & ~b.silentMask != 0) return false;
@@ -330,9 +330,9 @@ library Limits {
                     b.service && (d != 0 || a != 0 || v.distance != 0) && v.risk > v.min
                         && v.risk + v.min > f
                 ) {
-                    if (!(d == 1 && a == 1
-                                && ((swap && b.uncertain >= b.fault)
-                                    || removed & b.doubleSignPoor != 0) && v.risk <= f
+                    if (!(d == 1 && a == 1 && poorDeparture
+                                && (b.uncertain >= b.fault || removed & b.proven != 0)
+                                && v.risk <= f
                                 && b.total * f + w * b.uncertain >= b.total * v.risk + w * b.fault))
                     {
                         return false;
@@ -408,15 +408,14 @@ library Limits {
         t.capped = 0;
         load(next, p, t, false);
         Base memory b = base(old, p, c, mode, service);
-        b.proven = proven;
+        b.proven = proven & excluded;
         b.excluded = excluded;
-        b.lostMask = proven & excluded;
+        b.lostMask = b.proven;
 
         uint256 mask = 0;
         uint256 d = 0;
         uint256 servicePoor = 0;
-        bool swap = false;
-        bool rebind = false;
+        bool poorDeparture = false;
         uint256 j = 0;
         for (uint256 i = 0; i < old.length; ++i) {
             while (j < next.length && next[j].id < old[i].id) ++j;
@@ -442,7 +441,6 @@ library Limits {
             }
             if (!service && why[i] > uint8(Departure.GovernanceRemoval)) return false;
             if (present) {
-                rebind = true;
                 t.prior[j] = old[i].weight;
             }
             // The higher-priority evidence reason cannot erase certified poor
@@ -450,13 +448,9 @@ library Limits {
             if ((excluded & (1 << i) != 0) != (why[i] == uint8(Departure.EvidenceExclusion))) {
                 return false;
             }
-            if (why[i] == uint8(Departure.EvidenceExclusion)) {
-                b.doubleSignPoor |= proven & c.poor & (1 << i);
-            }
             if (why[i] == uint8(Departure.PoorService)) {
                 if (!service || c.poor & (1 << i) == 0) return false;
                 if (c.silent & (1 << i) == 0 && ++servicePoor > p.otherPoorMax) return false;
-                swap = true;
             }
             if (why[i] == uint8(Departure.HigherBid) && c.healthy & (1 << i) == 0) return false;
             if (mode == Mode.EmergencyRepair && why[i] > uint8(Departure.PoorService)) {
@@ -468,12 +462,13 @@ library Limits {
             {
                 b.lostMask |= 1 << i;
             }
+            if (!present && c.poor & (1 << i) != 0) poorDeparture = true;
             mask |= 1 << i;
             ++d;
         }
         uint256 a = next.length + d - old.length;
         if (!service && a != 0) return false;
-        if (!feasible(b, t, mask, d, a, swap && !rebind)) return false;
+        if (!feasible(b, t, mask, d, a, poorDeparture)) return false;
         for (uint256 i = 0; i < next.length; ++i) {
             if (t.raw[i] != next[i].rawWeight) return false;
         }

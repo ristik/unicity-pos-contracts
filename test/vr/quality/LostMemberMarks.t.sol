@@ -47,6 +47,10 @@ contract LostMemberMarksTest is BindingSetup {
                 e.rows[i].evmSuccesses = 4;
             }
         }
+        return _consume(e);
+    }
+
+    function _consume(QualityEvidence memory e) private returns (uint8 outcome) {
         outcome = consume(e);
         assertEq(vr.health(), VRC.HEALTHY);
         if (outcome == VRC.ELECT_RESERVED) {
@@ -82,6 +86,31 @@ contract LostMemberMarksTest is BindingSetup {
         assertFalse(_seated(2));
         assertEq(_flags(2), 0);
         assertEq(_flags(3), 0);
+    }
+
+    function test_shortSampleWithParticipationClearsSilence() public {
+        assertEq(_election(true, false), VRC.ELECT_NO_CANDIDATE);
+        assertEq(_flags(2), 1);
+        _advance(600, 1200);
+        QualityEvidence memory e = sample(gate());
+        e.rows[1].evmTurns = 3;
+        e.rows[1].evmSuccesses = 0;
+        e.rows[1].rootTurns = e.rows[1].rootSuccesses = 0;
+        assertEq(_consume(e), VRC.ELECT_NO_CANDIDATE);
+        assertEq(_flags(2), 0);
+        assertEq(_election(true, false), VRC.ELECT_NO_CANDIDATE);
+        assertTrue(_seated(2));
+        assertEq(_flags(2), 1);
+    }
+
+    function test_shortSampleWithoutActivityPreservesSilence() public {
+        assertEq(_election(true, false), VRC.ELECT_NO_CANDIDATE);
+        _advance(600, 1200);
+        QualityEvidence memory e = sample(gate());
+        e.rows[1] = QualityRow(0, 0, 1, 0, 1, 0, 0, 0, 3, 0);
+        e.collectorWeight -= 10;
+        assertEq(_consume(e), VRC.ELECT_NO_CANDIDATE);
+        assertEq(_flags(2), 1);
     }
 
     function test_shortSampleLeavesOtherMarksIndependent() public {
