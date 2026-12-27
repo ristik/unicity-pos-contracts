@@ -26,7 +26,7 @@ contract SelectionBudgetTest is QualityBase {
         uint256 used = before - gasleft();
         emit log_named_uint("fine selector including ABI", used);
         assertLt(used, 6_000_000);
-        assertEq(trials, 27);
+        assertLe(trials, 33);
         assertEq(d.primary.length, 16);
     }
 

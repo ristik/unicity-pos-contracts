@@ -171,7 +171,8 @@ contract SelectionResumeTest is QualityBase {
         assertEq(a.departures[0], 1, "new exclusion deferred");
     }
 
-    // All qualifying cases from shards 1..3 of the 7,500-case sweep.
+    // Original qualifying cases from shards 1..3 of the 7,500-case sweep.
+    // The new allowance lets some cases complete before the first page ends.
     // Use the original indices so CI need not repeat the search.
     function _replay(uint256 shard, uint16 index) private {
         this.one(uint256(keccak256(abi.encode("p", shard, uint256(index)))), index % 2 == 0);
@@ -189,7 +190,7 @@ contract SelectionResumeTest is QualityBase {
         for (uint256 i; i < cases.length; ++i) {
             _replay(1, cases[i]);
         }
-        assertEq(repairs, 49);
+        assertEq(repairs, 42);
         assertEq(newCases, 3);
     }
 
@@ -205,8 +206,8 @@ contract SelectionResumeTest is QualityBase {
         for (uint256 i; i < cases.length; ++i) {
             _replay(2, cases[i]);
         }
-        assertEq(repairs, 48);
-        assertEq(newCases, 6);
+        assertEq(repairs, 45);
+        assertEq(newCases, 5);
     }
 
     function test_resumedSweep3() public {
@@ -222,7 +223,7 @@ contract SelectionResumeTest is QualityBase {
         for (uint256 i; i < cases.length; ++i) {
             _replay(3, cases[i]);
         }
-        assertEq(repairs, 58);
+        assertEq(repairs, 51);
         assertEq(newCases, 6);
     }
 

@@ -60,7 +60,9 @@ contract PosTopUpTest is PosBase {
         assertEq(r.primary[0].principal, 300 * UCT);
         assertEq(r.primary[0].weight, 2);
         assertEq(r.primary[1].principal, 200 * UCT);
-        assertEq(r.primary[1].weight, 1);
+        assertEq(r.primary[1].weight, 2);
+        assertEq(r.recovery[1].weight, 1);
+        assertEq(vr.committee()[1].weight, 1);
     }
 
     function test_recoveryUsesInstalledStakeDespiteTwoRaises() public {

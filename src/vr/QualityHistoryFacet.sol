@@ -44,9 +44,20 @@ import {QualityRoster} from "./QualityRoster.sol";
 contract QualityHistoryFacet is VRShared {
     error IndexFull();
 
-    function selectionChanges() external view returns (uint16 moved, uint16 excluded) {
+    function selectionChanges()
+        external
+        view
+        returns (uint16 moved, uint16 excluded, uint32 marks)
+    {
         Quality.State storage s = Quality.state();
-        return (s.moved, s.evaluatedExclusions);
+        VRLayout.Seat[] storage seats = VRLayout.load().committee;
+        for (uint256 i = 0; i < seats.length; ++i) {
+            VRLayout.Seat storage seat = seats[i];
+            uint8 flags = Quality.marks(s.waiting[seat.id], seat.generation);
+            if (flags & 1 != 0) marks |= uint32(1 << i);
+            if (flags & 2 != 0) marks |= uint32(1 << (i + 16));
+        }
+        return (s.moved, s.evaluatedExclusions, marks);
     }
 
     function liveCount() external view returns (uint32) {
@@ -302,6 +313,7 @@ contract QualityHistoryFacet is VRShared {
                 {
                     continue;
                 }
+                delete s.waiting[id].marks;
                 if (r.departures[i] == uint8(Departure.VoluntaryExit)) _cancelStanding(id);
                 if (r.departures[i] != uint8(Departure.HigherBid)) Quality.dropPlace(id);
                 if (r.departures[i] != uint8(Departure.PoorService)) continue;

@@ -50,6 +50,7 @@ contract QualityActionFacet is VRShared {
         Quality.State storage s = Quality.state();
         require(msg.sender == s.custody);
         s.waiting[id].exit = Quality.next();
+        s.waiting[id].marks &= 1;
         (bool seated,) = _seatIndex(id);
         if (!seated) {
             _cancelStanding(id);
@@ -125,6 +126,40 @@ contract QualityActionFacet is VRShared {
         ready = immediate;
     }
 
+    function _measure(
+        Quality.State storage s,
+        Seat[] memory old,
+        Queue memory q,
+        QualityEvidence calldata e,
+        uint256 silent
+    ) private {
+        uint256 total = 0;
+        for (uint256 i = 0; i < old.length; ++i) {
+            total += old[i].weight;
+        }
+        if (2 * uint256(e.collectorWeight) <= total) return;
+        uint256 j = 0;
+        for (uint256 i = 0; i < old.length; ++i) {
+            while (q.offers[j].id < old[i].id) ++j;
+            Quality.Waiting storage w = s.waiting[old[i].id];
+            uint8 prior = Quality.marks(w, old[i].generation);
+            w.measuredGeneration = old[i].generation;
+            // Any observed participation breaks the streak. Only an
+            // incomplete turn sample with no activity preserves it.
+            w.marks = silent & (1 << i) != 0 ? 1 : 0;
+            if (
+                e.rows[i].evmTurns < s.spec.turnMin && e.rows[i].inclusions == 0
+                    && e.rows[i].rootSuccesses == 0 && e.rows[i].evmSuccesses == 0
+            ) {
+                w.marks = prior & 1;
+            }
+            if (q.offers[j].exitPending) w.marks |= 2;
+            // A newly mature action must not stay skipped behind a
+            // completed trial from the previous sweep.
+            if (w.marks & ~prior != 0) s.moved |= uint16(1 << i);
+        }
+    }
+
     function stepQuality(bytes32 origin, QualityEvidence calldata e) external onlySelf {
         Quality.State storage s = Quality.state();
         VRLayout.VRStorage storage v = VRLayout.load();
@@ -168,8 +203,13 @@ contract QualityActionFacet is VRShared {
                 && keccak256(abi.encode(classes)) == keccak256(abi.encode(a.classes))
         );
         require((mode == Mode.Hold) == (a.reason == 1));
-        s.latest = abi.encode(a, e, old, q);
+        // A recorded refusal counts. A failed hook rolls this back, and
+        // recovery keeps the measurement until an actual departure is acked.
         s.moved = 0;
+        if (mode != Mode.Hold && a.reason != 4 && e.samples == old.length * s.spec.turns) {
+            _measure(s, old, q, e, classes.silent);
+        }
+        s.latest = abi.encode(a, e, old, q);
         s.evaluatedExclusions = q.excluded;
         ++s.evaluations;
         if (a.outcome == VRC.ELECT_RESERVED) {

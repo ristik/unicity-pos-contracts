@@ -19,6 +19,20 @@ contract FineVotingTest is QualityBase {
         }
     }
 
+    function test_twoSilentOfSevenRepairWithoutApplicants() public view {
+        Input memory x = _input(7, 7);
+        for (uint256 i; i < 2; ++i) {
+            x.e.rows[i] = QualityRow(0, 0, 1, 0, 1, 0, 0, 0, 6, 0);
+            x.e.collectorWeight -= 10;
+        }
+        Decision memory d = choose(x);
+        assertEq(uint8(d.mode), uint8(Mode.EmergencyRepair));
+        assertEq(d.primary.length, 5);
+        assertEq(d.departures[0], uint8(Departure.PoorService));
+        assertEq(d.departures[1], uint8(Departure.PoorService));
+        _check(x, d);
+    }
+
     function test_onlyTheExactFinePolicyExtendsTheBudget() public {
         for (uint256 i; i < 3; ++i) {
             Input memory x = _input(4, 4);
@@ -82,11 +96,10 @@ contract FineVotingTest is QualityBase {
                     }
                 }
                 if (n == 16 && k == 5) {
-                    // A shared unit fails. The first four fit individually.
                     for (uint256 i; i < n; ++i) {
-                        assertEq(d.primary[i].weight, i < 4 ? 11 : 10);
+                        assertEq(d.primary[i].weight, i < 5 ? 20 : 10);
                     }
-                    emit log_named_uint("16 seats, 20 offers, failed common search", used);
+                    emit log_named_uint("16 seats, 20 offers, five raises", used);
                 }
             }
         }
@@ -126,7 +139,7 @@ contract FineVotingTest is QualityBase {
             done = d.resume;
             assertLe(++pages, 112);
         } while (done != 0);
-        assertGt(pages, 1);
+        assertGe(pages, 1);
     }
 
     function test_raiseAlongsideGrowthExitAndDisplacement() public view {

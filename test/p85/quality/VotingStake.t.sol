@@ -14,7 +14,7 @@ contract VotingStakeTest is QualityBase {
             Input memory x = _roster(n, n);
             x.q.offers[0].principal = 2;
             Decision memory d = choose(x);
-            bool promoted = n == 9 || n == 12 || n == 15;
+            bool promoted = n >= 7;
             if (promoted) {
                 assertEq(d.primary.length, n);
                 assertEq(d.primary[0].weight, 2);
@@ -78,13 +78,13 @@ contract VotingStakeTest is QualityBase {
         assertEq(d.departures[0], 1);
     }
 
-    function test_promotionWaitsWithoutBlockingExitThenSucceeds() public view {
+    function test_promotionWithReplacementAndWithout() public view {
         Input memory x = _roster(7, 8);
         x.old[0].principal = x.q.offers[0].principal = 2;
         x.q.offers[1].exitPending = true;
         Decision memory d = choose(x);
         assertEq(d.departures[1], 5);
-        assertEq(d.primary[0].weight, 1);
+        assertEq(d.primary[0].weight, 2);
         x = _roster(9, 9);
         x.old[0].principal = x.q.offers[0].principal = 2;
         d = choose(x);

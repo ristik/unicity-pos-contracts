@@ -7,47 +7,7 @@ import {VRC} from "../../../src/vr/VRConstants.sol";
 import {DelegationRequest, Delegation} from "../../../src/p85/P85Types.sol";
 import {QualityEvidence} from "../../../src/p85/quality/QualityTypes.sol";
 
-contract RegistryBudgetTest is R2 {
-    constructor() {
-        genesisSize = 16;
-    }
-
-    function _initialBond(uint256 i) internal pure override returns (uint256) {
-        return i < 3 ? 200 * UCT : 100 * UCT;
-    }
-
-    function test_coldAllKeys() public {
-        for (uint64 i; i < 16; ++i) {
-            uint256 pk = 0x9101 + i;
-            Registration memory r = _rotatedEvm(i, pk);
-            _admitWords(i + 1, ownerPk(i), pk, r);
-            _stageWords(i + 1, ownerPk(i), rootPk(i), pk, r);
-        }
-        for (uint64 i = 1; i <= 4; ++i) {
-            _bids(1, 100 * UCT * i);
-            vm.prank(MULTISIG);
-            vr.queue(VRC.K_FORCE_REMOVE, abi.encode(i + 4));
-        }
-        _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
-        for (uint64 i = 1; i <= 4; ++i) {
-            vr.execute(i);
-        }
-        _advance(600, 1200);
-        for (uint64 i = 1; i <= 3; ++i) {
-            _exclude(i);
-        }
-        QualityEvidence memory e = sample(gate());
-        _coolAll();
-        for (uint256 i; i < 4; ++i) {
-            vm.cool(qualityFacets[i]);
-        }
-        uint256 before = gasleft();
-        uint8 result = consume(e);
-        emit log_named_uint("evidence gas", before - gasleft());
-        assertEq(vr.health(), VRC.HEALTHY);
-        assertEq(result, VRC.ELECT_RESERVED);
-    }
-
+abstract contract BindingSetup is R2 {
     /// @dev Genesis identity `i`'s binding with a fresh EVM node id and key; the root node, root key and payee stay.
     function _rotatedEvm(uint256 i, uint256 newEvmPk) internal returns (Registration memory r) {
         string memory letter = string(abi.encodePacked(bytes1(uint8(97 + i))));
@@ -112,5 +72,47 @@ contract RegistryBudgetTest is R2 {
         );
         vm.prank(owner);
         vr.proposeBinding(id, r, sign(rootKey, d), sign(evmKey, d));
+    }
+}
+
+contract RegistryBudgetTest is BindingSetup {
+    constructor() {
+        genesisSize = 16;
+    }
+
+    function _initialBond(uint256 i) internal pure override returns (uint256) {
+        return i < 3 ? 200 * UCT : 100 * UCT;
+    }
+
+    function test_coldAllKeys() public {
+        for (uint64 i; i < 16; ++i) {
+            uint256 pk = 0x9101 + i;
+            Registration memory r = _rotatedEvm(i, pk);
+            _admitWords(i + 1, ownerPk(i), pk, r);
+            _stageWords(i + 1, ownerPk(i), rootPk(i), pk, r);
+        }
+        for (uint64 i = 1; i <= 4; ++i) {
+            _bids(1, 100 * UCT * i);
+            vm.prank(MULTISIG);
+            vr.queue(VRC.K_FORCE_REMOVE, abi.encode(i + 4));
+        }
+        _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
+        for (uint64 i = 1; i <= 4; ++i) {
+            vr.execute(i);
+        }
+        _advance(600, 1200);
+        for (uint64 i = 1; i <= 3; ++i) {
+            _exclude(i);
+        }
+        QualityEvidence memory e = sample(gate());
+        _coolAll();
+        for (uint256 i; i < 4; ++i) {
+            vm.cool(qualityFacets[i]);
+        }
+        uint256 before = gasleft();
+        uint8 result = consume(e);
+        emit log_named_uint("evidence gas", before - gasleft());
+        assertEq(vr.health(), VRC.HEALTHY);
+        assertEq(result, VRC.ELECT_RESERVED);
     }
 }

@@ -34,7 +34,7 @@ abstract contract QualityRegistryBase is PosBase {
     IQuality internal constant quality = IQuality(VR_ADDR);
     address[4] internal qualityFacets;
 
-    function _electionParams() internal pure override returns (ElectionParams memory) {
+    function _electionParams() internal pure virtual override returns (ElectionParams memory) {
         return ElectionParams(4, 16, 16, 4, 1, 1, 600, 1200);
     }
 
@@ -185,7 +185,7 @@ contract QualityRegistryTest is QualityRegistryBase {
         for (uint256 i = 0; i < 16; ++i) {
             last = _joinPos(GENESIS_BOND);
         }
-        (, Offer memory original) = quality.qualityOffer(last.id);
+        (, Offer memory original,) = quality.qualityOffer(last.id);
         vm.expectRevert(ElectionStorage.IndexFull.selector);
         this.joinEqual();
         uint256 before = address(custody).balance;
@@ -198,7 +198,7 @@ contract QualityRegistryTest is QualityRegistryBase {
         }
         assertTrue(election.isIndexed(higher.id));
         assertFalse(election.isIndexed(last.id));
-        (, Offer memory displaced) = quality.qualityOffer(last.id);
+        (, Offer memory displaced,) = quality.qualityOffer(last.id);
         assertFalse(displaced.eligible);
         assertEq(displaced.completeAt.counter, 0);
         (,,, uint128 remaining,,,, uint32 refs,,,,,) = custody.lots(lot);
@@ -207,7 +207,7 @@ contract QualityRegistryTest is QualityRegistryBase {
         vm.prank(vm.addr(higher.ownerPk));
         custody.requestRetirement(higher.id);
         _reapply(last);
-        (, Offer memory renewed) = quality.qualityOffer(last.id);
+        (, Offer memory renewed,) = quality.qualityOffer(last.id);
         assertTrue(renewed.eligible);
         assertGt(renewed.completeAt.counter, original.completeAt.counter);
         assertEq(custody.generationLots(last.id, 1)[0], lot);
@@ -325,8 +325,8 @@ contract QualityRegistryTest is QualityRegistryBase {
     function test_offerPositionsStakeLockAndHistory() public {
         Joiner memory first = _joinPos(GENESIS_BOND + 1);
         Joiner memory second = _joinPos(GENESIS_BOND + 1);
-        (, Offer memory a) = quality.qualityOffer(first.id);
-        (, Offer memory b) = quality.qualityOffer(second.id);
+        (, Offer memory a,) = quality.qualityOffer(first.id);
+        (, Offer memory b,) = quality.qualityOffer(second.id);
         assertTrue(a.eligible);
         assertEq(a.completeAt.blockNumber, b.completeAt.blockNumber);
         assertLt(a.completeAt.counter, b.completeAt.counter);
@@ -373,11 +373,11 @@ contract QualityRegistryTest is QualityRegistryBase {
         _rejectedRecord(rid, VRC.REJ_EXPIRED);
         _closedRecord(rid);
         _vrApplyAll();
-        (, Offer memory a) = quality.qualityOffer(j.id);
+        (, Offer memory a,) = quality.qualityOffer(j.id);
         assertTrue(a.deferNext);
         _advance(600, 1200);
         assertEq(consume(sample(gate())), 3);
-        (, a) = quality.qualityOffer(j.id);
+        (, a,) = quality.qualityOffer(j.id);
         assertFalse(a.deferNext);
         _advance(600, 1200);
         assertEq(consume(sample(gate())), 2);
@@ -709,7 +709,7 @@ contract QualityRegistryTest is QualityRegistryBase {
         _ackRecord(rid);
         _boundaryRecord(rid, false);
         _vrApplyAll();
-        (, Offer memory a) = quality.qualityOffer(1);
+        (, Offer memory a,) = quality.qualityOffer(1);
         assertEq(a.removals, 1);
         assertFalse(a.eligible);
         assertEq(a.eligibleProgress, progress + 1200);
@@ -727,10 +727,10 @@ contract QualityRegistryTest is QualityRegistryBase {
         vm.expectRevert();
         election.admitDelegation(dr, owner, evm);
         _advance(0, 1);
-        (, a) = quality.qualityOffer(1);
+        (, a,) = quality.qualityOffer(1);
         assertFalse(a.eligible);
         election.admitDelegation(dr, owner, evm);
-        (, a) = quality.qualityOffer(1);
+        (, a,) = quality.qualityOffer(1);
         assertTrue(a.eligible);
     }
 

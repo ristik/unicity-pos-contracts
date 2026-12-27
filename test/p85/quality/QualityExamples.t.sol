@@ -32,6 +32,17 @@ contract QualityExamplesTest is QualityBase {
         assertEq(d.departures[3], 4);
     }
 
+    // A governed network needs at least ten votes per minimum bond.
+    // With unit votes neither individual removal improves the repair margin.
+    function test_coarseProfileTwoSilentOfSevenWithoutApplicants() public view {
+        Input memory x = sample(7, 7, false);
+        silent(x, 0);
+        silent(x, 4);
+        Decision memory d = choose(x);
+        assertEq(uint8(d.mode), uint8(Mode.EmergencyRepair));
+        assertEq(uint8(d.reason), uint8(Reason.Infeasible));
+    }
+
     function test_twoSilentCanBeReplacedWithoutRootOpportunities() public view {
         Input memory x = sample(7, 10, false);
         silent(x, 0);
@@ -90,7 +101,7 @@ contract QualityExamplesTest is QualityBase {
         // A fixed 5005-vote replacement would erode the margin. It
         // becomes feasible only by reducing the other proven offender.
         Limits.Base memory b = Limits.base(x.old, x.p, d.classes, d.mode, true);
-        b.doubleSignPoor = b.excluded = 24;
+        b.proven = b.excluded = 24;
         Limits.Trial memory t;
         t.n = 5;
         for (uint256 i; i < 4; ++i) {
@@ -101,7 +112,7 @@ contract QualityExamplesTest is QualityBase {
         }
         t.units[4] = x.q.offers[5].principal = 10010;
         t.capped = 0;
-        assertFalse(Limits.feasible(b, t, 8, 1, 1, false));
+        assertFalse(Limits.feasible(b, t, 8, 1, 1, true));
         assertEq(t.votes[4], 5005);
         d = choose(x);
         assertEq(d.departures[3], 1);
@@ -147,7 +158,9 @@ contract QualityExamplesTest is QualityBase {
         x.q.removals = new ChangeRef[](2);
         x.q.removals[0] = ChangeRef(1, 2, 1, 1, bytes32("remove"));
         x.q.removals[1] = ChangeRef(2, 3, 1, 1, bytes32("remove"));
-        assertEq(choose(x).primary.length, 0);
+        d = choose(x);
+        assertEq(d.primary.length, 7);
+        assertEq(d.departures[1], uint8(Departure.GovernanceRemoval));
     }
 
     function test_exceptionCannotConsumeUnusedReserveOrPayForTwoSwaps() public pure {

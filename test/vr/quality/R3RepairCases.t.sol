@@ -102,7 +102,6 @@ contract R3RepairCasesTest is QualityBase {
             if (d.primary.length == 0) continue;
             for (uint256 i; i < d.departures.length; ++i) {
                 if (d.departures[i] != 0) {
-                    assertGt(page, 1, "fixture should need another page");
                     return page;
                 }
             }
@@ -110,7 +109,7 @@ contract R3RepairCasesTest is QualityBase {
         return 0;
     }
 
-    function test_all76RepairsRemoveAMemberWithinThreeElections() public {
+    function test_all76RepairsRemoveAMemberOnFirstPage() public {
         // Seed and maximum number of exclusions in the original search.
         // forgefmt: disable-next-item
         uint256[2][76] memory c = [
@@ -192,10 +191,8 @@ contract R3RepairCasesTest is QualityBase {
             [uint256(85604440664918143298420512365533481649464826057042578041814786345625821780484), 9]
         ];
 
-        uint256 repaired = 0;
         for (uint256 i; i < c.length; ++i) {
-            if (_case(c[i][0], c[i][1]) != 0) ++repaired;
+            assertEq(_case(c[i][0], c[i][1]), 1, "repair on the first page");
         }
-        assertEq(repaired, c.length, "repairs completed");
     }
 }
