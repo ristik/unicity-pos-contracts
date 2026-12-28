@@ -120,6 +120,64 @@ contract SelectionPropertyTest is QualityBase {
         revert("unfinished sweep");
     }
 
+    function test_unmeasuredDepartureCannotUsePoorServiceAllowance() public pure {
+        Case memory c = _committee(7, 8);
+        Input memory x = c.x;
+        _weight(x, 0, 15);
+        for (uint256 i = 1; i < 8; ++i) {
+            _weight(x, i, 10);
+        }
+        Seat[] memory next = new Seat[](7);
+        for (uint256 i; i < 6; ++i) {
+            next[i] = x.old[i + 1];
+        }
+        next[6].id = 8;
+        next[6].generation = 1;
+        next[6].principal = x.q.offers[7].principal;
+        next[6].weight = next[6].rawWeight = 10;
+        uint8[] memory why = new uint8[](7);
+        Classes memory classes;
+        classes.healthy = 124;
+        classes.unmeasured = 1;
+        classes.poor = classes.poorEvm = 2;
+        why[0] = uint8(Departure.VoluntaryExit);
+        assertFalse(
+            Limits.checkProven(x.p, x.old, next, x.old, classes, Mode.Routine, why, true, 0, 0)
+        );
+        why[0] = uint8(Departure.GovernanceRemoval);
+        assertFalse(
+            Limits.checkProven(x.p, x.old, next, x.old, classes, Mode.Routine, why, true, 0, 0)
+        );
+        classes.unmeasured = 0;
+        classes.poor = classes.poorEvm = 3;
+        assertTrue(
+            Limits.checkProven(x.p, x.old, next, x.old, classes, Mode.Routine, why, true, 0, 0)
+        );
+    }
+
+    function test_rebindingCannotUsePoorServiceAllowance() public pure {
+        Case memory c = _committee(7, 7);
+        Input memory x = c.x;
+        Seat[] memory next = new Seat[](7);
+        for (uint256 i; i < 7; ++i) {
+            _weight(x, i, i < 2 ? 12 : 10);
+            next[i] = x.old[i];
+        }
+        Classes memory classes;
+        classes.healthy = 124;
+        classes.poor = classes.poorEvm = 3;
+        uint8[] memory why = new uint8[](7);
+        assertTrue(
+            Limits.checkProven(x.p, x.old, next, x.old, classes, Mode.Routine, why, true, 0, 0)
+        );
+        next[0] = abi.decode(abi.encode(x.old[0]), (Seat));
+        next[0].rootKeyHash = bytes32("new");
+        why[0] = uint8(Departure.AuthorizedRebinding);
+        assertFalse(
+            Limits.checkProven(x.p, x.old, next, x.old, classes, Mode.Routine, why, true, 0, 0)
+        );
+    }
+
     function test_keyChangeKeepsAllowance() public view {
         Case memory c = _committee(7, 7);
         uint64[7] memory weights = [uint64(14), 13, 10, 17, 11, 10, 10];
