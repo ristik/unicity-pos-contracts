@@ -4,11 +4,27 @@ pragma solidity 0.8.37;
 import {R2} from "./Round2.t.sol";
 import {VRC} from "../../../src/vr/VRConstants.sol";
 import {ChangeView, Member, OutputView} from "../../../src/vr/VRTypes.sol";
-import {Classes, Clock, QualityEvidence, Seat} from "../../../src/p85/quality/QualityTypes.sol";
-import {Assessment, QualityResult, QualityStatus} from "../../../src/vr/Quality.sol";
+import {
+    Classes,
+    Clock,
+    Gate,
+    QualityEvidence,
+    Seat
+} from "../../../src/p85/quality/QualityTypes.sol";
+import {
+    Assessment,
+    IQualityPolicy,
+    Quality,
+    QualityResult,
+    QualityStatus
+} from "../../../src/vr/Quality.sol";
 
 /// @notice The registry's own result for a timing record with the governed committee, the custody and the service policy in place.
 contract ParameterResultTest is R2 {
+    /// @dev Pinned in ureth too (crates/unicity/execution/src/quality/tests/host.rs).
+    bytes32 private constant OUTCOMES_SHA256 =
+        0x74c83a31c252c7d2c48707380809dc48cb6e262b07899b2798ed951055e1dd41;
+
     constructor() {
         genesisSize = 7;
     }
@@ -251,6 +267,79 @@ contract ParameterResultTest is R2 {
         _advance(1, 1);
         _ackR2(_own(next));
         _inForce(next);
+    }
+
+    /// @dev One block: the gate, then the entry it asks for. The execution client refuses a pair of path and outcome that is not in the
+    /// shared table, and with it the block.
+    function _admitted(uint8 path) private returns (uint8 outcome) {
+        Gate memory g = gate();
+        assertEq(g.path, path);
+        outcome = g.required ? consume(sample(g)) : _vrElect(ORIGIN);
+        string memory file = vm.readFile("test/vr/fixtures/quality-outcomes.json");
+        assertEq(sha256(bytes(file)), OUTCOMES_SHA256, "ureth reads another table");
+        uint256[] memory row =
+            vm.parseJsonUintArray(file, string.concat(".admitted[", vm.toString(path), "]"));
+        bool found;
+        for (uint256 i; i < row.length; ++i) {
+            found = found || row[i] == outcome;
+        }
+        assertTrue(found, "the client refuses this block");
+    }
+
+    /// The outcome is one the execution client admits on every path of the gate, while a record waits for its result.
+    function test_outcomeOnEveryPathOfTheGate() public {
+        uint64 id = _ready(400);
+        vr.execute(id);
+        uint256 snap = vm.snapshotState();
+
+        // 2: the service decision without a change, and with one
+        assertEq(_admitted(2), VRC.ELECT_NO_CANDIDATE);
+        uint256 held = vm.snapshotState();
+        require(vm.revertToState(snap));
+        _fee();
+        assertEq(_admitted(2), VRC.ELECT_RESERVED);
+        _is(id, VRC.CH_SCHEDULED);
+
+        // 0: the roots' epoch is not the one of the registry, and a result that is open in the policy only
+        require(vm.revertToState(held));
+        _advance(1, 1);
+        held = vm.snapshotState();
+        roots.prepareQuality(ORIGIN, 1, 2);
+        assertEq(_admitted(0), VRC.ELECT_DISABLED);
+        _is(id, VRC.CH_SCHEDULED);
+        require(vm.revertToState(held));
+        vm.mockCall(
+            address(election), abi.encodeCall(IQualityPolicy.openResult, ()), abi.encode(uint256(1))
+        );
+        assertEq(_admitted(0), VRC.ELECT_DISABLED);
+        _is(id, VRC.CH_SCHEDULED);
+        vm.clearMockedCalls();
+
+        // 1: the record's turn, in the very next block
+        _advance(1, 1);
+        assertEq(_admitted(1), VRC.ELECT_RESERVED);
+        _is(id, VRC.CH_BOUND);
+
+        // 3: another change takes the block in repair mode, and the record takes it if that fails
+        require(vm.revertToState(held));
+        uint64 fee = _fee();
+        _advance(vr.activeModule().stallDeadline + 1, 1200);
+        held = vm.snapshotState();
+        assertEq(_admitted(3), VRC.ELECT_RESERVED);
+        _is(fee, VRC.CH_BOUND);
+        _is(id, VRC.CH_SCHEDULED);
+        require(vm.revertToState(held));
+        vm.mockCallRevert(
+            address(custody), abi.encodePacked(custody.reserveNative.selector), bytes("fault")
+        );
+        assertEq(_admitted(3), VRC.ELECT_NO_CANDIDATE);
+
+        // 4: a module without a service policy
+        vm.clearMockedCalls();
+        require(vm.revertToState(snap));
+        vm.store(VR_ADDR, bytes32(uint256(Quality.SLOT) + 8), 0);
+        assertEq(_admitted(4), VRC.ELECT_RESERVED);
+        _is(id, VRC.CH_BOUND);
     }
 
     /// Exposures and gas of the call that makes the result, with cold accounts, for the largest committee.
