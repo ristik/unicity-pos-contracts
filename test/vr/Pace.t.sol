@@ -44,7 +44,7 @@ contract PaceTest is Test, FastJson {
             }
         }
         assertEq(checks, 60, "pace.check vector count");
-        assertEq(steps, 79, "pace.step vector count");
+        assertEq(steps, 83, "pace.step vector count");
         assertEq(shards, 15, "pace.shard vector count");
     }
 
