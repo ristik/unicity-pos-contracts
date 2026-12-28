@@ -111,6 +111,17 @@ contract MockRootRecords is IRootRecords, ISealHistory {
         ucTime = t;
     }
 
+    /// @dev Records of the source log that are not imported yet.
+    uint64 public waiting;
+
+    function setWaiting(uint64 n) external {
+        waiting = n;
+    }
+
+    function recordTargetCount() external view returns (uint64) {
+        return uint64(_records.length) + waiting;
+    }
+
     function push(RecordKind kind, bytes memory data) external returns (uint64 index) {
         index = uint64(_records.length);
         bytes32 predecessor = index == 0 ? bytes32(0) : _records[index - 1].recordID;

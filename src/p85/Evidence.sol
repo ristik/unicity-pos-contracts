@@ -183,8 +183,8 @@ contract Evidence {
     mapping(bytes32 => Case) internal _cases;
     mapping(bytes32 => bool) public offenceSeen;
     mapping(uint256 => uint32) internal _holds;
-    /// @notice One past the progress at which the identity's first proof was accepted, 0 while it is in good standing. An interval that
-    /// ends later than that progress earns it nothing (RewardPool).
+    /// @notice One past the UC time at which the identity's first proof was accepted, 0 while it is in good standing. An interval that
+    /// ends later than that time earns it nothing (RewardPool).
     mapping(uint64 => uint64) public excludedFrom;
     mapping(bytes32 => bytes32) internal _caseAssignments;
     mapping(bytes32 => uint256) internal _caseOrdinals;
@@ -624,7 +624,7 @@ contract Evidence {
         }
         uint256 budget = (total * terms.penaltyBps) / 10_000;
         // a later proof never moves the first one's point
-        if (excludedFrom[identity] == 0) excludedFrom[identity] = roots.progress() + 1;
+        if (excludedFrom[identity] == 0) excludedFrom[identity] = roots.ucTime() + 1;
         election.coverageChanged(identity);
         _cases[caseID] = Case({
             offenceID: offenceID,

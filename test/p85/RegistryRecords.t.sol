@@ -5,7 +5,6 @@ import {RewardsBase} from "./Rewards.t.sol";
 import {RewardPool} from "../../src/p85/RewardPool.sol";
 import {StakeCustody} from "../../src/p85/StakeCustody.sol";
 import {CustodyStorage} from "../../src/p85/CustodyStorage.sol";
-import {OutputView} from "../../src/vr/VRTypes.sol";
 import {
     RecordKind,
     RecoveryAckData,
@@ -15,29 +14,10 @@ import {
     SessionClosedData
 } from "../../src/p85/P85Types.sol";
 
-/// @dev The two ValidatorRegistry views RewardPool's tail bound reads, etched at the canonical VR address: one open output and the
-/// progress it was reserved at.
-contract MockOpenOutput {
-    bytes32 public openOutput;
-    uint64 internal _reserved;
-
-    function setOpen(bytes32 rid, uint64 reservedProgress) external {
-        openOutput = rid;
-        _reserved = reservedProgress;
-    }
-
-    function output(bytes32 rid) external view returns (OutputView memory v) {
-        if (rid == openOutput) {
-            v.state = 1;
-            v.reservedProgress = _reserved;
-        }
-    }
-}
-
 /// @notice VT-15 (bft-core#1157), the consumer half of the shared acceptance contract AC-LR (validator-registry design sections 4.2 and
 /// 4.4): P85 custody and the RewardPool read a validator-registry log. Kinds 6 and 7, HolderRetirements of other holders and records of
 /// results or assignments custody never had advance both cursors and change nothing; a HolderRetirement of custody's own holder index
-/// retires; reward accrual ends at the authoritative transition, NONE segments accrue nothing, and closeInterval skips an ended NONE
+/// retires; reward accrual ends at the time of the authoritative transition, NONE segments accrue nothing, and closeInterval skips an ended NONE
 /// segment and is NothingToDo on an open NONE tail.
 ///
 /// The records are pushed into the test registry (MockRootRecords) with result ids custody does or does not know; the payload words of
@@ -113,9 +93,9 @@ contract RegistryRecordsTest is RewardsBase {
         assertEq(pool.segmentCount(), 2);
         RewardPool.Segment memory none = pool.segmentAt(1);
         assertEq(none.assignmentID, bytes32(0));
-        assertEq(none.start, 100);
+        assertEq(none.start, 10);
         assertFalse(none.ended);
-        assertEq(pool.segmentAt(0).end, 100);
+        assertEq(pool.segmentAt(0).end, 10, "the time of the foreign record, not its offset");
     }
 
     function test_aRecordOfAKnownSessionStillAppliesOrRevertsAsBefore() public {
@@ -229,7 +209,7 @@ contract RegistryRecordsTest is RewardsBase {
         uint256 funded = pool.available();
 
         // owned: G over [0, 1300)
-        clock(1_000, 100);
+        _at(1_000);
         assertEq(_drain(), 1, "[0,1000) G");
         uint256[4] memory early;
         for (uint256 k; k < 4; ++k) {
@@ -237,8 +217,8 @@ contract RegistryRecordsTest is RewardsBase {
         }
 
         // foreign (a native output): G ends at 1300, NONE opens
-        clock(1_400, 200);
-        pushRecord(RecordKind.Ack, ackData(RES_NATIVE, H_ROUND, 1_300, 1_301));
+        _at(1_300);
+        pushRecord(RecordKind.Ack, ackData(RES_NATIVE, H_ROUND, 2_500, 2_501));
         pushRecord(RecordKind.Boundary, _boundary(RES_NATIVE, 2, false));
         applyAll();
         _advanceAll();
@@ -247,55 +227,51 @@ contract RegistryRecordsTest is RewardsBase {
         pool.closeInterval();
 
         // foreign again (another module's result): NONE is already open, nothing moves
-        clock(1_700, 300);
-        pushRecord(RecordKind.Ack, ackData(RES_OTHER, H_ROUND, 1_600, 1_601));
+        _at(1_700);
+        pushRecord(RecordKind.Ack, ackData(RES_OTHER, H_ROUND, 3_200, 3_201));
         pushRecord(RecordKind.Boundary, _boundary(RES_OTHER, 3, false));
         applyAll();
         _advanceAll();
         assertEq(pool.segmentCount(), 2);
 
-        // owned RecoveryAck (reattachment): NONE ends at jOffset 1900, J owns [1900, 2300), K from 2300
+        // owned RecoveryAck (reattachment): NONE ends at 2300, J owns nothing, K from 2300
         reserve(RES_J, ASG_J, allExcept(3), 1);
-        clock(2_400, 400);
+        _at(2_300);
         pushRecord(
             RecordKind.RecoveryAck,
-            abi.encode(RecoveryAckData(RES_J, ASG_K, 1_900, 1_901, 1_950, 2_300, 2_301, 3, 3))
+            abi.encode(RecoveryAckData(RES_J, ASG_K, 3_800, 3_801, 3_850, 4_300, 4_301, 3, 3))
         );
         pushRecord(RecordKind.Boundary, _boundary(RES_J, 2, true));
         applyAll();
         _advanceAll();
-        assertEq(pool.segmentAt(1).end, 1_900, "NONE ends at the owned record's offset");
+        assertEq(pool.segmentAt(1).end, 2_300, "NONE ends at the owned record's time");
 
         // foreign: K ends at 3500, NONE opens
-        clock(3_600, 500);
-        pushRecord(RecordKind.Ack, ackData(keccak256("result/native-2"), H_ROUND, 3_500, 3_501));
+        _at(3_500);
+        pushRecord(RecordKind.Ack, ackData(keccak256("result/native-2"), H_ROUND, 6_900, 6_901));
         pushRecord(RecordKind.Boundary, _boundary(keccak256("result/native-2"), 4, false));
         applyAll();
         _advanceAll();
         assertEq(pool.segmentCount(), 5, "G, NONE, J, K, NONE");
 
-        clock(horizon, 900);
-        uint256 closed = _drain();
-        assertEq(closed, 4, "[1900,2000) J, [2000,2300) J, [2300,3000) K, [3000,3500) K");
+        _at(horizon);
+        assertEq(_drain(), 2, "[2300,3000) K, [3000,3500) K");
         vm.expectRevert(RewardPool.NothingToDo.selector);
         pool.closeInterval();
-        clock(horizon * 2, 1_800);
+        _at(horizon * 2);
         vm.expectRevert(RewardPool.NothingToDo.selector);
         pool.closeInterval();
         assertEq(pool.nextStart(), 3_500, "nothing after the end of the last owned assignment");
 
-        Interval[7] memory ivs = [
+        Interval[4] memory ivs = [
             Interval(GENESIS_ASSIGNMENT, 0, 1_000),
             Interval(GENESIS_ASSIGNMENT, 1_000, 1_300),
-            Interval(ASG_J, 1_900, 2_000),
-            Interval(ASG_J, 2_000, 2_300),
             Interval(ASG_K, 2_300, 3_000),
-            Interval(ASG_K, 3_000, 3_500),
-            Interval(bytes32(0), 0, 0)
+            Interval(ASG_K, 3_000, 3_500)
         ];
         uint256[4] memory expect;
         uint256 distributed;
-        for (uint256 i; i < 6; ++i) {
+        for (uint256 i; i < ivs.length; ++i) {
             distributed += _oracle(ivs[i], expect);
         }
         for (uint256 k; k < 4; ++k) {
@@ -309,14 +285,14 @@ contract RegistryRecordsTest is RewardsBase {
         _conserved();
     }
 
-    function test_anOwnedAckAfterNoneReattachesAtItsOffset() public {
-        clock(400, 50);
-        pushRecord(RecordKind.Ack, ackData(RES_NATIVE, H_ROUND, 300, 301));
+    function test_anOwnedAckAfterNoneReattachesAtItsTime() public {
+        _at(300);
+        pushRecord(RecordKind.Ack, ackData(RES_NATIVE, H_ROUND, 500, 501));
         applyAll();
         _advanceAll();
         reserve(RES_J, ASG_J, allExcept(3), 1);
-        clock(1_500, 100);
-        pushRecord(RecordKind.Ack, ackData(RES_J, H_ROUND, 700, 701));
+        _at(700);
+        pushRecord(RecordKind.Ack, ackData(RES_J, H_ROUND, 1_300, 1_301));
         applyAll();
         _advanceAll();
         assertEq(pool.segmentCount(), 3);
@@ -324,6 +300,7 @@ contract RegistryRecordsTest is RewardsBase {
         assertEq(pool.segmentAt(2).assignmentID, ASG_J);
         assertEq(pool.segmentAt(2).start, 700);
         // [0,300) G, NONE [300,700) skipped, [700,1000) J
+        _at(1_500);
         assertEq(_drain(), 2);
         assertEq(pool.nextStart(), 1_000);
         assertEq(pool.credits(payee(3)), uint256(0.3 ether) / 4, "identity 3 is only in G");
@@ -386,110 +363,71 @@ contract RegistryRecordsTest is RewardsBase {
         custody.claim(GENESIS_BOND, wd);
         assertEq(wd.balance, GENESIS_BOND);
 
-        // rewards: [0,100) G, [100,1000) J, [1000,2000) J, then NONE; nothing after 2000
+        // rewards by the times of the records: [0,1000) G, [1000,1400) J, then NONE; nothing after 1400
         _advanceAll();
         assertEq(pool.recordCursor(), roots.recordCount());
-        assertEq(_drain(), 3);
+        assertEq(_drain(), 2);
         vm.expectRevert(RewardPool.NothingToDo.selector);
         pool.closeInterval();
-        assertEq(pool.nextStart(), 2_000);
-        assertEq(pool.totalCredits(), 0.1 ether + 1.9 ether - _dust());
-        assertEq(
-            pool.credits(payee(3)), uint256(0.1 ether) / 4, "the retired identity earned only in G"
-        );
+        assertEq(pool.nextStart(), 1_400);
+        uint256 j = uint256(0.4 ether) / 3;
+        assertEq(pool.totalCredits(), 1 ether + 3 * j);
+        assertEq(pool.credits(payee(3)), 0.25 ether, "the retired identity earned only in G");
+        assertEq(pool.credits(payee(0)), 0.25 ether + j);
         assertConserved();
         _conserved();
     }
 
-    /// @dev The rounding dust of J's two intervals (three equal weights), which the pool keeps available.
-    function _dust() internal pure returns (uint256) {
-        return (uint256(0.9 ether) - 3 * (uint256(0.9 ether) / 3))
-            + (uint256(1 ether) - 3 * (uint256(1 ether) / 3));
-    }
-
-    // --- the tail bound: a handoff pending in VR (reviews of #88: astra HIGH, sol P1) ---------------------
+    // --- a foreign handover in progress ---------------------------------------------------------------
 
     bytes32 internal constant RES_FOREIGN = keccak256("result/foreign-pending");
 
-    function _registry() internal returns (MockOpenOutput vr) {
-        address registryAt = pool.REGISTRY();
-        vm.etch(registryAt, address(new MockOpenOutput()).code);
-        vr = MockOpenOutput(registryAt);
-    }
-
-    /// @dev [0,1000) is settled and partly claimed; then VR reserves a foreign output at 1000, commits it, and the root closes G at
-    /// H = 1900 while progress runs to 2100 before the foreign acknowledgement is projected.
-    function _pendingForeignHandoff() internal returns (MockOpenOutput vr, uint256 claimed) {
-        vr = _registry();
-        clock(1_000, 100);
-        assertEq(_drain(), 1, "[0,1000) settles while no output is open");
-        claimed = pool.credits(payee(0)) / 2;
-        vm.prank(payee(0));
-        pool.claim(claimed, payable(payee(0)));
-        vr.setOpen(RES_FOREIGN, 1_000);
-        clock(1_950, 195);
+    /// @dev The registry commits a foreign output; the root closes G long before the foreign acknowledgement is projected. G stays the
+    /// owner until the time of that acknowledgement, so everything settled in between stays right.
+    function _pendingForeignHandoff() internal {
+        _at(1_000);
+        assertEq(_drain(), 1);
+        _at(1_950);
         pushRecord(RecordKind.Closure, closureData(GENESIS_ASSIGNMENT, 1_900, "G"));
         applyAll();
         _advanceAll();
         assertTrue(asg(GENESIS_ASSIGNMENT).closed);
-        clock(2_100, 210);
-        // caught up with every imported record, yet the tail does not settle past the open output's reservation
-        assertEq(pool.recordCursor(), roots.recordCount());
-        vm.expectRevert(RewardPool.NothingToDo.selector);
-        pool.closeInterval();
-        // a claim of what was earned before is unaffected
-        vm.prank(payee(1));
-        pool.claim(0.1 ether, payable(payee(1)));
-        claimed += 0.1 ether;
+        _at(2_100);
+        assertEq(_drain(), 1, "[1000,2000) settles while the handover is pending");
     }
 
-    function _assertGEndsAt(uint64 end, uint256 claimed) internal {
+    function _assertGEndsAt(uint64 end) internal {
         assertEq(pool.segmentAt(0).end, end);
         assertTrue(pool.segmentAt(0).ended);
-        assertEq(pool.segmentAt(1).assignmentID, bytes32(0), "NONE from the foreign offset");
+        assertEq(pool.segmentAt(1).assignmentID, bytes32(0), "NONE from the foreign record");
         assertEq(pool.segmentAt(1).start, end);
-        uint256 closed = _drain();
-        assertEq(closed, 1, "[1000,end) G, then the open NONE tail");
+        assertEq(_drain(), 1, "[2000,end) G, then the open NONE tail");
         assertEq(pool.nextStart(), end);
         uint256[4] memory expect;
         uint256 distributed = _oracle(Interval(GENESIS_ASSIGNMENT, 0, 1_000), expect);
-        distributed += _oracle(Interval(GENESIS_ASSIGNMENT, 1_000, end), expect);
-        uint256 paid0 = claimed - 0.1 ether;
-        assertEq(
-            pool.credits(payee(0)), expect[0] - paid0, "earlier credit kept, less what was claimed"
-        );
-        assertEq(pool.credits(payee(1)), expect[1] - 0.1 ether);
-        assertEq(pool.credits(payee(2)), expect[2]);
-        assertEq(pool.credits(payee(3)), expect[3]);
-        assertEq(pool.totalCredits(), distributed - claimed);
+        distributed += _oracle(Interval(GENESIS_ASSIGNMENT, 1_000, 2_000), expect);
+        distributed += _oracle(Interval(GENESIS_ASSIGNMENT, 2_000, end), expect);
+        for (uint256 k; k < 4; ++k) {
+            assertEq(pool.credits(payee(k)), expect[k]);
+        }
         assertEq(pool.available(), REWARD_FUNDING - distributed, "nothing past the end was paid");
+        _at(9_000);
+        vm.expectRevert(RewardPool.NothingToDo.selector);
+        pool.closeInterval();
         _conserved();
     }
 
-    function test_aPendingForeignAckIsNotSettledPastAndEndsTheOwnerWhenItArrives() public {
-        (MockOpenOutput vr, uint256 claimed) = _pendingForeignHandoff();
-        // the acknowledgement arrives with offset 1900; VR imports its Boundary only later (a lagging VR cursor keeps the bound)
+    function test_aPendingForeignAckEndsTheOwnerAtItsTime() public {
+        _pendingForeignHandoff();
         pushRecord(RecordKind.Ack, ackData(RES_FOREIGN, 1_900, 1_900, 1_901));
-        applyAll();
-        _advanceAll();
-        assertEq(
-            pool.recordCursor(),
-            roots.recordCount(),
-            "the foreign Ack is consumed, no TimelineMismatch"
-        );
-        _assertGEndsAt(1_900, claimed);
-        // VR releases the output (Boundary imported): the NONE tail still settles nothing
         pushRecord(RecordKind.Boundary, _boundary(RES_FOREIGN, 2, false));
         applyAll();
         _advanceAll();
-        vr.setOpen(bytes32(0), 0);
-        clock(9_000, 900);
-        vm.expectRevert(RewardPool.NothingToDo.selector);
-        pool.closeInterval();
+        _assertGEndsAt(2_100);
     }
 
-    function test_aPendingForeignRecoveryAckIsNotSettledPastAndEndsTheOwnerAtJOffset() public {
-        (, uint256 claimed) = _pendingForeignHandoff();
+    function test_aPendingForeignRecoveryAckEndsTheOwnerAtItsTime() public {
+        _pendingForeignHandoff();
         pushRecord(
             RecordKind.RecoveryAck,
             abi.encode(
@@ -509,83 +447,35 @@ contract RegistryRecordsTest is RewardsBase {
         pushRecord(RecordKind.Boundary, _boundary(RES_FOREIGN, 2, true));
         applyAll();
         _advanceAll();
-        _assertGEndsAt(1_900, claimed);
+        _assertGEndsAt(2_100);
     }
 
-    function test_delayedImportsKeepTheTailBounded() public {
-        (MockOpenOutput vr,) = _pendingForeignHandoff();
-        // imported by the registry, not yet applied by custody: the pool cannot read it and the tail is NotCaughtUp
+    function test_delayedImportsStopTheTail() public {
+        _pendingForeignHandoff();
+        // ordered by the root, not yet imported by the registry
+        roots.setWaiting(2);
+        _at(3_500);
+        vm.expectRevert(RewardPool.NotCaughtUp.selector);
+        pool.closeInterval();
+        // imported by the registry, not yet applied by custody
+        roots.setWaiting(0);
         pushRecord(RecordKind.Ack, ackData(RES_FOREIGN, 1_900, 1_900, 1_901));
         vm.expectRevert(RewardPool.NotCaughtUp.selector);
         pool.closeInterval();
-        // applied by custody, not yet read by the pool: still NotCaughtUp
+        // applied by custody, not yet read by the pool
         applyAll();
         vm.expectRevert(RewardPool.NotCaughtUp.selector);
         pool.closeInterval();
-        // VR released the output before this pool read the Ack (VR imported the Boundary): the caught-up check still comes first
-        vr.setOpen(bytes32(0), 0);
+        // once the pool has read the Ack, G's end is final and settles although later records wait
         pushRecord(RecordKind.Boundary, _boundary(RES_FOREIGN, 2, false));
         applyAll();
-        vm.expectRevert(RewardPool.NotCaughtUp.selector);
-        pool.closeInterval();
-        // once the pool has read the Ack, G's end is final: [1000,1900) settles even with the Boundary still unread, and no more
         pool.advanceRecords(1);
-        assertEq(pool.segmentAt(0).end, 1_900);
-        assertEq(_drain(), 1, "[1000,1900) G only");
-        assertEq(pool.nextStart(), 1_900);
+        assertEq(pool.segmentAt(0).end, 3_500);
+        assertEq(_drain(), 2, "[2000,3000) and [3000,3500) G");
+        assertEq(pool.nextStart(), 3_500);
         pool.advanceRecords(1);
         vm.expectRevert(RewardPool.NothingToDo.selector);
         pool.closeInterval();
-    }
-
-    function test_theOpenOutputBoundAppliesToAnOwnedTailAndLiftsAtRelease() public {
-        MockOpenOutput vr = _registry();
-        // a native repair output reserved at 1500 while G owns the tail: settlement stops at the last grid point below it
-        vr.setOpen(keccak256("result/native-repair"), 1_500);
-        clock(3_200, 320);
-        assertEq(_drain(), 1, "[0,1000) only: [1000,2000) ends above the reservation");
-        vm.expectRevert(RewardPool.NothingToDo.selector);
-        pool.closeInterval();
-        // the output is released without a handoff (SessionClosed): the tail settles to the current progress again
-        pushRecord(RecordKind.OutputRejected, _rejected(keccak256("result/native-repair")));
-        pushRecord(
-            RecordKind.SessionClosed,
-            abi.encode(SessionClosedData(keccak256("result/native-repair")))
-        );
-        applyAll();
-        _advanceAll();
-        vr.setOpen(bytes32(0), 0);
-        assertEq(_drain(), 2, "[1000,2000) and [2000,3000)");
-        assertEq(pool.totalCredits(), 3 ether);
-        _conserved();
-    }
-
-    /// @dev The reviewers' timeline (astra on #88): G closes at H = 900 before the foreign Ack exists, settlement is attempted at 1000,
-    /// and the Ack at offset 900 arrives at 1100. With the foreign output open in VR since 850 nothing past 850 settles, so the Ack is
-    /// consumed and G is paid exactly [0,900).
-    function test_theReviewersTimelineNoLongerOverCredits() public {
-        MockOpenOutput vr = _registry();
-        assertEq(
-            election.openResult(),
-            bytes32(0),
-            "the other module's election is absent from this pool's ElectionPolicy"
-        );
-        vr.setOpen(RES_FOREIGN, 850);
-        clock(900, 90);
-        pushRecord(RecordKind.Closure, closureData(GENESIS_ASSIGNMENT, 900, "G"));
-        applyAll();
-        _advanceAll();
-        clock(1_000, 100);
-        vm.expectRevert(RewardPool.NothingToDo.selector);
-        pool.closeInterval();
-        assertEq(pool.totalCredits(), 0);
-        clock(1_100, 200);
-        pushRecord(RecordKind.Ack, ackData(RES_FOREIGN, 900, 900, 901));
-        applyAll();
-        _advanceAll();
-        assertEq(pool.recordCursor(), 2, "the foreign transition is consumed");
-        assertEq(_drain(), 1);
-        assertEq(pool.totalCredits(), 0.9 ether, "G is paid [0,900) and nothing beyond");
         _conserved();
     }
 }

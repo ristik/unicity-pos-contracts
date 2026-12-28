@@ -7,12 +7,12 @@ import {RegistryDriver} from "./RegistryDriver.sol";
 import {SealRegistry} from "../../src/SealRegistry.sol";
 import {ElectionPolicy, ElectionStorage} from "../../src/p85/ElectionPolicy.sol";
 import {RewardPool} from "../../src/p85/RewardPool.sol";
-import {ElectionParams, RootRecord, RecordKind, AckData} from "../../src/p85/P85Types.sol";
+import {ElectionParams, RootRecord, RecordKind} from "../../src/p85/P85Types.sol";
 
 /// @notice T8 step 3: the funded reward pool over the REAL SealRegistry and bft-core's own root records (the acknowledged history of
 /// `fixtures/xrepo-go-retirement.json`: Closure of G, Ack of J, Closure of J, then the Retirements). Each record is imported by the
 /// system call of one registry round, applied by custody verbatim, then read by the pool from the registry; the credits are
-/// compared with an independent model over the same boundaries. The pool reads the registry's progress and records exactly as
+/// compared with an independent model over the same boundaries. The pool reads the registry's time and records exactly as
 /// the live deployment does.
 contract RewardsRegistryTest is ReservationFlow {
     string internal constant GO_RETIREMENT = "/test/p85/fixtures/xrepo-go-retirement.json";
@@ -146,19 +146,19 @@ contract RewardsRegistryTest is ReservationFlow {
         for (uint256 i; i < 3; ++i) {
             _importAndApply(i);
         }
-        AckData memory ack = abi.decode(_load(1).record.data, (AckData));
+        uint64 ackTime = _load(1).record.ucTime;
         while (pool.recordCursor() < 3) {
             pool.advanceRecords(2);
         }
         assertEq(pool.segmentCount(), 2);
         assertEq(pool.segmentAt(0).assignmentID, res.predecessor);
-        assertEq(pool.segmentAt(0).end, ack.offset, "G ends where the root's Ack says");
+        assertEq(pool.segmentAt(0).end, ackTime, "G ends at the time of the root's Ack");
         assertEq(pool.segmentAt(1).assignmentID, res.assignmentID);
-        assertEq(pool.segmentAt(1).start, ack.offset);
+        assertEq(pool.segmentAt(1).start, ackTime);
 
-        // the registry moves on; the pool closes everything up to its progress
-        uint64 finalP = 103_500;
-        _block(finalP, 605_000, _none());
+        // the registry moves on; the pool closes everything up to its time
+        uint64 finalT = ackTime + 103_500;
+        _block(103_500, finalT, _none());
         uint256 closed;
         while (true) {
             try pool.closeInterval() {
@@ -170,12 +170,12 @@ contract RewardsRegistryTest is ReservationFlow {
         assertGt(closed, 100);
 
         // the model, from the boundaries alone
-        uint64 a = pool.START();
+        uint64 a = pool.segmentAt(0).start;
         while (true) {
-            uint64 end = pool.START() + ((a - pool.START()) / 1_000 + 1) * 1_000; // the pool's grid is anchored at START
-            bool second = a >= ack.offset;
-            if (!second && ack.offset < end) end = ack.offset;
-            if (end > finalP) break;
+            uint64 end = (a / 1_000 + 1) * 1_000;
+            bool second = a >= ackTime;
+            if (!second && ackTime < end) end = ackTime;
+            if (end > finalT) break;
             _split(second ? res.assignmentID : res.predecessor, 1 ether * uint256(end - a) / 1_000);
             a = end;
         }
