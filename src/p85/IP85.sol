@@ -13,7 +13,7 @@ import {
 /// @notice A policy snapshot of the governed source: immutable once written. `effective*` is the election block that activated it (0 for genesis).
 struct GovernanceSnapshot {
     Policy policy;
-    uint128 rewardRate; // operator reward, base units per 1,000 progress units
+    uint128 rewardRate; // operator reward, base units per 1,000 certified seconds
     bytes32 hash; // chained to the predecessor snapshot's hash
     uint64 effectiveProgress;
     uint64 effectiveTime;
@@ -197,6 +197,7 @@ interface IEvidence {
     function pendingHolds(uint256 lotID) external view returns (uint32);
     function doubleSigned(uint64 id) external view returns (bool);
     function excluded(uint64 id) external view returns (bool);
+    /// @notice One past the UC time at which the first proof against the identity was accepted; 0 in good standing.
     function excludedFrom(uint64 id) external view returns (uint64);
 }
 

@@ -97,10 +97,6 @@ contract MockRootRecords is IRootRecords, ISealHistory {
         return uint64(_records.length);
     }
 
-    function recordTargetCount() external view returns (uint64) {
-        return uint64(_records.length);
-    }
-
     function recordAt(uint64 index) external view returns (RootRecord memory) {
         return _records[index];
     }
@@ -109,6 +105,17 @@ contract MockRootRecords is IRootRecords, ISealHistory {
         require(p >= progress && t >= ucTime, "non-monotonic");
         progress = p;
         ucTime = t;
+    }
+
+    /// @dev Records of the source log that are not imported yet.
+    uint64 public waiting;
+
+    function setWaiting(uint64 n) external {
+        waiting = n;
+    }
+
+    function recordTargetCount() external view returns (uint64) {
+        return uint64(_records.length) + waiting;
     }
 
     function push(RecordKind kind, bytes memory data) external returns (uint64 index) {

@@ -25,7 +25,7 @@ import {
 ///
 /// Inputs (environment): P85_GENESIS_JSON (the genesis plan bft-core's `ubft pos-relayer genesis --out-contracts` writes), P85_NETWORK_WORD, P85_ROOT_NETWORK (the root consensus' numeric network N), P85_ROOT_GENESIS (its genesis identity G),
 /// P85_CHAIN_ID, P85_ROOTS (the registry that serves the root records), P85_TREASURY, P85_GOVERNANCE_AUTHORITY, P85_V_MAX, P85_L_MAX, P85_N_MAX (the caps the election
-/// price was measured at), P85_CADENCE_ROUNDS, P85_CADENCE_SECONDS, P85_OUT (a directory under ./script/genesis-out); optional P85_PROFILE (testnet or production: the
+/// price was measured at), P85_CADENCE_ROUNDS, P85_CADENCE_SECONDS, P85_GENESIS_UC_TIME (the B1 profile's genesisUcTime), P85_OUT (a directory under ./script/genesis-out); optional P85_PROFILE (testnet or production: the
 /// retirement report window and time floor, #1298); optional P85_DIST_NUM / P85_DIST_DEN: the election's weight-distance bound D <= num/den. THIS genesis script is the devnet/testnet
 /// profile, whose small committees (4 -> 5 is D = 2/5, one replacement in four D = 1/2) need 1/2 (default 1/2, range-checked 0 < num <= den); the contracts have no built-in
 /// bound, so a PRODUCTION genesis must set P85_DIST_NUM/P85_DIST_DEN explicitly (1/4 is the production policy) and never rely on the default (briefs/p85-churn-bound-note.md). The roots' installed EVM configuration must commit the same bound
@@ -131,7 +131,7 @@ contract P85Genesis is Script {
             }),
             reportWindow: reportWindow,
             settlementMargin: settlementMargin,
-            rewardRate: uint128(vm.envOr("P85_REWARD_RATE", uint256(1 ether))),
+            rewardRate: uint128(vm.envOr("P85_REWARD_RATE", uint256(2 ether))),
             governanceAuthority: vm.envAddress("P85_GOVERNANCE_AUTHORITY"),
             rewardFunding: vm.envOr("P85_REWARD_FUNDING", uint256(10_000 ether)),
             identities: ids,
@@ -142,6 +142,10 @@ contract P85Genesis is Script {
         // manifest names. Here it is a stand-in that is not part of the genesis alloc (the lane's registry is allocated by the B1 genesis).
         address roots = vm.envAddress("P85_ROOTS");
         vm.etch(roots, address(new MockRootRecords()).code);
+        // The election cadence and the rewards start at the lane's genesis UC time (the B1 profile's genesisUcTime).
+        uint256 start = vm.envUint("P85_GENESIS_UC_TIME");
+        require(start > 0 && start <= type(uint64).max, "P85 genesis: invalid genesis UC time");
+        MockRootRecords(roots).setClock(0, uint64(start));
         // The creations run as a fixed deployer account (a script contract may not rely on its own address): the first five are the three
         // modules, the engine and the reader, the sixth is the factory, so the modules can be constructed with its future address.
         address deployer = address(uint160(uint256(keccak256("p85-genesis-deployer"))));

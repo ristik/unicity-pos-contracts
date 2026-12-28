@@ -50,7 +50,7 @@ contract PosFactory {
         // The policy's timeFloor covers both.
         uint64 reportWindow;
         uint64 settlementMargin;
-        uint128 rewardRate; // the genesis operator reward rate, base units per 1,000 progress units (T8)
+        uint128 rewardRate; // the genesis operator reward rate, base units per 1,000 certified seconds (T8)
         address governanceAuthority; // the fixed development authority that may queue and cancel a policy proposal (T8)
         uint256 rewardFunding; // the initial reward pool funding, sent with the factory's value in addition to the bonds (T8)
         GenesisIdentity[] identities;
@@ -155,7 +155,7 @@ contract PosFactory {
         }
         CUSTODY.sealGenesis();
         REWARDS = new RewardPool{value: c.rewardFunding}(
-            c.roots, c.custody, c.election, address(POLICY), c.genesis.assignmentID
+            c.roots, c.custody, address(POLICY), c.genesis.assignmentID
         );
         ELECTION.initialize(h, m);
         EVIDENCE.initialize(h, m);

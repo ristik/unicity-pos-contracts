@@ -50,7 +50,7 @@ abstract contract P85Base is Test {
     MockRootRecords internal roots;
     address internal treasury = makeAddr("treasury");
     address internal governanceAuthority = makeAddr("governance-authority");
-    /// @dev 1 UCT per 1,000 progress units (design t8-p7 section 3).
+    /// @dev 1 UCT per 1,000 certified seconds.
     uint128 internal constant DEFAULT_REWARD_RATE = 1 ether;
     /// @dev The initial reward pool allocation (design t8-p7 section 3: 10,000 UCT).
     uint256 internal constant REWARD_FUNDING = 10_000 ether;

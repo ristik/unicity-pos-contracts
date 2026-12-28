@@ -12,10 +12,10 @@ import {Limits, ElectionParams, RecordKind} from "../../src/p85/P85Types.sol";
 /// interval and at most 16 members per `closeInterval` (a larger genesis committee is refused at deployment).
 ///
 /// As in `HookGasColdTest`, everything but the measured call is built in `setUp`, so the call is the first touch of every account and slot it reads.
-/// The committee is a 16-member J acknowledged at offset 100 (after which a second 16-member candidate is closed by a SessionClosed record), so
-/// `advanceRecords(2)` reads an Ack and a SessionClosed over 16-member exposures, and J's interval [100, 1000) settles 16 members.
+/// The committee is a 16-member J acknowledged at 1,000 seconds (after which a second 16-member candidate is closed by a SessionClosed record), so
+/// `advanceRecords(2)` reads an Ack and a SessionClosed over 16-member exposures, and J's interval [1000, 2000) settles 16 members.
 abstract contract RewardsGasBase is HookGasColdTest {
-    /// @dev Measured on this tree (advanceRecords(2): 199,095; closeInterval over 16 members: 766,962 cold gas) and set at more than twice that; a change that
+    /// @dev Measured on this tree (advanceRecords(2): 198,976; closeInterval over 16 members: 761,195 cold gas) and set at more than twice that; a change that
     /// makes either call several times dearer fails here. A block's gas limit is far above both.
     uint256 internal constant CEILING_ADVANCE_2 = 500_000;
     uint256 internal constant CEILING_CLOSE_16 = 1_700_000;
@@ -75,7 +75,7 @@ contract RewardsGasAdvanceTest is RewardsGasBase {
 contract RewardsGasCloseTest is RewardsGasBase {
     function _stage() internal override {
         pool.advanceRecords(2);
-        pool.closeInterval(); // the genesis committee's interval [0, 100): four members
+        pool.closeInterval(); // the genesis committee's interval [0, 1000): four members
     }
 
     function test_closeIntervalOverSixteenMembers() public {
@@ -83,8 +83,8 @@ contract RewardsGasCloseTest is RewardsGasBase {
         (uint64 a, uint64 b, uint256 budget) = pool.closeInterval();
         uint256 used = before_ - gasleft();
         emit log_named_uint("closeInterval, 16 members, cold", used);
-        assertEq(a, 100);
-        assertEq(b, 1_000);
+        assertEq(a, 1_000);
+        assertEq(b, 2_000);
         assertGt(budget, 0);
         assertLt(used, CEILING_CLOSE_16);
     }

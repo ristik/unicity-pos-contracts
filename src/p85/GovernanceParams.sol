@@ -68,7 +68,7 @@ contract GovernanceParams is IPolicySource, IGovernance {
     /// @dev The governance delay (design section 3): both must have passed. Fixed, captured at queue, never shortened for a queued proposal.
     uint64 public constant DELAY_ROUNDS = 2_000;
     uint64 public constant DELAY_SECONDS = 3_600;
-    /// @dev The immutable rate bound: at most 10 UCT per 1,000 progress units (1 UCT = 10^18 base units).
+    /// @dev The immutable rate bound: at most 10 UCT per 1,000 certified seconds (1 UCT = 10^18 base units).
     uint128 public constant MAX_REWARD_RATE = 10 ether;
 
     /// @notice The post-term report window and its settlement margin (UC seconds, deployment immutables, IPolicySource).
