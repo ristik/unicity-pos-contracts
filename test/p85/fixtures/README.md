@@ -61,3 +61,8 @@ consensus message or prove a network evidence-retention/submission service.
 `post-term-corpus-v1.json` from it (CI checks the conversion); `PostTermCorpus.t.sol` replays every submission through the real modules
 (#1297): the rebuilt seal digests, the strict-rule signature verdicts, each accept and refusal, and one case per offence label.
 The statement is the seal fields with the opaque PreviousHash; the two `statement` refusals are asserted with this verifier's lineage errors (`SuccessorUnknown`, `NotPostTerm`).
+
+# stake-values.json
+Written by hand. Rosters that are accepted or refused after the minimum bond or the voting limit has changed: a member kept below the minimum, a weight kept
+above the limit, and one that the quarter cap clips while it is above the limit. `StakeVectors.t.sol` runs them through `Limits.checkProven`.
+The root must decide the same.
