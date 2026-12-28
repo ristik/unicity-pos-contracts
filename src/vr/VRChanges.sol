@@ -35,6 +35,7 @@ library VRChanges {
     uint8 internal constant NOT_IN_COMMITTEE = 16;
     uint8 internal constant TOO_MANY_FORCE_REMOVES = 17;
     uint8 internal constant UNREADABLE_SCOPE = 18;
+    uint8 internal constant REMOVAL_PENDING = 19; // another ForceRemove of the same member
     // VR chain checks (not part of the pure reference check)
     uint8 internal constant NO_CODE = 20;
     uint8 internal constant CODE_HASH_MISMATCH = 21;
@@ -56,6 +57,7 @@ library VRChanges {
         uint64 ucTime;
         uint256 pending; // changes not Active, Cancelled or Rejected
         uint256 pendingForce; // ForceRemove changes Queued, Scheduled or Bound
+        bool removalPending; // one of them has this payload, so it names the same member
         uint64[] committee; // ids of the committee in force
         uint64 maxGas; // the generation's fixed fee-profile fields
         uint64 systemGas;
@@ -206,6 +208,7 @@ library VRChanges {
                 if (env.committee[i] == id) member = true;
             }
             if (!member) return NOT_IN_COMMITTEE;
+            if (env.removalPending) return REMOVAL_PENDING;
             if (env.pendingForce >= VRC.MAX_PENDING_FORCE) return TOO_MANY_FORCE_REMOVES;
         }
         return OK;

@@ -252,9 +252,8 @@ contract VRRecordsFacetPos is VRSharedPos {
 
     /// @dev Releases the output's bound changes exactly once (design 3.4.2): back to Scheduled at closure, Active or Rejected by the
     /// committed bitmap at Boundary. At a recovered Boundary the accepted changes take effect as well, except a ForceRemove: its only
-    /// effect is the member's absence from J, and the committee stays K. Every bound ForceRemove, also one rejected as the duplicate of
-    /// another, returns to Scheduled with its original dates, so the next election performs it. A bound SetModule is returned for the
-    /// switch instead of being activated here. Then `onResolved` to the source module unless the output is native or its source is
+    /// effect is the member's absence from J, and the committee stays K. A bound ForceRemove returns to Scheduled with its original
+    /// dates, so the next election performs it. A bound SetModule is returned for the switch instead of being activated here. Then `onResolved` to the source module unless the output is native or its source is
     /// detached.
     function _release(
         bytes32 rid,

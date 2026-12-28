@@ -7,7 +7,7 @@ import {MockModule, MockHolder} from "./VRMocks.sol";
 import {VRShared} from "../../src/vr/VRShared.sol";
 import {VRChanges} from "../../src/vr/VRChanges.sol";
 import {VRC} from "../../src/vr/VRConstants.sol";
-import {ChangeView} from "../../src/vr/VRTypes.sol";
+import {ChangeView, Member} from "../../src/vr/VRTypes.sol";
 
 /// @notice What an exact return does to the changes bound to the returned result. The committee stays K, so a ForceRemove has had no
 /// effect and goes back to Scheduled. Every other accepted change took effect with the committed result and stays Active.
@@ -129,10 +129,7 @@ contract VRReturnedRemovalTest is VRBase {
         assertEq(vr.committee().length, 4);
         // and frees that place once
         _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(4)));
-        vm.expectRevert(
-            abi.encodeWithSelector(VRShared.QueueRefused.selector, VRChanges.TOO_MANY_FORCE_REMOVES)
-        );
-        vr.queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(4)));
+        assertEq(vr.pendingChanges().length, 4);
     }
 
     function test_cancelledRemovalStaysCancelledAfterAReturn() public {
@@ -169,27 +166,55 @@ contract VRReturnedRemovalTest is VRBase {
         assertEq(abi.encode(vr.change(id)), scheduled);
     }
 
-    /// @dev The root accepts the first of two removals of one member and rejects the second as its duplicate. A return performs
-    /// neither, so both wait again.
-    function test_duplicateRemovalsBothReturn() public {
-        uint64 first = _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(5)));
-        uint64 second = _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(5)));
-        _passDelays();
-        vr.execute(first);
-        vr.execute(second);
-        bytes memory scheduled = abi.encode(vr.change(first), vr.change(second));
-        bytes32 rid = _bound(first, "returned");
-        assertEq(_changeState(second), VRC.CH_BOUND);
-        _return(rid, 2);
-        assertEq(abi.encode(vr.change(first), vr.change(second)), scheduled);
-        assertEq(vr.pendingChanges().length, 2);
+    function _refusedAsPending(uint64 member) private {
+        vm.expectRevert(
+            abi.encodeWithSelector(VRShared.QueueRefused.selector, VRChanges.REMOVAL_PENDING)
+        );
+        vr.queue(VRC.K_FORCE_REMOVE, abi.encode(member));
+    }
 
-        _acknowledge(_bound(first, "ordinary"), 2);
-        assertEq(_changeState(first), VRC.CH_ACTIVE);
-        assertEq(_changeState(second), VRC.CH_REJECTED);
-        assertEq(vr.change(second).rejectReason, VRC.V_CONFLICT);
-        assertEq(vr.pendingChanges().length, 0);
-        assertEq(vr.committee().length, 4);
+    /// @dev The root refuses a result that lists two removals of one member, so the registry never holds two of them.
+    function test_oneRemovalPerMemberCanBePending() public {
+        Member[] memory all = _members();
+        uint64 id = _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(5)));
+        _refusedAsPending(5);
+        _passDelays();
+        _refusedAsPending(5);
+        vr.execute(id);
+        _refusedAsPending(5);
+        // another member is unaffected
+        vr.cancel(_queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(4))));
+
+        bytes32 rid = _bound(id, "returned");
+        assertEq(vr.output(rid).changes.length, 1);
+        _refusedAsPending(5);
+        _return(rid, 0);
+        _refusedAsPending(5);
+
+        _acknowledge(_bound(id, "ordinary"), 0);
+        assertEq(_changeState(id), VRC.CH_ACTIVE);
+        vm.expectRevert(
+            abi.encodeWithSelector(VRShared.QueueRefused.selector, VRChanges.NOT_IN_COMMITTEE)
+        );
+        vr.queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(5)));
+
+        // the member can be removed again once it is back in the committee
+        module.setMembers(all);
+        _advance(VRC.MIN_EPOCH_GAP, 1);
+        bytes32 back = _rid("back");
+        assertEq(_moduleReserve(back, true), VRC.ELECT_RESERVED);
+        _acknowledge(back, 0);
+        assertEq(vr.committee().length, 5);
+        _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(5)));
+        _refusedAsPending(5);
+    }
+
+    function test_cancelledRemovalAllowsAnother() public {
+        vr.cancel(_queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(5))));
+        uint64 id = _queueScheduled(VRC.K_FORCE_REMOVE, abi.encode(uint64(5)));
+        _refusedAsPending(5);
+        vr.cancel(id);
+        _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(5)));
     }
 
     function test_nativeRemovalReturnsAndIsRepeated() public {
