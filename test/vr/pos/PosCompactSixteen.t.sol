@@ -7,6 +7,7 @@ import {VRC} from "../../../src/vr/VRConstants.sol";
 import {CustodyStorage} from "../../../src/p85/CustodyStorage.sol";
 import {StakeCustody} from "../../../src/p85/StakeCustody.sol";
 import {Evidence} from "../../../src/p85/Evidence.sol";
+import {RewardPool} from "../../../src/p85/RewardPool.sol";
 import {
     AssignmentSeat,
     Limits,
@@ -202,6 +203,29 @@ contract PosCompactSixteenTest is PosLimitBase {
         _settleAfterDeparture(caseID, ids);
         assertEq(evidence.pendingHolds(member.lotID), 0);
         assertConserved();
+    }
+
+    function test_rewardsGoToSeatsInGoodStanding() public {
+        AssignmentSeat memory member = custody.assignmentSeat(GENESIS_ASSIGNMENT, 0);
+        AssignmentSeat memory other = custody.assignmentSeat(GENESIS_ASSIGNMENT, 1);
+        uint256 key = rootPk(member.binding.id - 1);
+        Evidence.VoteHeader memory h = Evidence.VoteHeader(NETWORK, 1, compressed(key), 1, 10);
+        Evidence.SignedVote memory a = rootVote(h, keccak256("A"), key);
+        Evidence.SignedVote memory b = rootVote(h, keccak256("B"), key);
+        vm.prank(reporter);
+        evidence.submitSeatEvidence(h, a, b, GENESIS_ASSIGNMENT, 0, member.exposureID);
+
+        RewardPool pool = factory.REWARDS();
+        _advance(1_000, 1_000);
+        (,, uint256 budget) = pool.closeInterval();
+        uint256 total;
+        for (uint256 i; i < custody.assignmentSeatCount(GENESIS_ASSIGNMENT); ++i) {
+            total += custody.assignmentSeat(GENESIS_ASSIGNMENT, i).weight;
+        }
+        assertGt(budget, 0);
+        assertEq(pool.credits(member.binding.payee), 0);
+        assertEq(pool.credits(other.binding.payee), budget * other.weight / total);
+        assertEq(address(pool).balance, pool.accounted());
     }
 
     function test_genesisSeatKeepsTheExactHistoricalLotAndDigest() public view {
