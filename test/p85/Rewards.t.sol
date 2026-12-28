@@ -272,6 +272,7 @@ contract RewardsTest is RewardsBase {
 
     /// @dev The genesis time is not a multiple of the grid: the first interval is shorter and the grid stays at the multiples.
     function test_theTimelineStartsAtTheGenesisTimeAndTheGridAtTheMultiples() public {
+        vm.deal(address(this), 5 ether);
         _at(1_250);
         RewardPool later = new RewardPool{value: 5 ether}(
             address(roots), address(custody), address(gov), GENESIS_ASSIGNMENT
@@ -314,13 +315,11 @@ contract RewardsTest is RewardsBase {
 
     function test_zeroFundingGivesAZeroBudgetAndLaterFundingNeverReopensAnInterval() public {
         vm.deal(address(this), 10 ether);
-        // drain the pool: a funded rate over a long stretch
-        _at(1_000);
-        pool.closeInterval();
-        // a pool with nothing available: use a second pool over the same timeline
+        // a pool with nothing available over the same timeline
         RewardPool empty =
             new RewardPool(address(roots), address(custody), address(gov), GENESIS_ASSIGNMENT);
         assertEq(empty.available(), 0);
+        _at(1_000);
         (uint64 a, uint64 b, uint256 budget) = empty.closeInterval();
         assertEq(a, 0);
         assertEq(b, 1_000);

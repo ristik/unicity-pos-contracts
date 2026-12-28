@@ -71,9 +71,9 @@ contract RewardsExcludedTest is RewardsBase {
 
     function test_aLaterProofDoesNotMoveTheFirstOne() public {
         _at(900);
-        _proveRound(3, 100);
+        _proveRound(3, 1_700);
         _at(1_100);
-        _proveRound(3, 200);
+        _proveRound(3, 2_100);
         assertEq(evidence.excludedFrom(gid(3)), 901);
         assertTrue(evidence.excluded(gid(3)));
         _drain();
@@ -116,7 +116,7 @@ contract RewardsExcludedTest is RewardsBase {
     function test_aProofAgainstAMemberThatAlreadyLeftChangesNoCredit() public {
         _at(100);
         _handoff(3);
-        _at(900);
+        _at(400);
         _proveRound(3, 50);
         _at(1_000);
         _advanceAll();
@@ -129,6 +129,7 @@ contract RewardsExcludedTest is RewardsBase {
     /// @dev Several rounds in the second 1000. An interval that ends at 1000 covers earlier seconds only: it is paid whether it is closed
     /// before or after a proof accepted in that second, and the next interval is unpaid.
     function test_aProofInTheSecondAnIntervalEnds() public {
+        vm.deal(address(this), 10 ether);
         RewardPool eager = _newPool(5 ether);
         RewardPool lazy = _newPool(5 ether);
         clock(1_990, 1_000);
