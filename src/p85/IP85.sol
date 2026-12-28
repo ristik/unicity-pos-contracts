@@ -197,6 +197,7 @@ interface IEvidence {
     function pendingHolds(uint256 lotID) external view returns (uint32);
     function doubleSigned(uint64 id) external view returns (bool);
     function excluded(uint64 id) external view returns (bool);
+    function excludedFrom(uint64 id) external view returns (uint64);
 }
 
 interface IElectionPolicy {

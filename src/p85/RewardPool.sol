@@ -7,11 +7,12 @@ pragma solidity 0.8.37;
 
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
-import {IRootRecords, GovernanceSnapshot} from "./IP85.sol";
+import {IEvidence, IRootRecords, GovernanceSnapshot} from "./IP85.sol";
 import {AssignmentSeat, RecordKind, RootRecord, RecoveryAckData} from "./P85Types.sol";
 import {OutputView} from "../vr/VRTypes.sol";
 
 interface IRewardCustody {
+    function evidence() external view returns (address);
     function recordCursor() external view returns (uint64);
     function session(bytes32 resultID)
         external
@@ -130,6 +131,9 @@ interface IRewardGovernance {
 /// the owning assignment, in the exposures' canonical order, is credited floor(budget * weight / totalWeight) (the committed, quantized
 /// weight); the rounding dust returns to `available` in the same call, so no later budget depends on how work was split across calls. A
 /// committee has at most MAX_MEMBERS members (the election's nMax), so one call closes one interval and settles all of it atomically.
+/// A member with an accepted proof against it (`Evidence.excludedFrom`) earns nothing for an interval that ends after the progress of the
+/// acceptance. Its share is not split among the others: it returns to `available` like the dust. The rule compares the interval's own end
+/// with the recorded progress, so the result does not depend on when the interval is closed. Credits of earlier intervals stay claimable.
 /// Zero funding or a zero rate gives a zero budget and still advances the cursor; later funding never reopens a closed interval.
 /// A failure of any reward step reverts only that call: it never blocks an election, a recovery, a penalty or an exit.
 ///
@@ -181,6 +185,7 @@ contract RewardPool is ReentrancyGuard {
     IRewardCustody public immutable CUSTODY;
     IRewardElection public immutable ELECTION;
     IRewardGovernance public immutable GOVERNANCE;
+    IEvidence public immutable EVIDENCE;
     /// @notice The progress at which rewards start: the genesis assignment's offset.
     uint64 public immutable START;
 
@@ -211,6 +216,7 @@ contract RewardPool is ReentrancyGuard {
         CUSTODY = IRewardCustody(custody);
         ELECTION = IRewardElection(election);
         GOVERNANCE = IRewardGovernance(governance);
+        EVIDENCE = IEvidence(CUSTODY.evidence());
         (,,,, uint64 offset,, bool offsetSet,,,,,,,,,) = CUSTODY.assignments(genesisAssignmentID);
         if (!offsetSet) revert TimelineMismatch();
         // a genesis committee over the settlement bound could never be settled: refuse it at deployment, not at the first interval
@@ -372,8 +378,8 @@ contract RewardPool is ReentrancyGuard {
         budget = nominal < available ? nominal : available;
         available -= budget;
         nextStart = end;
-        uint256 distributed = budget == 0 ? 0 : _settle(s.assignmentID, budget);
-        available += budget - distributed; // the dust, in the same call
+        uint256 distributed = budget == 0 ? 0 : _settle(s.assignmentID, budget, end);
+        available += budget - distributed; // the dust and unpaid shares, in the same call
         emit IntervalClosed(segmentCursor, start, end, rate, budget, distributed);
     }
 
@@ -396,7 +402,10 @@ contract RewardPool is ReentrancyGuard {
         }
     }
 
-    function _settle(bytes32 assignmentID, uint256 budget) private returns (uint256 distributed) {
+    function _settle(bytes32 assignmentID, uint256 budget, uint64 end)
+        private
+        returns (uint256 distributed)
+    {
         uint256 count = CUSTODY.assignmentSeatCount(assignmentID);
         bytes32[] memory ids;
         bool compact = count != 0;
@@ -410,18 +419,22 @@ contract RewardPool is ReentrancyGuard {
         address[] memory payees = new address[](n);
         uint256 total;
         for (uint256 i = 0; i < n; ++i) {
+            uint64 id;
             uint64 weight;
             address payee;
             if (compact) {
                 AssignmentSeat memory m = CUSTODY.assignmentSeat(assignmentID, i);
+                id = m.binding.id;
                 weight = m.weight;
                 payee = m.binding.payee;
             } else {
-                (,,, weight,,,, payee,,) = CUSTODY.exposures(ids[i]);
+                (, id,, weight,,,, payee,,) = CUSTODY.exposures(ids[i]);
             }
+            total += weight; // every member counts here, so an unpaid share never raises another's
+            uint64 from = EVIDENCE.excludedFrom(id);
+            if (from != 0 && end >= from) continue;
             weights[i] = weight;
             payees[i] = payee;
-            total += weight;
         }
         if (total == 0) revert ZeroTotalWeight();
         for (uint256 i = 0; i < n; ++i) {

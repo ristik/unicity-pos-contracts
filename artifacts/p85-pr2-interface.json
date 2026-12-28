@@ -186,6 +186,7 @@
       "doubleSigned(uint64)": "3f61cc78",
       "election()": "4b1d3ede",
       "excluded(uint64)": "46b67646",
+      "excludedFrom(uint64)": "d316fcc5",
       "initialize(bytes32,(bytes32,uint256,address,address,address,address,address,address,address,address,uint128,uint128,(uint32,uint32,uint32,uint32),(bytes32,bytes32,uint64,uint64,uint64),(uint32,uint32,uint32,uint64,uint64,uint64,uint64,uint64),uint64,bytes32,(address,address,bytes,bytes,bytes32,bytes32,address,uint256)[],address,address))": "8bf9e339",
       "initialized()": "158ef93e",
       "manifestHash()": "337f3f32",
@@ -326,6 +327,7 @@
     "methodIdentifiers": {
       "CUSTODY()": "5bc357c6",
       "ELECTION()": "45d4fbc3",
+      "EVIDENCE()": "2398a77d",
       "GOVERNANCE()": "14627834",
       "GRID()": "bb654d16",
       "MAX_MEMBERS()": "ea0e35b1",
