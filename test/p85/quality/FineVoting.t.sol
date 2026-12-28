@@ -54,7 +54,7 @@ contract FineVotingTest is QualityBase {
             [uint128(10 ether), 105 ether, 200 ether],
             [uint128(10 ether), 140 ether, 130 ether],
             [uint128(0), 100 ether, 200 ether],
-            [uint128(10 ether), 100 ether, 210 ether] // 21 votes, with seven members as with sixteen
+            [uint128(10 ether), 100 ether, 40970 ether] // votes of 16 members would be divided
         ];
         for (uint256 i; i < refused.length; ++i) {
             Input memory x = _stakes(refused[i][0], refused[i][1], refused[i][2]);
@@ -64,8 +64,8 @@ contract FineVotingTest is QualityBase {
         uint128[2][4] memory allowed = [
             [uint128(100 ether), 100 ether],
             [uint128(100 ether), 150 ether],
-            [uint128(100 ether), 200 ether],
-            [uint128(200 ether), 200 ether]
+            [uint128(100 ether), 400 ether],
+            [uint128(100 ether), 40960 ether]
         ];
         for (uint256 i; i < allowed.length; ++i) {
             Input memory x = _stakes(10 ether, allowed[i][0], allowed[i][1]);

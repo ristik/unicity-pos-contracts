@@ -2,7 +2,7 @@
 pragma solidity 0.8.37;
 import "./QualityBase.sol";
 
-/// Every action must finish within one page of 32 trials for every permitted pair of values.
+/// Every sweep ends, with at most 32 trials and the final check in a page, for every permitted pair of values.
 contract StakeRangeTest is QualityBase {
     uint256 private r;
     uint256 private most;
@@ -32,7 +32,8 @@ contract StakeRangeTest is QualityBase {
             uint256 v = kind == 0 ? m : m + rnd(top - m + 1);
             // Some were installed under a lower minimum or a higher limit.
             if (kind == 3 && n >= 7 && rnd(4) == 0) {
-                v = rnd(2) == 0 ? 10 : l + rnd(Service.MAX_SEAT_VOTES + 1 - l);
+                uint256 above = 2 * l < Service.MAX_SEAT_VOTES ? 2 * l : Service.MAX_SEAT_VOTES;
+                v = rnd(2) == 0 ? 10 : l + rnd(above - l + 1);
             }
             x.old[i].rawWeight = x.old[i].weight = uint64(v);
             total += v;
@@ -132,35 +133,53 @@ contract StakeRangeTest is QualityBase {
         );
     }
 
-    function _range(uint256 n) private {
-        // Minimum 100 to 200 UCT, limit from there to 200 UCT, the highest permitted.
-        for (uint256 m = 10; m <= Service.MAX_SEAT_VOTES; m += 5) {
-            for (uint256 l = m; l <= Service.MAX_SEAT_VOTES; ++l) {
-                for (uint256 kind; kind < 4; ++kind) {
-                    r = uint256(keccak256(abi.encode(n, m, l, kind)));
-                    for (uint256 k; k < 2; ++k) {
-                        // A call of its own frees the memory.
-                        r = uint256(keccak256(abi.encode(r)));
-                        try this.sweep(n, k == 0 ? n : 20, m, l, kind) {}
-                        catch Error(string memory why) {
-                            emit log_named_string(
-                                string.concat(
-                                    vm.toString(n),
-                                    " seats, minimum ",
-                                    vm.toString(m),
-                                    ", limit ",
-                                    vm.toString(l),
-                                    ", kind ",
-                                    vm.toString(kind)
-                                ),
-                                why
-                            );
-                            ++refused;
-                        }
-                    }
+    function _pair(uint256 n, uint256 m, uint256 l) private {
+        for (uint256 kind; kind < 4; ++kind) {
+            r = uint256(keccak256(abi.encode(n, m, l, kind)));
+            for (uint256 k; k < 2; ++k) {
+                // A call of its own frees the memory.
+                r = uint256(keccak256(abi.encode(r)));
+                try this.sweep(n, k == 0 ? n : 20, m, l, kind) {}
+                catch Error(string memory why) {
+                    emit log_named_string(
+                        string.concat(
+                            vm.toString(n),
+                            " seats, minimum ",
+                            vm.toString(m),
+                            ", limit ",
+                            vm.toString(l),
+                            ", kind ",
+                            vm.toString(kind)
+                        ),
+                        why
+                    );
+                    ++refused;
                 }
             }
         }
+    }
+
+    /// Limits of one to four times the minimum.
+    function _near(uint256 n) private {
+        uint256[6] memory minima = [uint256(10), 20, 30, 40, 256, 1024];
+        for (uint256 i; i < 6; ++i) {
+            for (uint256 q = 4; q <= 16; ++q) {
+                _pair(n, minima[i], minima[i] * q / 4);
+            }
+        }
+        _report(n);
+    }
+
+    /// Limits far above the minimum, up to the highest.
+    function _distant(uint256 n) private {
+        for (uint256 l = 128; l <= Service.MAX_SEAT_VOTES; l *= 2) {
+            _pair(n, 10, l);
+            _pair(n, 100, l);
+        }
+        _report(n);
+    }
+
+    function _report(uint256 n) private {
         emit log_named_uint("seats", n);
         emit log_named_uint("cases", cases);
         emit log_named_uint("most trials in a page, final check included", most);
@@ -170,26 +189,35 @@ contract StakeRangeTest is QualityBase {
     }
 
     function test_seats4() public {
-        _range(4);
+        _near(4);
+        _distant(4);
     }
 
     function test_seats5() public {
-        _range(5);
+        _near(5);
+        _distant(5);
     }
 
     function test_seats7() public {
-        _range(7);
+        _near(7);
+        _distant(7);
     }
 
     function test_seats10() public {
-        _range(10);
+        _near(10);
+        _distant(10);
     }
 
     function test_seats13() public {
-        _range(13);
+        _near(13);
+        _distant(13);
     }
 
     function test_seats16() public {
-        _range(16);
+        _near(16);
+    }
+
+    function test_seats16Distant() public {
+        _distant(16);
     }
 }

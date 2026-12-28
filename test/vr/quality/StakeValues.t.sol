@@ -171,10 +171,16 @@ contract StakeChangeTest is StakeValuesBase {
 
     function test_enoughMembersMustHoldTheMinimum() public {
         // Everybody is below it.
-        assertFalse(quality.enoughHold(uint128(210 * UCT)));
-        // The exact quarter is allowed.
+        uint64 id = _queue(210, 400);
+        _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
+        vm.expectRevert(VRShared.PreconditionFailed.selector);
+        vr.execute(id);
+        assertEq(vr.change(id).state, VRC.CH_QUEUED);
+        // The exact quarter is allowed. Three of eight are not.
         assertTrue(quality.enoughHold(uint128(140 * UCT)));
-        _scheduled(140, 200);
+        vm.prank(MULTISIG);
+        vr.cancel(id);
+        _scheduled(140, 400);
     }
 
     function test_oneChangeAtATime() public {
@@ -196,11 +202,11 @@ contract StakeChangeTest is StakeValuesBase {
     function test_refusedValues() public {
         _refused(90, 200, VRChanges.STAKE_VALUES); // nine votes
         _refused(105, 200, VRChanges.STAKE_VALUES);
-        _refused(100, 195, VRChanges.STAKE_VALUES);
+        _refused(100, 205, VRChanges.STAKE_VALUES);
         _refused(140, 130, VRChanges.STAKE_VALUES);
-        _refused(100, 210, VRChanges.STAKE_VALUES); // 21 votes
+        _refused(100, 40970, VRChanges.STAKE_VALUES);
         _refused(type(uint128).max / UCT + 1, 200, VRChanges.NARROW);
-        _queue(200, 200);
+        _queue(100, 40960);
     }
 }
 

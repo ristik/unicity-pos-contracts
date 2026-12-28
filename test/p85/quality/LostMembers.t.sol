@@ -13,6 +13,25 @@ contract LostMembersTest is QualityBase {
         }
     }
 
+    /// Budget, limit and answer, then the old and the new votes of 16 members. The answers come from a check of all groups.
+    function test_sharedGroups() public view {
+        string memory raw = vm.readFile("test/p85/fixtures/lost-members.json");
+        uint256[][] memory rows = abi.decode(vm.parseJson(raw, ".groups"), (uint256[][]));
+        assertGt(rows.length, 0);
+        for (uint256 i; i < rows.length; ++i) {
+            Limits.Base memory b;
+            b.old = new Seat[](16);
+            b.fault = rows[i][0];
+            Limits.Trial memory t;
+            t.n = 16;
+            for (uint256 k; k < 16; ++k) {
+                t.prior[k] = rows[i][3 + k];
+                t.votes[k] = rows[i][19 + k];
+            }
+            assertEq(Limits.groups(b, t, 0, rows[i][1]), rows[i][2] == 1, vm.toString(i));
+        }
+    }
+
     function _check(uint256[] memory row) private pure returns (bool) {
         uint256 n = row[0];
         uint256 size = n - row[4];

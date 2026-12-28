@@ -21,9 +21,8 @@ import {
 
 /// @notice Pure policy checks on the host's authenticated, post-import snapshot.
 library Service {
-    /// @dev The rule on groups (Limits.groups) costs about 8,100 gas for each of these votes, in each of up to 33 trials of an
-    /// election with 16 seats. Twenty votes keep the most expensive election found below two thirds of the gas of the election call.
-    uint256 internal constant MAX_SEAT_VOTES = 20;
+    /// @dev Sixteen members with this many votes have 65,536, the most a committee may have. So votes are never divided.
+    uint256 internal constant MAX_SEAT_VOTES = 4096;
 
     function _gcd(uint256 a, uint256 b) private pure returns (uint256) {
         while (b != 0) (a, b) = (b, a % b);

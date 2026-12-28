@@ -161,12 +161,12 @@ contract PosGenesisTest is Test {
     /// The relations are those of a later change, whatever the largest committee of the plan is.
     function test_theHighestVotingLimitDoesNotDependOnTheCommittee() public {
         string memory out = string.concat(OUT, "-highlimit");
-        string memory over = _governed('"maxVotingStake":"210000000000000000000",', "20");
+        string memory over = _governed('"maxVotingStake":"40970000000000000000000",', "20");
         _refuse(over, out, bytes("governed stake values"));
         _refuse(vm.replace(over, '"nMax": 16', '"nMax": 8'), out, bytes("governed stake values"));
-        string memory most = _governed('"maxVotingStake":"200000000000000000000",', "20");
+        string memory most = _governed('"maxVotingStake":"40960000000000000000000",', "20");
         ElectionPolicy election = _first(vm.replace(most, '"nMax": 16', '"nMax": 8'), "-most");
-        assertEq(election.maxVotingStake(), 200 ether);
+        assertEq(election.maxVotingStake(), 40960 ether);
         assertEq(IQuality(_at(3)).qualityPolicy().maxSeats, 8);
     }
 
