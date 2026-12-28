@@ -19,7 +19,9 @@ out=$(mkdir -p "$2" && cd "$2" && pwd)
 mkdir -p script/genesis-out
 work=$(mktemp -d script/genesis-out/run.XXXXXX)
 trap 'rm -rf "$work"' EXIT
-P85_GENESIS_JSON=$(cat "$1") P85_OUT="$work" forge script script/P85Genesis.s.sol:P85Genesis -q >/dev/null
+# Compile the genesis stack independently of prior tests and full builds.
+FOUNDRY_OUT="$work/out" FOUNDRY_CACHE_PATH="$work/cache" \
+    P85_GENESIS_JSON=$(cat "$1") P85_OUT="$work" forge script script/P85Genesis.s.sol:P85Genesis -q >/dev/null
 python3 - "$work" "$out" <<'PY'
 import json, sys
 work, out = sys.argv[1], sys.argv[2]

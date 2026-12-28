@@ -120,6 +120,184 @@ contract SelectionPropertyTest is QualityBase {
         revert("unfinished sweep");
     }
 
+    function test_unmeasuredDepartureCannotUsePoorServiceAllowance() public pure {
+        Case memory c = _committee(7, 8);
+        Input memory x = c.x;
+        _weight(x, 0, 15);
+        for (uint256 i = 1; i < 8; ++i) {
+            _weight(x, i, 10);
+        }
+        Seat[] memory next = new Seat[](7);
+        for (uint256 i; i < 6; ++i) {
+            next[i] = x.old[i + 1];
+        }
+        next[6].id = 8;
+        next[6].generation = 1;
+        next[6].principal = x.q.offers[7].principal;
+        next[6].weight = next[6].rawWeight = 10;
+        uint8[] memory why = new uint8[](7);
+        Classes memory classes;
+        classes.healthy = 124;
+        classes.unmeasured = 1;
+        classes.poor = classes.poorEvm = 2;
+        why[0] = uint8(Departure.VoluntaryExit);
+        assertFalse(
+            Limits.checkProven(x.p, x.old, next, x.old, classes, Mode.Routine, why, true, 0, 0)
+        );
+        why[0] = uint8(Departure.GovernanceRemoval);
+        assertFalse(
+            Limits.checkProven(x.p, x.old, next, x.old, classes, Mode.Routine, why, true, 0, 0)
+        );
+        classes.unmeasured = 0;
+        classes.poor = classes.poorEvm = 3;
+        assertTrue(
+            Limits.checkProven(x.p, x.old, next, x.old, classes, Mode.Routine, why, true, 0, 0)
+        );
+    }
+
+    function test_rebindingCannotUsePoorServiceAllowance() public pure {
+        Case memory c = _committee(7, 7);
+        Input memory x = c.x;
+        Seat[] memory next = new Seat[](7);
+        for (uint256 i; i < 7; ++i) {
+            _weight(x, i, i < 2 ? 12 : 10);
+            next[i] = x.old[i];
+        }
+        Classes memory classes;
+        classes.healthy = 124;
+        classes.poor = classes.poorEvm = 3;
+        uint8[] memory why = new uint8[](7);
+        assertTrue(
+            Limits.checkProven(x.p, x.old, next, x.old, classes, Mode.Routine, why, true, 0, 0)
+        );
+        next[0] = abi.decode(abi.encode(x.old[0]), (Seat));
+        next[0].rootKeyHash = bytes32("new");
+        why[0] = uint8(Departure.AuthorizedRebinding);
+        assertFalse(
+            Limits.checkProven(x.p, x.old, next, x.old, classes, Mode.Routine, why, true, 0, 0)
+        );
+    }
+
+    function test_nonVotingNewcomerLeavesBeforeNextVotingMember() public view {
+        uint64[11] memory ids;
+        for (uint64 i; i < 11; ++i) {
+            ids[i] = i + 1;
+        }
+        for (uint64 round; round < 3; ++round) {
+            Case memory c = _committee(10, 11);
+            for (uint256 i; i < 11; ++i) {
+                _weight(c.x, i, 10);
+                c.x.q.offers[i].id = ids[i];
+                if (i < 10) c.x.old[i].id = ids[i];
+            }
+            c.x.e.rows[0].evmSuccesses = c.x.e.rows[1].evmSuccesses = 0;
+            if (round == 0) {
+                c.x.e.rows[2].evmSuccesses = 0;
+            } else {
+                // The newcomer missed votes and has too few EVM turns for silence.
+                c.x.e.rows[9] = QualityRow(0, 0, 1, 0, 1, 0, 0, 0, 3, 0);
+                c.x.e.collectorWeight -= 10;
+            }
+            (Decision memory d,) = _compare(c);
+            assertEq(d.classes.silent, 0);
+            assertEq(d.classes.poorVotes, round == 0 ? 0 : 512);
+            assertEq(d.departures[round == 0 ? 0 : 9], uint8(Departure.PoorService));
+            assertEq(d.primary.length, 10);
+            for (uint256 i; i < 10; ++i) {
+                ids[i] = c.x.q.offers[d.primary[i].offerIndex].id;
+            }
+            assertEq(ids[0], 2);
+            assertEq(ids[1], 3);
+            ids[10]++;
+        }
+    }
+
+    function test_reducedAwardCannotLowerTheReserve() public view {
+        string memory raw = vm.readFile("test/p85/fixtures/lost-members.json");
+        uint256[][] memory rows = abi.decode(vm.parseJson(raw, ".reducedAwards"), (uint256[][]));
+        for (uint256 i; i < rows.length; ++i) {
+            Case memory c = _committee(7, 8);
+            Seat[] memory next = new Seat[](7);
+            for (uint256 j; j < 7; ++j) {
+                _weight(c.x, j, uint64(rows[i][j]));
+                if (j != 0) next[j - 1] = c.x.old[j];
+            }
+            next[6].id = 8;
+            next[6].generation = 1;
+            next[6].principal = rows[i][7] * 1 ether;
+            next[6].weight = next[6].rawWeight = 10;
+            Classes memory classes;
+            classes.healthy = 124;
+            classes.poor = classes.poorEvm = 3;
+            uint8[] memory why = new uint8[](7);
+            why[0] = uint8(Departure.PoorService);
+            assertEq(
+                Limits.checkProven(
+                    c.x.p, c.x.old, next, c.x.old, classes, Mode.Routine, why, true, 0, 0
+                ),
+                rows[i][8] == 1
+            );
+        }
+    }
+
+    function test_sharedSingleReplacements() public view {
+        string memory raw = vm.readFile("test/p85/fixtures/lost-members.json");
+        uint256[][] memory rows = abi.decode(vm.parseJson(raw, ".replacements"), (uint256[][]));
+        for (uint256 i; i < rows.length; ++i) {
+            _replacePoorMember(rows[i]);
+        }
+    }
+
+    // Size, votes, poor members, heavy last seat, award, accepted.
+    function _replacePoorMember(uint256[] memory row) private view {
+        uint256 n = row[0];
+        uint256 poor = row[2];
+        Case memory c;
+        if (row[1] == 1) {
+            c.x = sample(n, n + 1, false);
+        } else {
+            c = _committee(n, n + 1);
+        }
+        for (uint256 i; i <= n; ++i) {
+            if (row[1] == 10) _weight(c.x, i, row[3] != 0 && i == n - 1 ? 20 : 10);
+            if (i < poor) c.x.e.rows[i].evmSuccesses = 0;
+        }
+        // Pin the proposed award, independently of the selector's search
+        // for smaller awards on a bid that does not fit.
+        Seat[] memory next = new Seat[](n);
+        for (uint256 i; i < n - 1; ++i) {
+            next[i] = c.x.old[i + 1];
+        }
+        next[n - 1].id = uint64(n + 1);
+        next[n - 1].generation = 1;
+        next[n - 1].principal = row[4] * c.x.p.bondUnit;
+        next[n - 1].weight = next[n - 1].rawWeight = uint64(row[4]);
+        Classes memory classes;
+        classes.poor = classes.poorEvm = uint16((1 << poor) - 1);
+        classes.healthy = uint16((1 << n) - 1) ^ classes.poor;
+        uint8[] memory why = new uint8[](n);
+        why[0] = uint8(Departure.PoorService);
+        assertEq(
+            Limits.checkProven(
+                c.x.p, c.x.old, next, c.x.old, classes, Mode.Routine, why, true, 0, 0
+            ),
+            row[5] == 1
+        );
+        if (row[5] == 0) return;
+        (Decision memory d,) = _compare(c);
+        assertEq(uint8(d.reason), uint8(Reason.Reserved));
+        assertEq(d.departures[0], uint8(Departure.PoorService));
+        assertEq(d.primary.length, n);
+        assertEq(d.primary[n - 1].offerIndex, n);
+        assertEq(d.primary[n - 1].weight, row[4]);
+        for (uint256 i = 1; i < n; ++i) {
+            assertEq(d.departures[i], 0);
+        }
+        c.x.e.rows[poor].evmTurns = c.x.e.rows[poor].evmSuccesses = 0;
+        (d,) = _compare(c);
+        assertEq(d.primary.length, 0);
+    }
+
     function test_keyChangeKeepsAllowance() public view {
         Case memory c = _committee(7, 7);
         uint64[7] memory weights = [uint64(14), 13, 10, 17, 11, 10, 10];
@@ -134,6 +312,22 @@ contract SelectionPropertyTest is QualityBase {
         c.x.q.offers[0].bindingRef = bytes32("new");
         (Decision memory d,) = _compare(c);
         assertEq(d.departures[0], 0);
+    }
+
+    function test_proofDistinguishesEqualExcludedMembers() public view {
+        Case memory c = _committee(7, 8);
+        for (uint256 i; i < 8; ++i) {
+            _weight(c.x, i, i < 6 ? 20 : 10);
+        }
+        c.x.q.excluded = 3;
+        c.x.e.rows[0].evmSuccesses = c.x.e.rows[1].evmSuccesses = 0;
+        // Only proof deducts the outgoing 20 votes from the group budget.
+        // Otherwise two continuing 20-vote seats exceed the new limit of 39.
+        c.proof = 2;
+        (Decision memory d,) = _compare(c);
+        assertEq(d.departures[0], 0);
+        assertEq(d.departures[1], uint8(Departure.EvidenceExclusion));
+        assertEq(d.primary[6].offerIndex, 7);
     }
 
     function test_serviceClasses() public view {

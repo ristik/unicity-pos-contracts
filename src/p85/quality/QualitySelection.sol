@@ -419,8 +419,11 @@ library QualitySelection {
         uint256 two =
             (c.poorRoot & c.poorVotes) | (c.poorRoot & c.poorEvm) | (c.poorVotes & c.poorEvm);
         uint256 three = c.poorRoot & c.poorEvm & c.poorVotes;
-        for (uint256 level = 3; level > 0 && poor != 0; --level) {
-            uint256 group = poor & (level == 3 ? three : level == 2 ? two : poor);
+        // Within each duty count, missing votes take priority. Within
+        // each group the installed order is increasing identity.
+        for (uint256 level = 5; level > 0 && poor != 0; --level) {
+            uint256 group = poor & (level == 5 ? three : level >= 3 ? two : poor);
+            if (level & 1 == 0) group &= c.poorVotes;
             poor &= ~group;
             for (uint256 i = 0; group != 0; ++i) {
                 if (group & 1 != 0 && _depart(s, i, Departure.PoorService)) {

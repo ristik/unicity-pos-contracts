@@ -73,6 +73,16 @@ contract FoundationMultisigTest is VRBase {
         assertEq(vr.change(1).state, VRC.CH_QUEUED);
     }
 
+    function test_secondRemovalOfAMemberIsRefused() public {
+        bytes memory data = abi.encodeCall(vr.queue, (VRC.K_FORCE_REMOVE, abi.encode(uint64(5))));
+        ms.execute(address(vr), data, _sigs(address(vr), data, 0, _idx(0, 2, 4)));
+        bytes[] memory s = _sigs(address(vr), data, 1, _idx(0, 2, 4));
+        vm.expectRevert(FoundationMultisig.CallFailed.selector);
+        ms.execute(address(vr), data, s);
+        assertEq(ms.nonce(), 1);
+        assertEq(vr.pendingChanges().length, 1);
+    }
+
     function test_twoSignaturesAreNotEnough() public {
         bytes memory data = abi.encodeCall(vr.cancel, (1));
         uint256[] memory two = new uint256[](2);

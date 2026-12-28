@@ -183,7 +183,9 @@ contract Evidence {
     mapping(bytes32 => Case) internal _cases;
     mapping(bytes32 => bool) public offenceSeen;
     mapping(uint256 => uint32) internal _holds;
-    mapping(uint64 => bool) internal _excluded;
+    /// @notice One past the progress at which the identity's first proof was accepted, 0 while it is in good standing. An interval that
+    /// ends later than that progress earns it nothing (RewardPool).
+    mapping(uint64 => uint64) public excludedFrom;
     mapping(bytes32 => bytes32) internal _caseAssignments;
     mapping(bytes32 => uint256) internal _caseOrdinals;
     // A post-term seal also excludes, but is not a double-signed vote.
@@ -621,7 +623,8 @@ contract Evidence {
             _holds[lotIDs[i]]++;
         }
         uint256 budget = (total * terms.penaltyBps) / 10_000;
-        _excluded[identity] = true;
+        // a later proof never moves the first one's point
+        if (excludedFrom[identity] == 0) excludedFrom[identity] = roots.progress() + 1;
         election.coverageChanged(identity);
         _cases[caseID] = Case({
             offenceID: offenceID,
@@ -784,7 +787,7 @@ contract Evidence {
     }
 
     function excluded(uint64 id) external view returns (bool) {
-        return _excluded[id];
+        return excludedFrom[id] != 0;
     }
 }
 

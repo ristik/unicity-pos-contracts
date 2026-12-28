@@ -59,7 +59,7 @@ contract VRStateMachineTest is VRBase, FastJson {
 
     function test_changeLifecycle() public {
         _load();
-        assertEq(_runOps("change.lifecycle"), 4, "change.lifecycle vector count");
+        assertEq(_runOps("change.lifecycle"), 5, "change.lifecycle vector count");
     }
 
     function test_s2aVrSteps() public {
@@ -134,7 +134,12 @@ contract VRStateMachineTest is VRBase, FastJson {
         if (_is(op, "cancel")) return _cancelStep(a, want);
         if (_is(op, "reserve")) {
             bytes32 rid = _name(_js(string.concat(a, ".result")));
-            uint8 outcome = _moduleReserve(rid, false);
+            bool ready = _jhas(string.concat(a, ".ready")) && _jbool(string.concat(a, ".ready"));
+            if (ready) {
+                // The vector payload schedules removal of member 5.
+                module.setMembers(_without(_members(), 5));
+            }
+            uint8 outcome = _moduleReserve(rid, ready);
             if (bytes(want).length == 0) assertEq(outcome, VRC.ELECT_RESERVED, _m("reserve"));
             else assertTrue(outcome != VRC.ELECT_RESERVED && _state(rid) == 0, _m(want));
             return;

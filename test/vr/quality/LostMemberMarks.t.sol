@@ -103,6 +103,20 @@ contract LostMemberMarksTest is BindingSetup {
         assertEq(_flags(2), 1);
     }
 
+    function test_rootSuccessAloneClearsSilence() public {
+        assertEq(_election(true, false), VRC.ELECT_NO_CANDIDATE);
+        assertEq(_flags(2), 1);
+        _advance(600, 1200);
+        QualityEvidence memory e = sample(gate());
+        e.rows[1] = QualityRow(0, 0, 1, 0, 1, 1, 1, 0, 3, 0);
+        e.collectorWeight -= 10;
+        assertEq(_consume(e), VRC.ELECT_NO_CANDIDATE);
+        assertEq(_flags(2), 0);
+        assertEq(_election(true, false), VRC.ELECT_NO_CANDIDATE);
+        assertTrue(_seated(2));
+        assertEq(_flags(2), 1);
+    }
+
     function test_shortSampleWithoutActivityPreservesSilence() public {
         assertEq(_election(true, false), VRC.ELECT_NO_CANDIDATE);
         _advance(600, 1200);
