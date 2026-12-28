@@ -6,6 +6,7 @@ import {VRShared} from "./VRShared.sol";
 import {VRC} from "./VRConstants.sol";
 import {VRLayout} from "./VRLayout.sol";
 import {Quality} from "./Quality.sol";
+import {Timing} from "./Pace.sol";
 import {
     Binding,
     IdentityView,
@@ -208,6 +209,16 @@ contract VRViews is VRShared {
         VRLayout.VRStorage storage $ = VRLayout.load();
         VRLayout.Fees storage f = n >= $.feesEffectiveBlock ? $.feesCurrent : $.feesPrevious;
         return FeeSet(f.baseFeeFloor, f.changeDenominator, f.feeCollector);
+    }
+
+    /// @notice The timing record in force, the change that set it (0: genesis) and the first block it applies to. Version 0: no record.
+    function parameters()
+        external
+        view
+        returns (Timing memory timing, uint32 version, uint64 changeId, uint64 firstBlock)
+    {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        return ($.timing, $.parameters.version, $.parameters.changeId, $.parameters.firstBlock);
     }
 
     function activationCount() external view returns (uint32) {

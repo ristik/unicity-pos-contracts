@@ -190,6 +190,8 @@ contract QualityGateFacet is VRShared {
         status.regular = s.spec.regular;
         status.emergencyMin = s.spec.emergencyMin;
         (status.dueProgress, status.dueTime) = Service.thresholds(s.ack, s.attempt, status.regular);
+        uint256 gap = uint256(v.watch.epochStartProgress) + VRC.MIN_EPOCH_GAP;
+        if (status.dueProgress < gap) status.dueProgress = gap;
         status.policyId = s.spec.policyId;
         status.policyDigest = Quality.digest(s.spec);
     }
@@ -210,7 +212,7 @@ contract QualityGateFacet is VRShared {
             ) return 1;
             for (uint256 i = 0; i < v.pendingIds.length; ++i) {
                 VRLayout.Change storage ch = v.changes[v.pendingIds[i]];
-                if (ch.state == VRC.CH_SCHEDULED && ch.kind != VRC.K_MODULE_ACTION) return 3;
+                if (ch.state == VRC.CH_SCHEDULED && VRC.electionWork(ch.kind)) return 3;
             }
             return 1;
         }

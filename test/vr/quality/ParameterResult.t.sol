@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: Apache-2.0
+pragma solidity 0.8.37;
+
+import {R2} from "./Round2.t.sol";
+import {VRC} from "../../../src/vr/VRConstants.sol";
+import {ChangeView, Member, OutputView} from "../../../src/vr/VRTypes.sol";
+import {Classes, Clock, QualityEvidence, Seat} from "../../../src/p85/quality/QualityTypes.sol";
+import {Assessment, QualityResult, QualityStatus} from "../../../src/vr/Quality.sol";
+
+/// @notice The registry's own result for a timing record with the governed committee, the custody and the service policy in place.
+contract ParameterResultTest is R2 {
+    constructor() {
+        genesisSize = 7;
+    }
+
+    function _record(uint64 earlyEnd) private returns (uint64) {
+        vm.prank(MULTISIG);
+        return vr.queue(
+            VRC.K_SET_PARAMETERS,
+            abi.encode(uint32(1), uint64(800), earlyEnd, uint64(10_000), uint64(18_000))
+        );
+    }
+
+    /// @dev Queued early enough, so that a test can schedule it in the block it wants.
+    function _ready(uint64 earlyEnd) private returns (uint64 id) {
+        id = _record(earlyEnd);
+        _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
+    }
+
+    function _assess(bool allPoor) private returns (uint8) {
+        QualityEvidence memory e = sample(gate());
+        for (uint256 i; allPoor && i < e.n; ++i) {
+            e.rows[i].evmTurns = e.rows[i].evmSuccesses = 0;
+        }
+        return consume(e);
+    }
+
+    /// @dev This block's election makes the result for `id`: the sitting committee, no departure and nothing but the record.
+    function _own(uint64 id) private returns (bytes32 rid) {
+        assertEq(gate().path, 1);
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
+        rid = vr.openOutput();
+        OutputView memory o = vr.output(rid);
+        assertTrue(o.native);
+        assertEq(o.state, VRC.OUT_PUBLISHED);
+        assertEq(o.changes.length, 1);
+        assertEq(o.changes[0], id);
+        Member[] memory sitting = vr.committee();
+        assertEq(o.members.length, sitting.length);
+        for (uint256 i; i < sitting.length; ++i) {
+            assertEq(o.members[i].id, sitting[i].id);
+            assertEq(o.members[i].generation, sitting[i].generation);
+            assertEq(o.members[i].weight, sitting[i].weight);
+            assertEq(o.members[i].rawWeight, sitting[i].rawWeight);
+            assertEq(o.members[i].rootKeyHash, sitting[i].rootKeyHash);
+            assertEq(o.members[i].evmKeyHash, sitting[i].evmKeyHash);
+        }
+        (bool found, QualityResult memory q) = quality.qualityOutput(rid);
+        assertTrue(found);
+        assertEq(q.authority, 2);
+        assertEq(q.mode, 1);
+        Classes memory none;
+        assertEq(abi.encode(q.classes), abi.encode(none));
+        for (uint256 i; i < q.departures.length; ++i) {
+            assertEq(q.departures[i], 0);
+        }
+    }
+
+    function _inForce(uint64 id) private view {
+        (,, uint64 current,) = vr.parameters();
+        assertEq(current, id);
+    }
+
+    function _marks() private view returns (bytes memory) {
+        (uint16 moved, uint16 excluded, uint32 marks) = quality.selectionChanges();
+        return abi.encode(moved, excluded, marks);
+    }
+
+    /// The committee's service is too poor for any change, so the ordinary election holds. The record still gets its result.
+    function test_resultOnHold() public {
+        uint64 id = _ready(400);
+        vr.execute(id);
+        assertEq(_assess(true), VRC.ELECT_NO_CANDIDATE);
+        (bool found, Assessment memory a,,,) = quality.lastAssessment();
+        assertTrue(found);
+        assertEq(a.reason, 1);
+        _is(id, VRC.CH_SCHEDULED);
+        _advance(1, 1);
+        _ackR2(_own(id));
+        _inForce(id);
+        _advance(600, 1200);
+        assertEq(_assess(true), VRC.ELECT_NO_CANDIDATE);
+    }
+
+    function test_turnAfterAnAssessmentWithoutAResult() public {
+        uint64 id = _ready(400);
+        vr.execute(id);
+        assertEq(_assess(false), VRC.ELECT_NO_CANDIDATE);
+        _advance(1, 1);
+        _ackR2(_own(id));
+        _inForce(id);
+    }
+
+    function test_resultInRepairModeAndAfterAFailedReservation() public {
+        uint64 id = _ready(400);
+        vr.execute(id);
+        QualityEvidence memory e = sample(gate());
+        vm.mockCallRevert(ADAPTER, bytes(""), bytes("fault"));
+        assertEq(consume(e), VRC.ELECT_NO_CANDIDATE);
+        assertEq(vr.health(), VRC.FAULTED);
+        _advance(1, 1);
+        bytes32 rid = _own(id);
+        assertEq(vr.health(), VRC.FAULTED);
+        vm.clearMockedCalls();
+        _ackR2(rid);
+        _inForce(id);
+        // service goes on by itself
+        _advance(600, 1200);
+        assertEq(_assess(false), VRC.ELECT_NO_CANDIDATE);
+        assertEq(vr.health(), VRC.HEALTHY);
+    }
+
+    function _is(uint64 id, uint8 state) private view {
+        assertEq(vr.change(id).state, state);
+    }
+
+    function test_neverInAnOrdinaryResult() public {
+        uint64 id = _ready(400);
+        uint64 fee = _fee();
+        vr.execute(id);
+        assertEq(_assess(false), VRC.ELECT_RESERVED);
+        bytes32 rid = vr.openOutput();
+        assertEq(_publishResult2(rid), VRC.PUB_PUBLISHED);
+        assertEq(vr.output(rid).changes.length, 1);
+        assertEq(vr.output(rid).changes[0], fee);
+        _ackR2(rid);
+        _advance(VRC.MIN_EPOCH_GAP, 1);
+        _ackR2(_own(id));
+        _inForce(id);
+    }
+
+    function test_waitingRemovalSurvivesAndClocksStay() public {
+        // the committee takes two applicants first, so there are members with marks of a recent change
+        _bids(2, 200 * UCT);
+        uint64 id = _ready(400);
+        assertEq(_assess(false), VRC.ELECT_RESERVED);
+        bytes32 rid = vr.openOutput();
+        assertEq(_publishResult2(rid), VRC.PUB_PUBLISHED);
+        vm.prank(MULTISIG);
+        uint64 removal = vr.queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(2)));
+        _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
+        _ackR2(rid);
+        _advance(VRC.MIN_EPOCH_GAP, 1);
+        vr.execute(removal);
+        vr.execute(id);
+        poor[3] = true;
+
+        bytes memory marks = _marks();
+        assertTrue(keccak256(marks) != keccak256(new bytes(96)), "no member with a mark");
+        QualityStatus memory before = quality.qualityStatus();
+        ChangeView memory waiting = vr.change(removal);
+        (,,,, Seat[] memory seats) = quality.qualityAssignment();
+        rid = _own(id);
+        _is(removal, VRC.CH_SCHEDULED);
+        _ackR2(rid);
+        _inForce(id);
+        assertEq(abi.encode(vr.change(removal)), abi.encode(waiting));
+        assertEq(_marks(), marks);
+        QualityStatus memory later = quality.qualityStatus();
+        assertEq(
+            abi.encode(later.lastAck, later.lastAttempt),
+            abi.encode(before.lastAck, before.lastAttempt)
+        );
+        (,,,, Seat[] memory carried) = quality.qualityAssignment();
+        assertEq(abi.encode(carried), abi.encode(seats));
+
+        // the ordinary election is due when it was before, and performs the removal
+        _advance(600 - VRC.MIN_EPOCH_GAP - 10, 1200);
+        _one();
+        assertFalse(_seated(2));
+        _is(removal, VRC.CH_ACTIVE);
+    }
+
+    /// The due time of the service decision keeps the gap after a parameter result, and is otherwise unmoved.
+    function test_serviceDecisionKeepsTheGap() public {
+        uint64 id = _ready(400);
+        assertEq(_assess(false), VRC.ELECT_NO_CANDIDATE);
+        uint256 due = quality.qualityStatus().dueProgress;
+        _advance(uint64(due - progress) - 1, 1200);
+        vr.execute(id);
+        bytes32 rid = _own(id);
+        uint64 origin = progress + 10;
+        _ackR2(rid);
+        assertEq(quality.qualityStatus().dueProgress, origin + VRC.MIN_EPOCH_GAP);
+        _advance(VRC.MIN_EPOCH_GAP - 1, 1);
+        assertEq(gate().path, 1);
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_NOT_DUE);
+        _advance(1, 1);
+        assertEq(gate().path, 2);
+    }
+
+    function test_returnedThenCorrected() public {
+        uint64 id = _ready(400);
+        vr.execute(id);
+        assertEq(_assess(false), VRC.ELECT_NO_CANDIDATE);
+        _advance(1, 1);
+        bytes memory marks = _marks();
+        _exactReturn(_own(id));
+        _is(id, VRC.CH_SCHEDULED);
+        _inForce(0);
+        assertEq(_marks(), marks);
+        uint64 next = _ready(300);
+        vr.execute(next);
+        _is(id, VRC.CH_REJECTED);
+        assertEq(_assess(false), VRC.ELECT_NO_CANDIDATE);
+        _advance(1, 1);
+        _ackR2(_own(next));
+        _inForce(next);
+    }
+
+    /// Exposures and gas of the call that makes the result, with cold accounts, for the largest committee.
+    function test_coldGas() public {
+        uint64 id = _ready(400);
+        vr.execute(id);
+        assertEq(_assess(false), VRC.ELECT_NO_CANDIDATE);
+        _advance(1, 1);
+        assertEq(gate().path, 1);
+        _coolAll();
+        for (uint256 i; i < 4; ++i) {
+            vm.cool(qualityFacets[i]);
+        }
+        uint256 before = gasleft();
+        assertEq(_vrElect(ORIGIN), VRC.ELECT_RESERVED);
+        emit log_named_uint("cold parameter election gas", before - gasleft());
+        _ackR2(vr.openOutput());
+        _inForce(id);
+    }
+}
+
+contract ParameterResultSixteenTest is ParameterResultTest {
+    constructor() {
+        genesisSize = 16;
+    }
+}

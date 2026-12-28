@@ -244,7 +244,8 @@ contract QualityHistoryFacet is VRShared {
             if (j == r.primary.length || r.primary[j].id != old.id) r.departures[i] = 3;
             else if (!Limits.same(old, r.primary[j])) r.departures[i] = 7;
         }
-        if (Quality.state().custody != address(0)) {
+        // A parameter result is the committee in force with no departure. It takes no service decision, so no limit judges it.
+        if (Quality.state().custody != address(0) && !_parameterResult(rid)) {
             r.departures = Quality.state().nativeReasons[rid];
             require(o.native && IQuality(address(this)).checkLimits(r));
         }

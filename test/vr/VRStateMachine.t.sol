@@ -249,20 +249,22 @@ contract VRStateMachineTest is VRBase, FastJson {
             );
         }
         if (kind == VRC.K_FORCE_REMOVE) return abi.encode(uint64(5));
+        if (kind == VRC.K_SET_PARAMETERS) return _timingPayload(800, 500, 10_000, 18_000);
         revert("no default payload");
     }
 
     function _queueStep(string memory a, string memory want) internal {
         if (_jhas(string.concat(a, ".pending"))) {
             uint256 k = _ju(string.concat(a, ".pending"));
+            uint8 full = uint8(_ju(string.concat(a, ".kind")));
             for (uint256 j = 0; j < k; ++j) {
-                _queue(VRC.K_COMMITTEE_LIMITS, _payload(VRC.K_COMMITTEE_LIMITS, 0));
+                _queue(full, _payload(full, 0));
             }
             vm.prank(governor);
             vm.expectRevert(
                 abi.encodeWithSelector(VRShared.QueueRefused.selector, VRChanges.TOO_MANY_PENDING)
             );
-            vr.queue(VRC.K_COMMITTEE_LIMITS, _payload(VRC.K_COMMITTEE_LIMITS, 0));
+            vr.queue(full, _payload(full, 0));
             assertEq(want, "TooManyPending");
             return;
         }

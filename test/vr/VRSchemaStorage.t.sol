@@ -4,6 +4,7 @@ pragma solidity 0.8.37;
 import {Test} from "forge-std/Test.sol";
 
 import {VRLayout} from "../../src/vr/VRLayout.sol";
+import {Timing} from "../../src/vr/Pace.sol";
 import {VRLiability} from "../../src/vr/VRLiability.sol";
 
 /// @notice The ValidatorRegistry schema v1 storage layout (bft-core docs/design/validator-registry/schema-v1.md section 2) as the
@@ -91,6 +92,8 @@ contract VRLayoutFixture {
             4, 3, 0, 2000, 3600, 0, keccak256(limits), r, 2100, uint32(limits.length)
         );
         $.changePayload[3] = limits;
+        $.timing = Timing(800, 500, 10_000, 18_000);
+        $.parameters = VRLayout.Parameters(1, 5, max);
         bytes memory fr = abi.encode(uint64(2));
         $.changes[max] =
             VRLayout.Change(10, 5, 1, max, max, max, keccak256(fr), r, max, uint32(fr.length));

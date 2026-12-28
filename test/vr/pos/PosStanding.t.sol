@@ -733,8 +733,8 @@ contract PosStandingCompactTest is PosStandingFixture {
         return abi.encode(r);
     }
 
-    /// @dev The deployed custody under the native repair's worst: the full 16-member committee, the pending queue full (32 Scheduled
-    /// changes: four ForceRemove candidates through all 16 trials of the search, and 28 others of which the output binds 16), and a continuity budget none of them passes (the generation's budget narrowed to maxM 1 and distance
+    /// @dev The deployed custody under the native repair's worst: the full 16-member committee, the pending queue full (32
+    /// changes: four ForceRemove candidates through all 16 trials of the search, and others of which the output binds 16), and a continuity budget none of them passes (the generation's budget narrowed to maxM 1 and distance
     /// 1/100 once the committee is full), so the native output publishes all 16 seats: StakeCustody reserves 16 lots and VR captures
     /// 16 standing offers and writes the roster, every account cold. The step's NATIVE_VR_GAS covers VR's own work around the
     /// custody's call.
@@ -762,7 +762,7 @@ contract PosStandingCompactTest is PosStandingFixture {
                 )
             );
         }
-        for (uint256 i; i < 20; ++i) {
+        for (uint256 i; i < 18; ++i) {
             ids[k++] = _queueOnly(
                 VRC.K_UPDATE_PARTITION,
                 abi.encode(
@@ -773,8 +773,15 @@ contract PosStandingCompactTest is PosStandingFixture {
                 )
             );
         }
+        for (uint64 early = 400; early > 200; early -= 100) {
+            ids[k++] = _queueOnly(
+                VRC.K_SET_PARAMETERS,
+                abi.encode(uint32(1), uint64(800), early, uint64(10_000), uint64(18_000))
+            );
+        }
         _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
-        for (uint256 i; i < k; ++i) {
+        // Only one SetParameters can be Scheduled, so the last stays Queued.
+        for (uint256 i; i + 1 < k; ++i) {
             vr.execute(ids[i]);
         }
         assertEq(vr.pendingChanges().length, VRC.MAX_PENDING_CHANGES, "the pending queue is full");

@@ -2,10 +2,9 @@
 pragma solidity 0.8.37;
 
 import {R2} from "./Round2.t.sol";
-import {RecordKind, RecoveryAckData} from "../../../src/p85/P85Types.sol";
-import {ChangeView, Member} from "../../../src/vr/VRTypes.sol";
+import {ChangeView} from "../../../src/vr/VRTypes.sol";
 import {VRC} from "../../../src/vr/VRConstants.sol";
-import {Departure, Seat} from "../../../src/p85/quality/QualityTypes.sol";
+import {Departure} from "../../../src/p85/quality/QualityTypes.sol";
 import {QualityResult} from "../../../src/vr/Quality.sol";
 
 /// @notice A scheduled removal through governed elections: the result that performs it is published, the root returns to the
@@ -36,49 +35,6 @@ contract ReturnedRemovalTest is R2 {
         (bool found, QualityResult memory r) = quality.qualityOutput(rid);
         assertTrue(found);
         assertEq(r.departures[seat], uint8(Departure.GovernanceRemoval));
-    }
-
-    function _exactReturn(bytes32 rid) private {
-        (,,,, Seat[] memory before) = quality.qualityAssignment();
-        _advance(10, 10);
-        lastH = 150 + progress;
-        pushRecord(
-            RecordKind.Closure, closureData(custody.lastAckedAssignment(), lastH, "incumbent")
-        );
-        pushRecord(
-            RecordKind.Closure, closureData(election.result(rid).assignmentID, lastH, "primary")
-        );
-        pushRecord(
-            RecordKind.RecoveryAck,
-            abi.encode(
-                RecoveryAckData(
-                    rid,
-                    keccak256(abi.encode("returned", rid)),
-                    progress + 5,
-                    progress + 6,
-                    lastH,
-                    160 + progress,
-                    161 + progress,
-                    3,
-                    3
-                )
-            )
-        );
-        _boundaryRecord(rid, true);
-        while (vr.recordCursor() != roots.recordCount()) _vrApply(1);
-        assertEq(_state(rid), VRC.OUT_RECOVERED);
-        assertEq(vr.health(), VRC.HEALTHY);
-        (, uint64 root, uint64 shard,, Seat[] memory carried) = quality.qualityAssignment();
-        assertEq(abi.encode(before), abi.encode(carried));
-        Member[] memory roster = vr.committee();
-        bytes[] memory keys = new bytes[](roster.length);
-        uint64[] memory votes = new uint64[](roster.length);
-        for (uint256 i; i < roster.length; ++i) {
-            keys[i] = vr.identity(roster[i].id).current.rootKey;
-            votes[i] = roster[i].weight;
-        }
-        roots.installEpoch(root, 1, false, 0, 1, 0, keys, votes);
-        roots.prepareQuality(ORIGIN, root, shard);
     }
 
     function test_returnedRemovalIsPerformedByTheNextElection() public {

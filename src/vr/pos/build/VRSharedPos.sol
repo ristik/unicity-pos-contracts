@@ -107,6 +107,7 @@ abstract contract VRSharedPos {
     uint8 internal constant STEP_DETACH = 6;
     uint8 internal constant STEP_GOVERNANCE = 7;
     uint8 internal constant STEP_ADOPTION = 8;
+    uint8 internal constant STEP_PARAMETERS = 9;
 
     // gasBounds indices
     uint256 internal constant G_ELECT = 0;
@@ -141,6 +142,9 @@ abstract contract VRSharedPos {
     /// (test/vr/VRHookState.t.sol standing-native-full, with and without VR_BUILD=pos), and this keeps more than 30% over it (asserted
     /// there).
     uint256 internal constant NATIVE_VR_GAS = 7_500_000;
+    /// @dev What `electParameters` needs besides `_nativeBudget`: its checks and the reserves of the contained call. With less gas left
+    /// after the ordinary election the next block has the turn, so this work can never make the election call run out of gas.
+    uint256 internal constant PARAMETERS_VR_GAS = 1_600_000;
     uint256 internal constant PUBLISH_VR_GAS = 4_000_000;
     uint256 internal constant VOID_VR_GAS = 40_000;
     /// @dev What `_callModule` requires on top of the cap before it calls (the inner call's EIP-150 headroom check).
@@ -251,7 +255,7 @@ abstract contract VRSharedPos {
         for (uint256 i = 0; i < n; ++i) {
             uint64 id = $.pendingIds[i];
             VRLayout.Change storage ch = $.changes[id];
-            if (ch.state != VRC.CH_SCHEDULED || ch.kind == VRC.K_MODULE_ACTION) continue;
+            if (ch.state != VRC.CH_SCHEDULED || !VRC.electionWork(ch.kind)) continue;
             if (ch.kind == VRC.K_FORCE_REMOVE) {
                 (bool found, uint256 pos) = _seatIndex(_frId(id));
                 if (found) fr |= uint16(1 << pos);
@@ -286,14 +290,14 @@ abstract contract VRSharedPos {
     }
 
     /// @dev Outstanding boundary work for the generic work deadline: a change Scheduled or Bound (an open output's binding does not
-    /// complete it; only its Boundary does), other than ModuleAction and ForceRemove. A ForceRemove ages on its own, feasibility-qualified
+    /// complete it; only its Boundary does), other than ModuleAction, SetParameters and ForceRemove. A ForceRemove ages on its own, feasibility-qualified
     /// clock (design 3.6.3: an infeasible removal never stalls the module), so it never feeds this one.
     function _hasBoundaryWork() internal view returns (bool) {
         VRLayout.VRStorage storage $ = VRLayout.load();
         uint256 n = $.pendingIds.length;
         for (uint256 i = 0; i < n; ++i) {
             VRLayout.Change storage ch = $.changes[$.pendingIds[i]];
-            if (ch.kind == VRC.K_MODULE_ACTION || ch.kind == VRC.K_FORCE_REMOVE) continue;
+            if (!VRC.electionWork(ch.kind) || ch.kind == VRC.K_FORCE_REMOVE) continue;
             if (ch.state == VRC.CH_SCHEDULED || ch.state == VRC.CH_BOUND) return true;
         }
         return false;
@@ -352,6 +356,18 @@ abstract contract VRSharedPos {
         if (_hasBoundaryWork()) {
             _noteWork(w.cachedProgress, IVRRecordSource(VRC.SEAL_REGISTRY).ucTime());
         }
+    }
+
+    /// @dev Native and other-module results write two cold seat arrays and a policy snapshot at publication. Service already wrote these at
+    /// reservation.
+    function _qualityWrites() internal view returns (uint256) {
+        return Quality.enabled() ? 11_000_000 : 0;
+    }
+
+    /// @dev The gas of a contained step that makes a registry-native result. Without a custody there is no call with CAP_ELECT.
+    function _nativeBudget() internal view returns (uint256) {
+        return (_standingCustody() == address(0) ? 0 : _inner(CAP_ELECT)) + NATIVE_VR_GAS
+            + _qualityWrites();
     }
 
     function _reserve(bytes32 rid, address source, bool native, uint64 attempt) internal {
@@ -543,6 +559,21 @@ abstract contract VRSharedPos {
         for (uint256 i = 0; i < total; ++i) {
             $.outputChanges[rid].push(merged[i]);
         }
+    }
+
+    /// @dev Rejects a SetParameters change that a later one replaced.
+    function _supersede(uint64 id) internal {
+        bytes32 rid = VRLayout.load().changes[id].boundTo;
+        _terminate(id, VRC.CH_REJECTED, VRC.R_SUPERSEDED);
+        emit ChangeReleased(id, rid, VRC.CH_REJECTED, VRC.R_SUPERSEDED);
+    }
+
+    /// @dev Whether `rid` is the registry's own result for a SetParameters change. It binds nothing else, and no other result binds that
+    /// kind.
+    function _parameterResult(bytes32 rid) internal view returns (bool) {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        uint64[] storage ids = $.outputChanges[rid];
+        return ids.length != 0 && $.changes[ids[0]].kind == VRC.K_SET_PARAMETERS;
     }
 
     /// @dev Moves a change to a terminal state and out of the pending set.

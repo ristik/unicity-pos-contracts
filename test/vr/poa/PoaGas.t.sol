@@ -230,7 +230,8 @@ contract PoaGasTest is PoaBase {
 
     function test_gasAttachAndGovernance() public {
         _setUpPoa(16, 1, 16, 16);
-        _admitBatch(31, false);
+        _admitBatch(16, false);
+        _admitBatch(15, false);
         uint64 id = _registerNew();
         _submit(id);
         _cool();

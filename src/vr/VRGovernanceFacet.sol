@@ -90,6 +90,7 @@ contract VRGovernanceFacet is VRShared {
             knownRootEpoch: $.status.knownRootEpoch,
             ucTime: t,
             pending: $.pending.pendingCount,
+            pendingParameters: _pendingParameters(),
             pendingForce: $.pending.pendingForce,
             removalPending: kind == VRC.K_FORCE_REMOVE && _removalPending(keccak256(payload)),
             committee: _committeeIds(),
@@ -98,6 +99,9 @@ contract VRGovernanceFacet is VRShared {
         });
         uint8 code = VRChanges.check(kind, payload, env);
         if (code != 0) revert QueueRefused(code);
+        if (kind == VRC.K_SET_PARAMETERS && $.parameters.version == 0) {
+            revert QueueRefused(VRChanges.NO_PARAMETERS);
+        }
         if (Quality.enabled() && kind == VRC.K_COMMITTEE_LIMITS && VRChanges.field(payload, 0) < 4)
         {
             revert QueueRefused(VRChanges.RANGE);
@@ -147,6 +151,14 @@ contract VRGovernanceFacet is VRShared {
         return false;
     }
 
+    function _pendingParameters() private view returns (uint256 count) {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        uint256 n = $.pendingIds.length;
+        for (uint256 i = 0; i < n; ++i) {
+            if ($.changes[$.pendingIds[i]].kind == VRC.K_SET_PARAMETERS) ++count;
+        }
+    }
+
     /// @notice Cancels a Queued or Scheduled change (governor only); never once Bound.
     function cancel(uint64 changeId) external onlyDelegated locked {
         VRLayout.VRStorage storage $ = VRLayout.load();
@@ -171,11 +183,22 @@ contract VRGovernanceFacet is VRShared {
         if (p < ch.notBeforeProgress || t < ch.notBeforeTime) {
             revert DelayNotElapsed();
         }
+        if (ch.kind == VRC.K_SET_PARAMETERS) {
+            // The latest record ever scheduled wins, whatever the order of the calls. An earlier one never comes back, also when the
+            // latest was cancelled. A bound one ends by its own verdict.
+            uint64 latest = $.pending.parameters;
+            if (changeId < latest) {
+                _supersede(changeId);
+                return;
+            }
+            if ($.changes[latest].state == VRC.CH_SCHEDULED) _supersede(latest);
+            $.pending.parameters = changeId;
+        }
         if (ch.kind != VRC.K_MODULE_ACTION) {
             ch.state = VRC.CH_SCHEDULED;
             ch.scheduledAt = p;
             if (ch.kind == VRC.K_FORCE_REMOVE) $.scheduledTime[changeId] = t;
-            else _noteWork(p, t);
+            else if (ch.kind != VRC.K_SET_PARAMETERS) _noteWork(p, t);
             emit ChangeScheduled(changeId, p);
             return; // `locked` clears the lock on this path too
         }

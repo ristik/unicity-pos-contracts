@@ -44,7 +44,7 @@ contract VRSchemaVectorsTest is Test {
     bytes32 internal constant RETIREMENT_V2_DOMAIN = keccak256(bytes(RETIREMENT_V2_TEXT));
 
     uint256 internal constant MAX_CHANGE_PAYLOAD = 16 * 1024;
-    uint8 internal constant CHANGE_KINDS = 10;
+    uint8 internal constant CHANGE_KINDS = 11;
     uint8 internal constant RECORD_KINDS = 9;
     uint8 internal constant MAX_HOLDERS = 8;
     uint8 internal constant REJ_EXPIRED = 1;
@@ -578,6 +578,11 @@ contract VRSchemaVectorsTest is Test {
             );
         }
         if (kind == 10) return abi.encode(_vU64(v, i, 0));
+        if (kind == 11) {
+            return abi.encode(
+                _vU32(v, i, 0), _vU64(v, i, 1), _vU64(v, i, 2), _vU64(v, i, 3), _vU64(v, i, 4)
+            );
+        }
         revert("unknown change kind");
     }
 
@@ -623,6 +628,11 @@ contract VRSchemaVectorsTest is Test {
             return abi.encode(a, b, c, d, e);
         }
         if (kind == 10) return abi.encode(abi.decode(p, (uint64)));
+        if (kind == 11) {
+            (uint32 a, uint64 b, uint64 c, uint64 d, uint64 e) =
+                abi.decode(p, (uint32, uint64, uint64, uint64, uint64));
+            return abi.encode(a, b, c, d, e);
+        }
         revert("unknown change kind");
     }
 
@@ -637,6 +647,7 @@ contract VRSchemaVectorsTest is Test {
         if (kind == 8) return "uint32,bytes,bytes32,bytes";
         if (kind == 9) return "bytes32,bytes32,uint64,uint64,string";
         if (kind == 10) return "uint64";
+        if (kind == 11) return "uint32,uint64,uint64,uint64,uint64";
         revert("unknown change kind");
     }
 
@@ -651,6 +662,7 @@ contract VRSchemaVectorsTest is Test {
         if (kind == 8) return "partition,shard,expectedOldPdrHash,successorPdr";
         if (kind == 9) return "ruleId,releaseDigest,rootEpoch,notBeforeUcTime,label";
         if (kind == 10) return "id";
+        if (kind == 11) return "version,rootRound,earlyEnd,blockInterval,t2";
         revert("unknown change kind");
     }
 

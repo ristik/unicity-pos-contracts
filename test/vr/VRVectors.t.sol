@@ -177,6 +177,7 @@ contract VRVectorsTest is Test {
         if (_is(e, "ScheduleTooEarly")) return VRChanges.SCHEDULE_TOO_EARLY;
         if (_is(e, "ScheduleTooSoon")) return VRChanges.SCHEDULE_TOO_SOON;
         if (_is(e, "NotInCommittee")) return VRChanges.NOT_IN_COMMITTEE;
+        if (_is(e, "Timing")) return VRChanges.TIMING;
         if (_is(e, "TooManyForceRemoves")) return VRChanges.TOO_MANY_FORCE_REMOVES;
         if (_is(e, "UnreadableScope")) return VRChanges.UNREADABLE_SCOPE;
         if (_is(e, "RemovalPending")) return VRChanges.REMOVAL_PENDING;
@@ -323,7 +324,7 @@ contract VRVectorsTest is Test {
             }
             ++n;
         }
-        assertEq(n, 20, "change.payload + change.canonicality vector count");
+        assertEq(n, 23, "change.payload + change.canonicality vector count");
     }
 
     function test_changeQueueVectors() public view {
@@ -337,6 +338,7 @@ contract VRVectorsTest is Test {
             env.knownRootEpoch = uint64(vm.parseJsonUint(json, _p(i, ".input.knownRootEpoch")));
             env.ucTime = uint64(vm.parseJsonUint(json, _p(i, ".input.ucTime")));
             env.pending = vm.parseJsonUint(json, _p(i, ".input.pending"));
+            env.pendingParameters = vm.parseJsonUint(json, _p(i, ".input.pendingParameters"));
             env.pendingForce = vm.parseJsonUint(json, _p(i, ".input.pendingForceRemove"));
             env.removalPending = vm.parseJsonBool(json, _p(i, ".input.removalPending"));
             uint256[] memory c = vm.parseJsonUintArray(json, _p(i, ".input.committee"));
@@ -354,7 +356,7 @@ contract VRVectorsTest is Test {
             assertEq(h.queueCheck(kind, p, env), want, name);
             ++n;
         }
-        assertEq(n, 24, "change.queue vector count");
+        assertEq(n, 31, "change.queue vector count");
     }
 
     // ---- change.scope, change.binding (statemachine.json) ----
@@ -417,7 +419,7 @@ contract VRVectorsTest is Test {
             assertEq(nb, wantBound.length, name);
             ++n;
         }
-        assertEq(n, 8, "change.binding vector count");
+        assertEq(n, 9, "change.binding vector count");
     }
 
     // ---- fee.validate (arithmetic.json) ----
