@@ -15,7 +15,7 @@ import {Limits, ElectionParams, RecordKind} from "../../src/p85/P85Types.sol";
 /// The committee is a 16-member J acknowledged at 1,000 seconds (after which a second 16-member candidate is closed by a SessionClosed record), so
 /// `advanceRecords(2)` reads an Ack and a SessionClosed over 16-member exposures, and J's interval [1000, 2000) settles 16 members.
 abstract contract RewardsGasBase is HookGasColdTest {
-    /// @dev Measured on this tree (advanceRecords(2): 199,095; closeInterval over 16 members: 766,962 cold gas) and set at more than twice that; a change that
+    /// @dev Measured on this tree (advanceRecords(2): 198,976; closeInterval over 16 members: 761,195 cold gas) and set at more than twice that; a change that
     /// makes either call several times dearer fails here. A block's gas limit is far above both.
     uint256 internal constant CEILING_ADVANCE_2 = 500_000;
     uint256 internal constant CEILING_CLOSE_16 = 1_700_000;
