@@ -65,8 +65,7 @@ jobs:
           python3 script/quality-vectors.py "$RUNNER_TEMP/bft-core" --check   # the converted validator quality vectors, too
           python3 "$RUNNER_TEMP/bft-core/xrepo/check.py" --bft-core "$RUNNER_TEMP/bft-core" --contracts .
 
-  # The full build and the committed artifacts. The SealRegistry step runs first: it builds everything from scratch (--force),
-  # and the two steps after it reuse that build.
+  # The genesis scripts compile separately. The SealRegistry step builds everything from scratch (--force).
   artifacts:
     runs-on: ubuntu-latest
     steps:
@@ -77,12 +76,34 @@ jobs:
         with:
           # Pinned: the registry's runtime bytecode and code hash are protocol surface.
           version: v1.8.1
+      - name: Build genesis from a clean checkout
+        run: |
+          # Use the same plan as PosGenesisTest.
+          jq '.limits |= (.nMax = 5 | .vMax = 8 | .rMax = 4) |
+              .pos = {bondUnit: "1000000000000000000", treasury: "0x00000000000000000000000000000000000000ee",
+                      rootNetwork: 3, rootGenesis: ("0x" + "11" * 32), assignmentId: ("0x" + "22" * 32),
+                      rewardFunding: "1000000000000000000000", rewardRate: "1000000000000000000",
+                      genesisUcTime: 1797900000, cadenceRounds: 600, cadenceSeconds: 1200}' \
+            test/vr/fixtures/vr-genesis-input.json > "$RUNNER_TEMP/pos-input.json"
+          bash script/vr-pos-genesis.sh "$RUNNER_TEMP/pos-input.json" "$RUNNER_TEMP/pos-clean"
+          bash script/vr-genesis.sh test/vr/fixtures/vr-genesis-input.json "$RUNNER_TEMP/poa-clean"
       - name: SealRegistry artifact is current
         run: |
           bash script/seal-registry-artifact.sh
           git diff --exit-code artifacts/
       - name: forge build
         run: forge build --sizes
+      - name: Compare genesis after the full build
+        env:
+          FOUNDRY_OUT: out
+          FOUNDRY_CACHE_PATH: cache
+        run: |
+          bash script/vr-pos-genesis.sh "$RUNNER_TEMP/pos-input.json" "$RUNNER_TEMP/pos-full"
+          bash script/vr-genesis.sh test/vr/fixtures/vr-genesis-input.json "$RUNNER_TEMP/poa-full"
+          for mode in pos poa; do
+            cmp "$RUNNER_TEMP/$mode-clean/alloc.json" "$RUNNER_TEMP/$mode-full/alloc.json"
+            cmp "$RUNNER_TEMP/$mode-clean/deployment.json" "$RUNNER_TEMP/$mode-full/deployment.json"
+          done
       - name: P85 interface manifest is current
         run: |
           bash script/p85-interface-manifest.sh

@@ -13,7 +13,9 @@ out=$(mkdir -p "$2" && cd "$2" && pwd)
 mkdir -p script/genesis-out
 work=$(mktemp -d script/genesis-out/vr.XXXXXX)
 trap 'rm -rf "$work"' EXIT
-VR_GENESIS_JSON=$(cat "$1") VR_OUT="$work" forge script script/VRGenesis.s.sol:VRGenesis -q >/dev/null
+# The script reads deployed code from Forge artifacts. Keep them private to this run.
+FOUNDRY_OUT="$work/out" FOUNDRY_CACHE_PATH="$work/cache" \
+    VR_GENESIS_JSON=$(cat "$1") VR_OUT="$work" forge script script/VRGenesis.s.sol:VRGenesis -q >/dev/null
 python3 - "$work" "$out" <<'PY'
 import json, sys
 work, out = sys.argv[1], sys.argv[2]

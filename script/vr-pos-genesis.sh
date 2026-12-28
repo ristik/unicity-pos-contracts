@@ -14,7 +14,9 @@ out=$(mkdir -p "$2" && cd "$2" && pwd)
 mkdir -p script/genesis-out
 work=$(mktemp -d script/genesis-out/vrpos.XXXXXX)
 trap 'rm -rf "$work"' EXIT
-VR_GENESIS_JSON=$(cat "$1") VR_OUT="$work" forge script script/VRPosGenesis.s.sol:VRPosGenesis -q >/dev/null
+# A full build can compile different runtime bytes. Use only this script's compilation.
+FOUNDRY_OUT="$work/out" FOUNDRY_CACHE_PATH="$work/cache" \
+    VR_GENESIS_JSON=$(cat "$1") VR_OUT="$work" forge script script/VRPosGenesis.s.sol:VRPosGenesis -q >/dev/null
 python3 - "$work" "$out" <<'PY'
 import json, sys
 work, out = sys.argv[1], sys.argv[2]
