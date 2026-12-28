@@ -133,6 +133,7 @@ library VRLayout {
         uint8 pendingSchedules; // ScheduleActivation changes not yet terminal
         uint64 parameters; // greatest id of a SetParameters change ever scheduled: the only one that can be bound
         uint64 parametersRetry; // progress before which a failed parameter result is not tried again
+        bool parametersFirst; // the ordinary election left too little gas for the record: it goes first in the next block
     }
 
     /// @dev Where the timing record in force comes from (V+63).

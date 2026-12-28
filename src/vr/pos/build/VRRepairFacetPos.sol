@@ -50,31 +50,37 @@ contract VRRepairFacetPos is VRSharedPos {
     }
 
     /// @notice Makes the result for a scheduled SetParameters change, if it is its turn (VR's `elect`, under its lock, after an ordinary
-    /// election that made no result). A failure changes nothing but the time of the next try: the ordinary outcome stands.
-    function electParameters(bytes32 origin, uint64 p) external onlyDelegated returns (bool) {
+    /// election that made no result, or before it if the last one left too little gas). A failure changes nothing but the time of the
+    /// next try: the ordinary outcome stands. Returns Reserved, NoCandidate after a failure, or NotDue without a try.
+    function electParameters(bytes32 origin) external onlyDelegated returns (uint8) {
         VRLayout.VRStorage storage $ = VRLayout.load();
         uint64 id = $.pending.parameters;
+        uint64 p = $.watch.cachedProgress;
+        if ($.pending.parametersFirst) $.pending.parametersFirst = false;
         if (
             $.changes[id].state != VRC.CH_SCHEDULED || $.openOutput != 0 || $.pendingPair != 0
                 || $.status.health == VRC.INCONSISTENT || p < $.pending.parametersRetry
                 || uint256(p) < uint256($.watch.epochStartProgress) + VRC.MIN_EPOCH_GAP
                 || $.status.recordCursor != IVRRecordSource(VRC.SEAL_REGISTRY).recordCount()
-        ) return false;
+        ) return VRC.ELECT_NOT_DUE;
+        if (gasleft() < _nativeBudget() + PARAMETERS_VR_GAS) {
+            $.pending.parametersFirst = true;
+            return VRC.ELECT_NOT_DUE;
+        }
         if (Quality.enabled()) {
             QualityStatus memory status = IQuality(address(this)).qualityStatus();
-            if (!status.caughtUp || !status.acknowledged) return false;
+            if (!status.caughtUp || !status.acknowledged) return VRC.ELECT_NOT_DUE;
         }
         if (Pace.checkStep($.timing, VRChanges.timing($.changePayload[id])) != Pace.HOLDS) {
             _terminate(id, VRC.CH_REJECTED, VRC.R_STEP);
             emit ChangeReleased(id, 0, VRC.CH_REJECTED, VRC.R_STEP);
-            return false;
+            return VRC.ELECT_NOT_DUE;
         }
-        (bool ok, bool short) = _contained(
+        (bool ok,) = _contained(
             STEP_PARAMETERS, _nativeBudget(), abi.encodeCall(IVRSteps.stepParameters, (origin))
         );
-        // Without enough gas in this call the next block has another turn.
-        if (!ok && !short) $.pending.parametersRetry = p + VRC.MIN_EPOCH_GAP;
-        return ok;
+        if (!ok) $.pending.parametersRetry = p + VRC.MIN_EPOCH_GAP;
+        return ok ? VRC.ELECT_RESERVED : VRC.ELECT_NO_CANDIDATE;
     }
 
     /// @notice The contained step of `electParameters`: the committee in force with its weights and bindings, and only this change.

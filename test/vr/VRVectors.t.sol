@@ -178,6 +178,7 @@ contract VRVectorsTest is Test {
         if (_is(e, "ScheduleTooSoon")) return VRChanges.SCHEDULE_TOO_SOON;
         if (_is(e, "NotInCommittee")) return VRChanges.NOT_IN_COMMITTEE;
         if (_is(e, "Timing")) return VRChanges.TIMING;
+        if (_is(e, "NoParameters")) return VRChanges.NO_PARAMETERS;
         if (_is(e, "TooManyForceRemoves")) return VRChanges.TOO_MANY_FORCE_REMOVES;
         if (_is(e, "UnreadableScope")) return VRChanges.UNREADABLE_SCOPE;
         if (_is(e, "RemovalPending")) return VRChanges.REMOVAL_PENDING;
@@ -339,6 +340,8 @@ contract VRVectorsTest is Test {
             env.ucTime = uint64(vm.parseJsonUint(json, _p(i, ".input.ucTime")));
             env.pending = vm.parseJsonUint(json, _p(i, ".input.pending"));
             env.pendingParameters = vm.parseJsonUint(json, _p(i, ".input.pendingParameters"));
+            env.parametersVersion =
+                uint32(vm.parseJsonUint(json, _p(i, ".input.parametersVersion")));
             env.pendingForce = vm.parseJsonUint(json, _p(i, ".input.pendingForceRemove"));
             env.removalPending = vm.parseJsonBool(json, _p(i, ".input.removalPending"));
             uint256[] memory c = vm.parseJsonUintArray(json, _p(i, ".input.committee"));
@@ -356,7 +359,7 @@ contract VRVectorsTest is Test {
             assertEq(h.queueCheck(kind, p, env), want, name);
             ++n;
         }
-        assertEq(n, 31, "change.queue vector count");
+        assertEq(n, 32, "change.queue vector count");
     }
 
     // ---- change.scope, change.binding (statemachine.json) ----

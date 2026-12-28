@@ -432,6 +432,29 @@ contract PoaElectionTest is PoaBase {
         assertEq(vr.health(), VRC.HEALTHY);
     }
 
+    /// A result of the registry for a record completes the exit of an applicant, as the Boundary of every result does. An applicant has
+    /// no seat and no vote, so nothing else changes, and the module still makes the boundary that the action owes.
+    function test_removeApplicantWhileARecordIsAcknowledged() public {
+        _setUpPoa(5, 1, 5, 16);
+        uint64 id = _registerNew();
+        _submit(id);
+        _queueScheduled(VRC.K_SET_PARAMETERS, _timingPayload(800, 400, 10_000, 18_000));
+        (uint8 out, bytes32 rid) = _electPoa();
+        assertEq(out, VRC.ELECT_RESERVED);
+        assertTrue(vr.output(rid).native);
+        _action(A_REMOVE, id);
+        assertEq(_st(id), REMOVING);
+        bytes memory committee = abi.encode(_committeeIds());
+        _acknowledge(rid, 1);
+        assertEq(_st(id), EXITED);
+        assertEq(abi.encode(_committeeIds()), committee);
+        assertEq(abi.encode(poa.members()), committee);
+        (out, rid) = _electPoa();
+        assertEq(out, VRC.ELECT_RESERVED, "the boundary the action owes");
+        assertFalse(vr.output(rid).native);
+        assertTrue(_eqIds(_outputIds(rid), _seq(1, 5)));
+    }
+
     function test_removeJoining() public {
         _setUpPoa(7, 1, 9, 16);
         uint64 a = _admitNew();

@@ -13,6 +13,11 @@ contract ParameterResultTest is R2 {
         genesisSize = 7;
     }
 
+    /// @dev Member 3 holds more than its vote needs, so a loss leaves enough.
+    function _initialBond(uint256 i) internal pure override returns (uint256) {
+        return i == 2 ? 150 * UCT : 100 * UCT;
+    }
+
     function _record(uint64 earlyEnd) private returns (uint64) {
         vm.prank(MULTISIG);
         return vr.queue(
@@ -179,6 +184,36 @@ contract ParameterResultTest is R2 {
         _one();
         assertFalse(_seated(2));
         _is(removal, VRC.CH_ACTIVE);
+    }
+
+    /// Part of a member's stake is gone, another one is excluded and a third wants to leave. The result keeps them all with their
+    /// votes; the next service decision treats them as without it.
+    function test_lossExclusionAndExitWaitForTheServiceDecision() public {
+        uint64 id = _ready(400);
+        assertEq(_assess(false), VRC.ELECT_NO_CANDIDATE);
+        _bids(2, 100 * UCT);
+        bytes32 slot = bytes32(uint256(keccak256(abi.encode(lotOf(3), uint256(27)))) + 1);
+        uint256 lot = uint256(vm.load(address(custody), slot));
+        uint256 full = custody.assignmentPrincipal(custody.lastAckedAssignment(), 3);
+        vm.store(address(custody), slot, bytes32(lot - 25 * UCT));
+        _exclude(1);
+        vm.prank(vm.addr(ownerPk(1)));
+        custody.requestRetirement(2);
+        _advance(10, 10);
+        vr.execute(id);
+        bytes32 rid = _own(id);
+        (, QualityResult memory q) = quality.qualityOutput(rid);
+        assertEq(q.excluded & 1, 1);
+        assertEq(q.primary[2].principal, full - 25 * UCT);
+        _ackR2(rid);
+        _inForce(id);
+        assertTrue(_seated(1) && _seated(2) && _seated(3));
+        assertEq(vr.health(), VRC.HEALTHY);
+
+        _one();
+        assertFalse(_seated(1), "the exclusion goes first");
+        assertTrue(_until(2, 3), "then the exit");
+        assertEq(vr.health(), VRC.HEALTHY);
     }
 
     /// The due time of the service decision keeps the gap after a parameter result, and is otherwise unmoved.

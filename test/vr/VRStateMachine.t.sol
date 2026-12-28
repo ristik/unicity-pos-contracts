@@ -62,6 +62,11 @@ contract VRStateMachineTest is VRBase, FastJson {
         assertEq(_runOps("change.lifecycle"), 5, "change.lifecycle vector count");
     }
 
+    function test_parameters() public {
+        _load();
+        assertEq(_runOps("change.parameters"), 6, "change.parameters vector count");
+    }
+
     function test_s2aVrSteps() public {
         _load();
         uint256 n = _runOps("s2a.lapse") + _runOps("s2a.rejectFirst") + _runOps("s2a.prepareFirst")
@@ -108,8 +113,16 @@ contract VRStateMachineTest is VRBase, FastJson {
             if (_is(actor, "root")) continue; // root-only steps; their records arrive through a later VR step
             string memory op = _js(string.concat(sp, ".op"));
             uint256 resolvedBefore = _resolvedCalls();
+            uint128 clock = _electionClock();
             vm.recordLogs();
             _step(sp, op);
+            if (_jhas(string.concat(sp, ".args.clockMoved"))) {
+                assertEq(
+                    _electionClock() != clock,
+                    _jbool(string.concat(sp, ".args.clockMoved")),
+                    _m(string.concat(op, ": the clock of the ordinary election"))
+                );
+            }
             Vm.Log[] memory logs = vm.getRecordedLogs();
             _checkEffects(sp, op, logs, resolvedBefore);
             _checkState(sp, op);
@@ -145,6 +158,10 @@ contract VRStateMachineTest is VRBase, FastJson {
             return;
         }
         if (_is(op, "reserveNative")) return _reserveNative(a, want);
+        if (_is(op, "reserveParameters")) {
+            _setHealth(uint8(_ju(string.concat(a, ".health"))));
+            return _reserveOwn(a, want, _js(string.concat(a, ".result")));
+        }
         if (_is(op, "publish") && _jhas(string.concat(a, ".result"))) {
             bytes32 rid = _name(_js(string.concat(a, ".result")));
             uint8 st = vr.publish(rid);
@@ -249,6 +266,9 @@ contract VRStateMachineTest is VRBase, FastJson {
             );
         }
         if (kind == VRC.K_FORCE_REMOVE) return abi.encode(uint64(5));
+        if (kind == VRC.K_FEE_PARAMS) {
+            return abi.encode(uint64(2_000_000), uint64(8), address(0xFEE));
+        }
         if (kind == VRC.K_SET_PARAMETERS) return _timingPayload(800, 500, 10_000, 18_000);
         revert("no default payload");
     }
@@ -334,6 +354,11 @@ contract VRStateMachineTest is VRBase, FastJson {
 
     function _reserveNative(string memory a, string memory want) internal {
         _setHealth(VRC.FAULTED);
+        _reserveOwn(a, want, "N");
+    }
+
+    /// @dev The election call makes a registry-native result, named `name`, or none.
+    function _reserveOwn(string memory a, string memory want, string memory name) internal {
         if (_jhas(string.concat(a, ".sinceEpochStart"))) {
             _setEpochStart(progress - uint64(_ju(string.concat(a, ".sinceEpochStart"))));
         }
@@ -341,12 +366,18 @@ contract VRStateMachineTest is VRBase, FastJson {
         if (bytes(want).length == 0) {
             assertEq(outcome, VRC.ELECT_RESERVED, _m("reserveNative"));
             bytes32 n = vr.openOutput();
-            nameOf[n] = "N";
-            ridOf[keccak256("N")] = n;
-            names.push("N");
+            nameOf[n] = name;
+            ridOf[keccak256(bytes(name))] = n;
+            names.push(name);
         } else {
             assertTrue(outcome != VRC.ELECT_RESERVED, _m(want));
         }
+    }
+
+    /// @dev The progress and time that the last acknowledgement and the last attempt of the ordinary election move, without the start of
+    /// the outstanding work in the same word.
+    function _electionClock() internal view returns (uint128) {
+        return uint128(uint256(vm.load(VR_ADDR, bytes32(uint256(VRC.NAMESPACE) + 27))));
     }
 
     function _setHealth(uint8 h) internal {
@@ -375,7 +406,8 @@ contract VRStateMachineTest is VRBase, FastJson {
             if (_jhas(string.concat(a, ".rejectedBitmap"))) {
                 bitmap = uint16(_ju(string.concat(a, ".rejectedBitmap")));
             }
-            bool recovered = false;
+            bool recovered =
+                _jhas(string.concat(a, ".recovered")) && _jbool(string.concat(a, ".recovered"));
             for (uint256 k = 0; k < kinds.length; ++k) {
                 uint8 kind = uint8(kinds[k]);
                 if (kind == VRC.REC_ACK) {
@@ -507,6 +539,8 @@ contract VRStateMachineTest is VRBase, FastJson {
         if (r == 19) return "ActionFailed";
         if (r == 20) return "NotActive";
         if (r == 21) return "HolderCeiling";
+        if (r == 22) return "Superseded";
+        if (r == 23) return "Step";
         return vm.toString(r);
     }
 

@@ -60,6 +60,7 @@ library VRChanges {
         uint64 ucTime;
         uint256 pending; // changes not Active, Cancelled or Rejected
         uint256 pendingParameters; // SetParameters among them
+        uint32 parametersVersion; // of the record in force, 0 when the genesis has none
         uint256 pendingForce; // ForceRemove changes Queued, Scheduled or Bound
         bool removalPending; // one of them has this payload, so it names the same member
         uint64[] committee; // ids of the committee in force
@@ -239,6 +240,7 @@ library VRChanges {
             if (field(payload, 0) != VRC.PARAMETERS_VERSION || Pace.check(timing(payload)) != 0) {
                 return TIMING;
             }
+            if (env.parametersVersion == 0) return NO_PARAMETERS;
         }
         return OK;
     }

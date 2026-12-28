@@ -139,9 +139,11 @@ abstract contract VRShared {
     /// (test/vr/VRHookState.t.sol standing-native-full, with and without VR_BUILD=pos), and this keeps more than 30% over it (asserted
     /// there).
     uint256 internal constant NATIVE_VR_GAS = 7_500_000;
-    /// @dev What `electParameters` needs besides `_nativeBudget`: its checks and the reserves of the contained call. With less gas left
-    /// after the ordinary election the next block has the turn, so this work can never make the election call run out of gas.
+    /// @dev What `electParameters` needs besides `_nativeBudget`: its checks and the reserves of the contained call.
     uint256 internal constant PARAMETERS_VR_GAS = 1_600_000;
+    /// @dev Enough for `electParameters` to see that there is no turn or too little gas. Below it the call is left out, so this work can
+    /// never make the election call run out of gas.
+    uint256 internal constant PARAMETERS_CHECK_GAS = 50_000;
     uint256 internal constant PUBLISH_VR_GAS = 4_000_000;
     uint256 internal constant VOID_VR_GAS = 40_000;
     /// @dev What `_callModule` requires on top of the cap before it calls (the inner call's EIP-150 headroom check).

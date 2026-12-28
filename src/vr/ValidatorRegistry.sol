@@ -439,22 +439,26 @@ contract ValidatorRegistry is VRShared {
         _readyOutput(rid, VRLayout.load().activeModule, true);
     }
 
-    /// @dev The ordinary election goes first. A record of timing values that waits for its result has the block if that made none.
+    /// @dev The ordinary election goes first. A record of timing values that waits for its result has the block if that made none. An
+    /// election that leaves too little gas for it every time only does so in every second block (`parametersFirst`).
     function elect(bytes32 origin) external onlySystem locked returns (uint8 outcome) {
         outcome = _elect(origin);
         if (
             outcome != VRC.ELECT_RESERVED && VRLayout.load().pending.parameters != 0
-                && gasleft() > _nativeBudget() + PARAMETERS_VR_GAS
-        ) {
-            bytes memory made = _delegate(
+                && gasleft() > PARAMETERS_CHECK_GAS
+                && _electParameters(origin) == VRC.ELECT_RESERVED
+        ) outcome = VRC.ELECT_RESERVED;
+    }
+
+    function _electParameters(bytes32 origin) private returns (uint8) {
+        return abi.decode(
+            _delegate(
                 REPAIR_FACET,
                 REPAIR_FACET_HASH,
-                abi.encodeCall(
-                    VRRepairFacet.electParameters, (origin, VRLayout.load().watch.cachedProgress)
-                )
-            );
-            if (abi.decode(made, (bool))) outcome = VRC.ELECT_RESERVED;
-        }
+                abi.encodeCall(VRRepairFacet.electParameters, (origin))
+            ),
+            (uint8)
+        );
     }
 
     function _elect(bytes32 origin) private returns (uint8 outcome) {
@@ -467,6 +471,11 @@ contract ValidatorRegistry is VRShared {
             if (path < 2) return path;
         } else {
             $.watch.cachedProgress = p;
+            if ($.pending.parametersFirst) {
+                outcome = _electParameters(origin);
+                // Also after a failure the block is over: its gas may be missing for the ordinary election.
+                if (outcome != VRC.ELECT_NOT_DUE) return outcome;
+            }
             if ($.status.health == VRC.INCONSISTENT) return VRC.ELECT_DISABLED;
             if ($.status.recordCursor != seal.recordCount()) return VRC.ELECT_DISABLED;
             _delegate(REPAIR_FACET, REPAIR_FACET_HASH, abi.encodeCall(VRRepairFacet.watch, (p)));

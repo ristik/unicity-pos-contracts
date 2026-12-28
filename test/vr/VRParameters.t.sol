@@ -25,6 +25,38 @@ contract VRParametersGasTest is VRBase {
         emit log_named_uint("cold parameter election gas, 16 members", g - gasleft());
         assertEq(vr.change(id).boundTo, vr.openOutput());
     }
+
+    /// A healthy module searches in every block and finds nothing. The record has every second block, the search the others.
+    function test_recordAndSearchTakeTurns() public {
+        uint64 id = _queueScheduled(VRC.K_SET_PARAMETERS, _timingPayload(800, 400, 10_000, 18_000));
+        module.setMode(1, 7); // elect burns its allowance, then answers
+        module.setElect(VRC.ELECT_NO_CANDIDATE, false, 0);
+        assertEq(_funded(), VRC.ELECT_NO_CANDIDATE);
+        assertEq(vr.change(id).state, VRC.CH_SCHEDULED);
+        assertEq(_funded(), VRC.ELECT_RESERVED);
+        assertEq(vr.health(), VRC.HEALTHY);
+        assertEq(vr.change(id).boundTo, vr.openOutput());
+        // the root returns: the search has the first block after the gap again
+        bytes32 rid = vr.openOutput();
+        _recRecoveryAck(rid);
+        _recBoundary(rid, _nextEpoch(), true, 0);
+        _applyAll();
+        _advance(VRC.MIN_EPOCH_GAP, 1);
+        assertEq(_funded(), VRC.ELECT_NO_CANDIDATE);
+        assertEq(_funded(), VRC.ELECT_RESERVED);
+        _acknowledge(vr.openOutput(), 0);
+        assertEq(vr.change(id).state, VRC.CH_ACTIVE);
+        _advance(VRC.MIN_EPOCH_GAP, 1);
+        assertEq(_funded(), VRC.ELECT_NO_CANDIDATE);
+        assertEq(_funded(), VRC.ELECT_NO_CANDIDATE);
+    }
+
+    /// The election call with the gas of a generation without a stake custody, in a new block.
+    function _funded() private returns (uint8 outcome) {
+        _advance(1, 1);
+        vm.prank(VRC.SYSTEM_CALLER);
+        outcome = vr.elect{gas: 9_900_000}(keccak256(abi.encode("funded", block.number)));
+    }
 }
 
 /// @notice The timing record (SetParameters): its places in the queue, the order of records, the registry's own result and its ends.
@@ -95,8 +127,12 @@ contract VRParametersTest is VRBase {
     }
 
     function _returned(bytes32 rid) internal {
+        _returned(rid, 0);
+    }
+
+    function _returned(bytes32 rid, uint16 bitmap) internal {
         _recRecoveryAck(rid);
-        _recBoundary(rid, _nextEpoch(), true, 0);
+        _recBoundary(rid, _nextEpoch(), true, bitmap);
         _applyAll();
         assertEq(_state(rid), VRC.OUT_RECOVERED);
     }
@@ -333,12 +369,9 @@ contract VRParametersTest is VRBase {
     function test_tooLittleGasIsAnotherTurnInTheNextBlock() public {
         uint64 id = _scheduled(400);
         module.setMode(S_ELECT, BURN);
-        uint8 outcome;
-        for (uint256 g = 3_000_000; outcome == VRC.ELECT_DISABLED; g += 500_000) {
-            vm.prank(VRC.SYSTEM_CALLER);
-            outcome = vr.elect{gas: g}(keccak256("short"));
-            _is(id, VRC.CH_SCHEDULED, 0);
-        }
+        vm.prank(VRC.SYSTEM_CALLER);
+        uint8 outcome = vr.elect{gas: 9_900_000}(keccak256("short"));
+        _is(id, VRC.CH_SCHEDULED, 0);
         assertEq(outcome, VRC.ELECT_NO_CANDIDATE);
         _own(id);
     }
@@ -368,6 +401,33 @@ contract VRParametersTest is VRBase {
         }
         _acknowledge(_own(id), 0);
         _inForce(id, 400);
+    }
+
+    /// A return never takes the record in force from it, whatever the bit says, also when a later record is scheduled between the
+    /// acknowledgement and the Boundary.
+    function test_returnWithEitherBitAndALateBoundary() public {
+        for (uint16 bit = 0; bit < 2; ++bit) {
+            uint64 a = _scheduled(400);
+            bytes32 rid = _own(a);
+            _returned(rid, bit);
+            _is(a, VRC.CH_SCHEDULED, 0);
+            uint64 b = _record(300);
+            _passDelays();
+            rid = _own(a);
+            _recRecoveryAck(rid);
+            _applyAll();
+            vr.execute(b);
+            _is(a, VRC.CH_BOUND, 0);
+            _advance(50, 50);
+            _recBoundary(rid, _nextEpoch(), true, bit);
+            _applyAll();
+            _is(a, VRC.CH_REJECTED, VRC.R_SUPERSEDED);
+            _is(b, VRC.CH_SCHEDULED, 0);
+            _inForce(0, 500);
+            vm.prank(governor);
+            vr.cancel(b);
+            _passDelays();
+        }
     }
 
     function test_cancelledAfterAReturn() public {

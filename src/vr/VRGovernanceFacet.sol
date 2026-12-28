@@ -91,6 +91,7 @@ contract VRGovernanceFacet is VRShared {
             ucTime: t,
             pending: $.pending.pendingCount,
             pendingParameters: _pendingParameters(),
+            parametersVersion: $.parameters.version,
             pendingForce: $.pending.pendingForce,
             removalPending: kind == VRC.K_FORCE_REMOVE && _removalPending(keccak256(payload)),
             committee: _committeeIds(),
@@ -99,9 +100,6 @@ contract VRGovernanceFacet is VRShared {
         });
         uint8 code = VRChanges.check(kind, payload, env);
         if (code != 0) revert QueueRefused(code);
-        if (kind == VRC.K_SET_PARAMETERS && $.parameters.version == 0) {
-            revert QueueRefused(VRChanges.NO_PARAMETERS);
-        }
         if (Quality.enabled() && kind == VRC.K_COMMITTEE_LIMITS && VRChanges.field(payload, 0) < 4)
         {
             revert QueueRefused(VRChanges.RANGE);
