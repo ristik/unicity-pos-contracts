@@ -490,45 +490,61 @@ abstract contract PosBase is P85Flow {
     }
 }
 
-/// @dev Fixture for tests that exercise the lifecycle with a fully healthy sample.
+/// @dev Fixture for tests that exercise the lifecycle with a fully healthy sample. The steps are separate functions: in one frame they
+/// reach the compiler's stack limit in the largest test contracts.
 library QualityHook {
     function run(IVR vr, MockRootRecords roots, bytes32 origin, Vm vm) internal returns (uint8) {
         IQuality quality = IQuality(address(vr));
-        (, uint64 root, uint64 shard,,) = quality.qualityAssignment();
+        uint64 total = _prepare(vr, roots, origin);
+        vm.prank(VRC.SYSTEM_CALLER);
+        Gate memory g = quality.qualityGate(origin);
+        if (!g.required) {
+            vm.prank(VRC.SYSTEM_CALLER);
+            return vr.elect(origin);
+        }
+        QualityEvidence memory e = _healthy(origin, g, total);
+        vm.prank(VRC.SYSTEM_CALLER);
+        return quality.electWithQuality(origin, e);
+    }
+
+    /// @dev Install the committee's root epoch and name it as the measured one. Returns its total weight.
+    function _prepare(IVR vr, MockRootRecords roots, bytes32 origin)
+        private
+        returns (uint64 total)
+    {
         Member[] memory roster = vr.committee();
         bytes[] memory keys = new bytes[](roster.length);
         uint64[] memory votes = new uint64[](roster.length);
-        uint64 total;
         for (uint256 i; i < roster.length; ++i) {
             keys[i] = vr.identity(roster[i].id).current.rootKey;
             votes[i] = roster[i].weight;
             total += votes[i];
         }
+        (, uint64 root, uint64 shard,,) = IQuality(address(vr)).qualityAssignment();
         roots.installEpoch(root, 1, false, 0, 1, 0, keys, votes);
         roots.prepareQuality(origin, root, shard);
-        vm.prank(VRC.SYSTEM_CALLER);
-        Gate memory g = quality.qualityGate(origin);
-        vm.prank(VRC.SYSTEM_CALLER);
-        if (!g.required) return vr.elect(origin);
-        QualityEvidence memory e = QualityEvidence(
-            origin,
-            g.trHash,
-            bytes32("stats"),
-            g.authorizedRound,
-            g.profile,
-            root,
-            shard,
-            g.authorizedRound - 1,
-            g.acknowledgedDigest,
-            g.n,
-            uint16(g.n) * 8,
-            total,
-            0,
-            new QualityRow[](g.n)
-        );
-        for (uint256 i; i < roster.length; ++i) {
+    }
+
+    function _healthy(bytes32 origin, Gate memory g, uint64 total)
+        private
+        pure
+        returns (QualityEvidence memory e)
+    {
+        e.origin = origin;
+        e.trHash = g.trHash;
+        e.statHash = bytes32("stats");
+        e.authorizedRound = g.authorizedRound;
+        e.profile = g.profile;
+        e.rootEpoch = g.rootEpoch;
+        e.shardEpoch = g.shardEpoch;
+        e.observationRound = g.authorizedRound - 1;
+        e.assignmentDigest = g.acknowledgedDigest;
+        e.n = g.n;
+        e.samples = uint16(g.n) * 8;
+        e.collectorWeight = total;
+        e.rows = new QualityRow[](g.n);
+        for (uint256 i; i < e.rows.length; ++i) {
             e.rows[i] = QualityRow(e.samples, 1, 1, 1, 1, 8, 8, 0, 8, 8);
         }
-        return quality.electWithQuality(origin, e);
     }
 }
