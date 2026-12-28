@@ -248,8 +248,11 @@ contract VRRecordsFacet is VRShared {
     }
 
     /// @dev Releases the output's bound changes exactly once (design 3.4.2): back to Scheduled at closure, Active or Rejected by the
-    /// committed bitmap at Boundary. A bound SetModule is returned for the switch instead of being activated here. Then `onResolved` to
-    /// the source module unless the output is native or its source is detached.
+    /// committed bitmap at Boundary. At a recovered Boundary the accepted changes take effect as well, except a ForceRemove: its only
+    /// effect is the member's absence from J, and the committee stays K. Every bound ForceRemove, also one rejected as the duplicate of
+    /// another, returns to Scheduled with its original dates, so the next election performs it. A bound SetModule is returned for the
+    /// switch instead of being activated here. Then `onResolved` to the source module unless the output is native or its source is
+    /// detached.
     function _release(
         bytes32 rid,
         VRLayout.Output storage o,
@@ -264,7 +267,10 @@ contract VRRecordsFacet is VRShared {
             uint64 id = ids[i];
             VRLayout.Change storage ch = $.changes[id];
             if (ch.state != VRC.CH_BOUND || ch.boundTo != rid) continue; // released once
-            if (resolution == VRC.RES_CLOSED) {
+            if (
+                resolution == VRC.RES_CLOSED
+                    || (resolution == VRC.RES_RECOVERED && ch.kind == VRC.K_FORCE_REMOVE)
+            ) {
                 ch.state = VRC.CH_SCHEDULED;
                 ch.boundTo = 0;
                 emit ChangeReleased(id, rid, VRC.CH_SCHEDULED, 0);
