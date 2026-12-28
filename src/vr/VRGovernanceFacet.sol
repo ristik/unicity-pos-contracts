@@ -91,6 +91,7 @@ contract VRGovernanceFacet is VRShared {
             ucTime: t,
             pending: $.pending.pendingCount,
             pendingForce: $.pending.pendingForce,
+            removalPending: kind == VRC.K_FORCE_REMOVE && _removalPending(keccak256(payload)),
             committee: _committeeIds(),
             maxGas: $.params.maxGas,
             systemGas: $.params.systemGas
@@ -132,6 +133,18 @@ contract VRGovernanceFacet is VRShared {
         ++$.pending.pendingCount;
         if (kind == VRC.K_FORCE_REMOVE) ++$.pending.pendingForce;
         emit ChangeQueued(id, kind, ch.payloadHash, ch.notBeforeProgress, ch.notBeforeTime);
+    }
+
+    /// @dev Whether a ForceRemove with this payload is Queued, Scheduled or Bound. An election binds every scheduled removal of a member
+    /// that it leaves out, and the root accepts only one removal of a member in a result.
+    function _removalPending(bytes32 payloadHash) private view returns (bool) {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        uint256 n = $.pendingIds.length;
+        for (uint256 i = 0; i < n; ++i) {
+            VRLayout.Change storage ch = $.changes[$.pendingIds[i]];
+            if (ch.kind == VRC.K_FORCE_REMOVE && ch.payloadHash == payloadHash) return true;
+        }
+        return false;
     }
 
     /// @notice Cancels a Queued or Scheduled change (governor only); never once Bound.

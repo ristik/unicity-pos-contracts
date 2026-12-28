@@ -113,6 +113,7 @@ contract VRGovernanceTest is VRBase {
         }
         _refused(VRC.K_FORCE_REMOVE, abi.encode(uint64(5)), VRChanges.TOO_MANY_FORCE_REMOVES);
         _refused(VRC.K_FORCE_REMOVE, abi.encode(uint64(9)), VRChanges.NOT_IN_COMMITTEE);
+        _refused(VRC.K_FORCE_REMOVE, abi.encode(uint64(4)), VRChanges.REMOVAL_PENDING);
         // cancelling one frees a slot
         vm.prank(governor);
         vr.cancel(1);
