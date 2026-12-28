@@ -44,6 +44,8 @@ library VRChanges {
     uint8 internal constant TOO_MANY_ACTIVATIONS = 23;
     uint8 internal constant TIMING = 24; // an unknown record version, or values that do not work together (part of the pure check)
     uint8 internal constant NO_PARAMETERS = 25; // the genesis has no record
+    uint8 internal constant STAKE_VALUES = 26; // a minimum bond and a voting limit that do not work together
+    uint8 internal constant NO_STAKE_VALUES = 27; // the active module has no stake, or its votes have no limit
 
     // Field type codes of the kind signatures.
     uint8 internal constant T_ADDRESS = 0xa0;
@@ -51,6 +53,7 @@ library VRChanges {
     uint8 internal constant T_DYNAMIC = 0xd0; // bytes or string (byte canonicality only, no UTF-8 rule)
     uint8 internal constant T_UINT32 = 4;
     uint8 internal constant T_UINT64 = 8;
+    uint8 internal constant T_UINT128 = 16;
 
     uint256 internal constant PDR_TAG = 39008;
 
@@ -61,6 +64,8 @@ library VRChanges {
         uint256 pending; // changes not Active, Cancelled or Rejected
         uint256 pendingParameters; // SetParameters among them
         uint32 parametersVersion; // of the record in force, 0 when the genesis has none
+        bool stakeValuesPending; // a SetStakeValues change is Queued, Scheduled or Bound
+        uint128 bondUnit; // stake behind one vote, 0 when the stake values cannot change
         uint256 pendingForce; // ForceRemove changes Queued, Scheduled or Bound
         bool removalPending; // one of them has this payload, so it names the same member
         uint64[] committee; // ids of the committee in force
@@ -89,6 +94,7 @@ library VRChanges {
         if (kind == VRC.K_SET_PARAMETERS) {
             return abi.encodePacked(T_UINT32, T_UINT64, T_UINT64, T_UINT64, T_UINT64);
         }
+        if (kind == VRC.K_SET_STAKE_VALUES) return abi.encodePacked(T_UINT128, T_UINT128);
         return "";
     }
 
@@ -143,6 +149,23 @@ library VRChanges {
         );
     }
 
+    /// @notice Whole votes, at least ten behind the minimum bond, and a vote total that never needs scaling at the largest committee.
+    /// Service.validate requires the same of the policy in force.
+    function stakeValues(uint256 minimum, uint256 limit, uint256 unit)
+        internal
+        pure
+        returns (bool)
+    {
+        return minimum % unit == 0 && limit % unit == 0 && minimum >= 10 * unit && limit >= minimum
+            && limit * VRC.MAX_COMMITTEE <= 65536 * unit;
+    }
+
+    /// @notice The rule for a new minimum bond: of `n` members with `below` of them under it, at most a quarter are under it, and the
+    /// others are at least the smallest permitted committee.
+    function minimumHeld(uint256 n, uint256 below, uint256 nMin) internal pure returns (bool) {
+        return 4 * below <= n && n - below >= nMin;
+    }
+
     /// @notice Dynamic field `i` of an already checked payload, copied out.
     function dynField(bytes memory data, uint256 i) internal pure returns (bytes memory out) {
         uint256 off = _word(data, 32 * i);
@@ -181,7 +204,7 @@ library VRChanges {
 
     /// @notice The structural, state-light queue check (design section 3.5.3, schema 6.2; vrschema QueueCheck).
     function check(uint8 kind, bytes memory payload, Env memory env) internal pure returns (uint8) {
-        if (kind == 0 || kind > VRC.K_SET_PARAMETERS) return UNKNOWN_KIND;
+        if (kind == 0 || kind > VRC.K_SET_STAKE_VALUES) return UNKNOWN_KIND;
         // The places of SetParameters stay free for it, so a full queue does not keep out a correction.
         if (kind == VRC.K_SET_PARAMETERS) {
             if (env.pendingParameters >= VRC.MAX_PENDING_PARAMETERS) return TOO_MANY_PENDING;
@@ -241,6 +264,13 @@ library VRChanges {
                 return TIMING;
             }
             if (env.parametersVersion == 0) return NO_PARAMETERS;
+        } else if (kind == VRC.K_SET_STAKE_VALUES) {
+            if (env.bondUnit == 0) return NO_STAKE_VALUES;
+            if (!stakeValues(field(payload, 0), field(payload, 1), env.bondUnit)) {
+                return STAKE_VALUES;
+            }
+            // One at a time, so that nobody can put an earlier one in force after a later one.
+            if (env.stakeValuesPending) return TOO_MANY_PENDING;
         }
         return OK;
     }
@@ -283,7 +313,7 @@ library VRChanges {
     }
 
     /// @notice The binding scope of a checked payload (schema 6.3): its kind for 1, 3, 4 and 5; its shard for 6 and 8 (shared); its
-    /// partition for 7; its rule for 9; none (zero) for 2, 10 and 11.
+    /// partition for 7; its rule for 9; none (zero) for 2, 10, 11 and 12.
     function scope(uint8 kind, bytes memory payload) internal pure returns (bytes32) {
         if (
             kind == VRC.K_SET_MODULE || kind == VRC.K_SET_GOVERNOR || kind == VRC.K_COMMITTEE_LIMITS

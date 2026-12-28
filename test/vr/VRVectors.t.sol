@@ -179,6 +179,8 @@ contract VRVectorsTest is Test {
         if (_is(e, "NotInCommittee")) return VRChanges.NOT_IN_COMMITTEE;
         if (_is(e, "Timing")) return VRChanges.TIMING;
         if (_is(e, "NoParameters")) return VRChanges.NO_PARAMETERS;
+        if (_is(e, "StakeValues")) return VRChanges.STAKE_VALUES;
+        if (_is(e, "NoStakeValues")) return VRChanges.NO_STAKE_VALUES;
         if (_is(e, "TooManyForceRemoves")) return VRChanges.TOO_MANY_FORCE_REMOVES;
         if (_is(e, "UnreadableScope")) return VRChanges.UNREADABLE_SCOPE;
         if (_is(e, "RemovalPending")) return VRChanges.REMOVAL_PENDING;
@@ -325,7 +327,7 @@ contract VRVectorsTest is Test {
             }
             ++n;
         }
-        assertEq(n, 23, "change.payload + change.canonicality vector count");
+        assertEq(n, 26, "change.payload + change.canonicality vector count");
     }
 
     function test_changeQueueVectors() public view {
@@ -342,6 +344,8 @@ contract VRVectorsTest is Test {
             env.pendingParameters = vm.parseJsonUint(json, _p(i, ".input.pendingParameters"));
             env.parametersVersion =
                 uint32(vm.parseJsonUint(json, _p(i, ".input.parametersVersion")));
+            env.stakeValuesPending = vm.parseJsonBool(json, _p(i, ".input.stakeValuesPending"));
+            env.bondUnit = uint128(vm.parseJsonUint(json, _p(i, ".input.bondUnit")));
             env.pendingForce = vm.parseJsonUint(json, _p(i, ".input.pendingForceRemove"));
             env.removalPending = vm.parseJsonBool(json, _p(i, ".input.removalPending"));
             uint256[] memory c = vm.parseJsonUintArray(json, _p(i, ".input.committee"));
@@ -359,7 +363,27 @@ contract VRVectorsTest is Test {
             assertEq(h.queueCheck(kind, p, env), want, name);
             ++n;
         }
-        assertEq(n, 32, "change.queue vector count");
+        assertEq(n, 43, "change.queue vector count");
+    }
+
+    function test_changeMinimumVectors() public view {
+        string memory json = _json("encoding.json");
+        string[] memory ops = _ops(json);
+        uint256 n;
+        for (uint256 i = 0; i < ops.length; ++i) {
+            if (!_is(ops[i], "change.minimum")) continue;
+            assertEq(
+                VRChanges.minimumHeld(
+                    vm.parseJsonUint(json, _p(i, ".input.members")),
+                    vm.parseJsonUint(json, _p(i, ".input.below")),
+                    vm.parseJsonUint(json, _p(i, ".input.nMin"))
+                ),
+                vm.parseJsonBool(json, _p(i, ".expect.ok")),
+                vm.parseJsonString(json, _p(i, ".name"))
+            );
+            ++n;
+        }
+        assertEq(n, 12, "change.minimum vector count");
     }
 
     // ---- change.scope, change.binding (statemachine.json) ----
@@ -422,7 +446,7 @@ contract VRVectorsTest is Test {
             assertEq(nb, wantBound.length, name);
             ++n;
         }
-        assertEq(n, 9, "change.binding vector count");
+        assertEq(n, 10, "change.binding vector count");
     }
 
     // ---- fee.validate (arithmetic.json) ----

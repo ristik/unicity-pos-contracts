@@ -145,6 +145,7 @@ interface IQuality {
     ) external;
 
     function consumeOrdinary(bytes32 origin) external returns (uint8);
+    function enoughHold(uint128 minimum) external view returns (bool);
     function checkLimits(QualityResult calldata r) external view returns (bool);
 }
 

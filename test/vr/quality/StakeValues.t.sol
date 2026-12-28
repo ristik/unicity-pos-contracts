@@ -3,6 +3,8 @@ pragma solidity 0.8.37;
 
 import {R2} from "./Round2.t.sol";
 import {VRC} from "../../../src/vr/VRConstants.sol";
+import {VRChanges} from "../../../src/vr/VRChanges.sol";
+import {VRShared} from "../../../src/vr/VRShared.sol";
 import {QualityResult} from "../../../src/vr/Quality.sol";
 import {Departure, Gate, PolicySpec, Seat} from "../../../src/p85/quality/QualityTypes.sol";
 import {
@@ -85,6 +87,145 @@ abstract contract StakeValuesBase is R2 {
         (,,,, Seat[] memory carried) = quality.qualityAssignment();
         assertEq(abi.encode(before), abi.encode(carried));
         assertEq(vr.health(), VRC.HEALTHY);
+    }
+}
+
+/// The two values as a governed change, for eight members with 200 UCT but two.
+contract StakeChangeTest is StakeValuesBase {
+    constructor() {
+        genesisSize = 8;
+    }
+
+    function _initialBond(uint256 i) internal pure override returns (uint256) {
+        return (i == 0 ? 110 : i == 1 ? 100 : 200) * UCT;
+    }
+
+    function _queue(uint256 minimum, uint256 limit) private returns (uint64) {
+        vm.prank(MULTISIG);
+        return vr.queue(VRC.K_SET_STAKE_VALUES, abi.encode(minimum * UCT, limit * UCT));
+    }
+
+    function _scheduled(uint256 minimum, uint256 limit) private returns (uint64 id) {
+        id = _queue(minimum, limit);
+        _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
+        vr.execute(id);
+        assertEq(vr.change(id).state, VRC.CH_SCHEDULED);
+    }
+
+    function _inForce(uint256 minimum, uint256 limit) private view {
+        assertEq(quality.qualityPolicy().minBond, minimum * UCT);
+        assertEq(quality.qualityPolicy().maxVotingStake, limit * UCT);
+    }
+
+    /// An election with nothing else to do binds the change and leaves everybody seated.
+    function _bound(uint64 id) private returns (bytes32 rid) {
+        _advance(600, 1200);
+        assertEq(consume(sample(gate())), VRC.ELECT_RESERVED);
+        rid = vr.openOutput();
+        assertEq(_publishResult2(rid), VRC.PUB_PUBLISHED);
+        assertEq(vr.change(id).boundTo, rid);
+        (, QualityResult memory r) = quality.qualityOutput(rid);
+        assertEq(r.primary.length, 8);
+        assertEq(r.policy.minBond, 100 * UCT);
+        assertEq(r.policy.maxVotingStake, 200 * UCT);
+    }
+
+    function test_inForceAtTheBoundary() public {
+        uint64 id = _scheduled(140, 150);
+        _inForce(100, 200);
+        _ackR2(_bound(id));
+        _inForce(140, 150);
+        assertEq(vr.change(id).state, VRC.CH_ACTIVE);
+        assertEq(vr.committee().length, 8);
+        assertEq(_raw(3), 20);
+        // The next election applies them.
+        assertEq(_elect(), VRC.ELECT_RESERVED);
+        assertFalse(_seated(2));
+        assertEq(_raw(3), 15);
+        assertEq(_raw(1), 11);
+    }
+
+    function test_inForceAlsoAfterAReturn() public {
+        uint64 id = _scheduled(140, 150);
+        _return(_bound(id));
+        _inForce(140, 150);
+        assertEq(vr.change(id).state, VRC.CH_ACTIVE);
+        assertEq(_raw(2), 10);
+    }
+
+    function test_refusedByTheRoots() public {
+        uint64 id = _scheduled(140, 150);
+        bytes32 rid = _bound(id);
+        _advance(10, 10);
+        uint64 h = progress + 150;
+        pushRecord(RecordKind.Ack, ackData(rid, h, progress + 160, progress + 161));
+        pushRecord(RecordKind.Boundary, abi.encode(BoundaryData(rid, 2, 2, 2, 5_000, false, 1)));
+        _vrApplyAll();
+        assertEq(_state(rid), VRC.OUT_ACKNOWLEDGED);
+        assertEq(vr.change(id).state, VRC.CH_REJECTED);
+        _inForce(100, 200);
+        _queue(140, 150);
+    }
+
+    function test_enoughMembersMustHoldTheMinimum() public {
+        // Everybody is below it.
+        uint64 id = _queue(210, 400);
+        _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
+        vm.expectRevert(VRShared.PreconditionFailed.selector);
+        vr.execute(id);
+        assertEq(vr.change(id).state, VRC.CH_QUEUED);
+        // The exact quarter is allowed. Three of eight are not.
+        assertTrue(quality.enoughHold(uint128(140 * UCT)));
+        vm.prank(MULTISIG);
+        vr.cancel(id);
+        _scheduled(140, 400);
+    }
+
+    function test_oneChangeAtATime() public {
+        uint64 id = _queue(140, 150);
+        _refused(150, 150, VRChanges.TOO_MANY_PENDING);
+        _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
+        vr.execute(id);
+        _refused(150, 150, VRChanges.TOO_MANY_PENDING);
+        _ackR2(_bound(id));
+        _queue(150, 150);
+    }
+
+    function _refused(uint256 minimum, uint256 limit, uint8 code) private {
+        vm.prank(MULTISIG);
+        vm.expectRevert(abi.encodeWithSelector(VRShared.QueueRefused.selector, code));
+        vr.queue(VRC.K_SET_STAKE_VALUES, abi.encode(minimum * UCT, limit * UCT));
+    }
+
+    function test_refusedValues() public {
+        _refused(90, 200, VRChanges.STAKE_VALUES); // nine votes
+        _refused(105, 200, VRChanges.STAKE_VALUES);
+        _refused(100, 205, VRChanges.STAKE_VALUES);
+        _refused(140, 130, VRChanges.STAKE_VALUES);
+        _refused(100, 40970, VRChanges.STAKE_VALUES);
+        _refused(type(uint128).max / UCT + 1, 200, VRChanges.NARROW);
+        _queue(100, 40960);
+    }
+}
+
+/// Seven must stay seated. Two of eight are a quarter, but then only six hold the minimum.
+contract StakeChangeRangeTest is StakeValuesBase {
+    constructor() {
+        genesisSize = 8;
+    }
+
+    function _electionParams() internal pure override returns (ElectionParams memory p) {
+        p = super._electionParams();
+        p.nMin = 7;
+    }
+
+    function _initialBond(uint256 i) internal pure override returns (uint256) {
+        return (i < 2 ? 100 : i == 2 ? 150 : 200) * UCT;
+    }
+
+    function test_theSmallestCommitteeMustHoldTheMinimum() public view {
+        assertTrue(quality.enoughHold(uint128(100 * UCT)));
+        assertFalse(quality.enoughHold(uint128(140 * UCT)));
     }
 }
 

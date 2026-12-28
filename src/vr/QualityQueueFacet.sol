@@ -58,7 +58,9 @@ contract QualityQueueFacet is VRShared {
     }
 
     fallback() external {
-        if (msg.sig == IQuality.checkLimits.selector) Quality.run(LIMITS);
+        if (msg.sig == IQuality.checkLimits.selector || msg.sig == IQuality.enoughHold.selector) {
+            Quality.run(LIMITS);
+        }
         Quality.forward(2);
     }
 

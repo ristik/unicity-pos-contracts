@@ -5,13 +5,25 @@ pragma solidity 0.8.37;
 // forge-lint: disable-start(calls-loop, unsafe-typecast)
 import {VRShared} from "./VRShared.sol";
 import {VRLayout} from "./VRLayout.sol";
-import {QualityResult} from "./Quality.sol";
+import {VRChanges} from "./VRChanges.sol";
+import {Quality, QualityResult} from "./Quality.sol";
 import {QualityRoster} from "./QualityRoster.sol";
 import {PolicySpec, Seat, Mode} from "../p85/quality/QualityTypes.sol";
 import {Limits} from "../p85/quality/Limits.sol";
 
-/// @notice The check of every proposed roster. Reached only from the queue facet, which pins this contract.
+/// @notice The check of every proposed roster and of a new minimum bond. Reached only from the queue facet, which pins this contract.
 contract QualityLimitsFacet is VRShared {
+    /// @notice Whether at most a quarter of the sitting members are below this minimum bond, and as many as the smallest permitted
+    /// committee hold it.
+    function enoughHold(uint128 minimum) external view returns (bool) {
+        Seat[] memory seats = QualityRoster.seats();
+        uint256 below = 0;
+        for (uint256 i = 0; i < seats.length; ++i) {
+            if (seats[i].principal < minimum) ++below;
+        }
+        return VRChanges.minimumHeld(seats.length, below, Quality.state().spec.minSeats);
+    }
+
     // A recovered committee can carry genesis exposure references. Custody
     // verifies the fresh reservation independently of membership equality.
     function _unchanged(Seat[] memory old, QualityResult calldata r) private pure returns (bool) {
