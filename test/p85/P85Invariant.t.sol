@@ -580,9 +580,23 @@ contract InvariantHandler is P85Flow {
     function act_forceEther(uint256 amountSeed) external {
         uint256 amount = bound(amountSeed, 1, 10 ether);
         vm.deal(address(this), address(this).balance + amount);
-        ForceSendInv force = new ForceSendInv{value: amount}(payable(address(custody)));
+        ForceSendInv force =
+            new ForceSendInv{value: amount, salt: _freeSalt()}(payable(address(custody)));
         (bool ok,) = address(force).call("");
         if (ok) ghostSurplus += amount;
+    }
+
+    /// @dev The fuzzer can give any address to act_probe, also one where a contract would be created later. The probe leaves a
+    /// balance and a used account there, so the creation would fail or send that balance along. Take the first unused address.
+    function _freeSalt() internal view returns (bytes32 salt) {
+        bytes32 code = keccak256(
+            abi.encodePacked(type(ForceSendInv).creationCode, abi.encode(address(custody)))
+        );
+        while (true) {
+            address a = vm.computeCreate2Address(salt, code, address(this));
+            if (a.balance == 0 && a.code.length == 0 && vm.getNonce(a) == 0) return salt;
+            salt = bytes32(uint256(salt) + 1);
+        }
     }
 
     /// @dev An unauthorized caller must never succeed at a privileged or owner-only operation.
@@ -676,6 +690,21 @@ contract P85InvariantTest is StdInvariant, P85Flow {
         selectors[13] = handler.act_nominatePayee.selector;
         selectors[14] = handler.act_stageRootKey.selector;
         targetSelector(FuzzSelector({addr: address(handler), selectors: selectors}));
+    }
+
+    /// A probe from the address where act_forceEther would create its contract next.
+    function test_forceEtherAfterAProbeFromItsNextAddress() public {
+        bytes32 code = keccak256(
+            abi.encodePacked(type(ForceSendInv).creationCode, abi.encode(address(custody)))
+        );
+        handler.act_probe(
+            vm.computeCreateAddress(address(handler), vm.getNonce(address(handler))), 0, 0
+        );
+        handler.act_probe(vm.computeCreate2Address(0, code, address(handler)), 0, 0);
+        uint256 balance = address(custody).balance;
+        handler.act_forceEther(1);
+        assertEq(address(custody).balance, balance + 1);
+        assertEq(handler.ghostSurplus(), 1);
     }
 
     /// @dev Guards the harness itself: a scripted run must reach acknowledgement, recovery, closure,
