@@ -91,10 +91,10 @@ contract PaceTest is Test, FastJson {
     }
 
     function _timing(string memory path) internal view returns (Timing memory t) {
-        t.rootRound = _value(at, ".rootRound");
-        t.earlyEnd = _value(at, ".earlyEnd");
-        t.blockInterval = _value(at, ".blockInterval");
-        t.t2 = _value(at, ".t2");
+        t.rootRound = _value(path, ".rootRound");
+        t.earlyEnd = _value(path, ".earlyEnd");
+        t.blockInterval = _value(path, ".blockInterval");
+        t.t2 = _value(path, ".t2");
     }
 
     function _value(string memory path, string memory key) internal view returns (uint64) {
