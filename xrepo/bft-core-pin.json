@@ -1,5 +1,5 @@
 {
   "repo": "https://github.com/ristik/bft-core",
-  "commit": "e95ed7869258bfacb4c2b853b4f6d9f91ece34c1",
+  "commit": "250d2f61f09df980dcca7ed8f70a266e8c0fa5b3",
   "note": "A bft-core commit whose shared fixtures (bft-core xrepo/fixtures.json) are byte-identical to this repository's copies. CI checks it with bft-core's own xrepo/check.py. Move it when a shared file changes on either side; see bft-core xrepo/README.md."
 }
