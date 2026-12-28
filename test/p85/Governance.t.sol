@@ -421,21 +421,20 @@ contract GovernanceTest is ReservationFlow {
     function test_governanceGasOverheadOfTheElectionHook() public {
         uint256 snap = vm.snapshotState();
         clock(CAD_P, CAD_T);
-        uint256 plain = _electionGas();
+        vm.prank(SYS);
+        uint256 g0 = gasleft();
+        _reserveFixture(ORIGIN);
+        uint256 plain = g0 - gasleft();
         vm.revertToState(snap);
         _schedule(_proposal(), 1 ether);
         clock(CAD_P, CAD_T);
-        uint256 activating = _electionGas();
+        vm.prank(SYS);
+        g0 = gasleft();
+        _reserveFixture(ORIGIN);
+        uint256 activating = g0 - gasleft();
         emit log_named_uint("elect, nothing scheduled", plain);
         emit log_named_uint("elect, activating a snapshot", activating);
         assertLt(activating, plain + 200_000);
-    }
-
-    function _electionGas() internal returns (uint256 gas) {
-        vm.prank(SYS);
-        gas = gasleft();
-        _reserveFixture(ORIGIN);
-        gas -= gasleft();
     }
 
     /// @dev The hash of a snapshot is recomputed here from its predecessor's: domain, chain, module, id, predecessor hash, policy and rate.

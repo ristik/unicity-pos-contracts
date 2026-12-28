@@ -19,7 +19,7 @@ import {
 } from "../../../src/p85/P85Types.sol";
 import {ElectionPolicy, ElectionStorage} from "../../../src/p85/ElectionPolicy.sol";
 
-contract PosCompactSixteenTest is PosLimitBase {
+abstract contract PosCompactSixteenBase is PosLimitBase {
     function _nMax() internal pure override returns (uint32) {
         return 16;
     }
@@ -31,7 +31,9 @@ contract PosCompactSixteenTest is PosLimitBase {
     function _recordCap() internal pure override returns (uint256) {
         return 2_500_000;
     }
+}
 
+contract PosCompactSixteenTest is PosCompactSixteenBase {
     function test_liveWritesRefuseAChangedCustodyImplementation() public {
         vm.etch(custody.GENESIS_IMPL(), hex"60006000f3");
         SeatBinding memory binding;
@@ -168,7 +170,10 @@ contract PosCompactSixteenTest is PosLimitBase {
         assertEq(exposureDigest, exposures);
         assertEq(keyDigest, keys);
     }
+}
 
+/// Evidence and rewards by seat. Apart, because one contract with all of these tests is at the compiler's stack limit.
+contract PosCompactSixteenEvidenceTest is PosCompactSixteenBase {
     function _settleAfterDeparture(bytes32 caseID, uint256[] memory ids) private {
         vm.expectRevert(StakeCustody.PenaltyAwaitingDeparture.selector);
         evidence.settleEvidence(caseID, ids);
