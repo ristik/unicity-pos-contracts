@@ -254,21 +254,21 @@ contract RewardPool is ReentrancyGuard {
         if (r.kind != RecordKind.Ack && r.kind != RecordKind.RecoveryAck) return;
         // the first two words: Ack (resultID, replacedHRound, ...), RecoveryAck (resultID, recoveryAssignmentID, ...)
         (bytes32 resultID, bytes32 second) = abi.decode(r.data, (bytes32, bytes32));
-        uint64 at = r.ucTime;
+        uint64 time = r.ucTime;
         (uint8 state, bytes32 successor,,, bytes32 incumbent) = CUSTODY.session(resultID);
         Segment storage last = _segments[_segments.length - 1];
         bool none = !last.ended && last.assignmentID == bytes32(0);
         if (state == 0) {
             if (none) return;
-            _end(last, last.assignmentID, at);
-            _segments.push(Segment(bytes32(0), at, 0, false));
+            _end(last, last.assignmentID, time);
+            _segments.push(Segment(bytes32(0), time, 0, false));
         } else {
-            _end(last, none ? bytes32(0) : incumbent, at);
+            _end(last, none ? bytes32(0) : incumbent, time);
             if (r.kind == RecordKind.Ack) {
-                _segments.push(Segment(successor, at, 0, false));
+                _segments.push(Segment(successor, time, 0, false));
             } else {
-                _segments.push(Segment(successor, at, at, true));
-                _segments.push(Segment(second, at, 0, false));
+                _segments.push(Segment(successor, time, time, true));
+                _segments.push(Segment(second, time, 0, false));
             }
         }
         emit TimelineExtended(r.index, _segments.length);
