@@ -29,6 +29,7 @@ library Limits {
         uint256 total;
         uint256 fault;
         uint256 uncertain;
+        uint256 minimum;
         uint256 silent;
         uint256 riskMask;
         uint256 silentMask;
@@ -166,13 +167,31 @@ library Limits {
         b.service = service;
         b.riskMask = c.poor | c.unmeasured;
         b.silentMask = c.silent;
-        for (uint256 i = 0; i < b.n; ++i) {
-            uint256 w = old[i].weight;
-            b.total += w;
-            if (b.riskMask & (1 << i) != 0) b.uncertain += w;
-            if (b.silentMask & (1 << i) != 0) b.silent += w;
+        uint256 risk = b.riskMask;
+        uint256 silent = b.silentMask;
+        uint256 total = 0;
+        uint256 uncertain = 0;
+        uint256 unavailable = 0;
+        uint256 minimum = type(uint256).max;
+        // Seats are pointers. The effective weight is the third word.
+        assembly ("memory-safe") {
+            let end := add(old, shl(5, mload(old)))
+            for { let cursor := add(old, 32) } iszero(gt(cursor, end)) { cursor := add(cursor, 32) }
+            {
+                let votes := mload(add(mload(cursor), 64))
+                if lt(votes, minimum) { minimum := votes }
+                total := add(total, votes)
+                if and(risk, 1) { uncertain := add(uncertain, votes) }
+                if and(silent, 1) { unavailable := add(unavailable, votes) }
+                risk := shr(1, risk)
+                silent := shr(1, silent)
+            }
         }
-        b.fault = (b.total - 1) / 3;
+        b.total = total;
+        b.uncertain = uncertain;
+        b.silent = unavailable;
+        b.minimum = minimum;
+        b.fault = (total - 1) / 3;
         if (b.silent > b.fault) revert InvalidSnapshot();
     }
 
@@ -331,8 +350,9 @@ library Limits {
                         && v.risk + v.min > f
                 ) {
                     if (!(d == 1 && a == 1 && poorDeparture
-                                && (b.uncertain >= b.fault || removed & b.proven != 0)
-                                && v.risk <= f
+                                && (removed & b.proven != 0
+                                    || (b.uncertain > b.minimum
+                                        && b.uncertain + b.minimum > b.fault)) && v.risk <= f
                                 && b.total * f + w * b.uncertain >= b.total * v.risk + w * b.fault))
                     {
                         return false;
@@ -356,9 +376,14 @@ library Limits {
         return budget <= f || _groups(t, budget, f);
     }
 
-    function same(Seat memory x, Seat memory y) internal pure returns (bool) {
-        return x.id == y.id && x.rootNodeWord == y.rootNodeWord && x.rootKeyHash == y.rootKeyHash
-            && x.evmNodeWord == y.evmNodeWord && x.evmKeyHash == y.evmKeyHash;
+    function same(Seat memory x, Seat memory y) internal pure returns (bool equal) {
+        // Compare the identity and the four consecutive authority words.
+        assembly ("memory-safe") {
+            equal := and(
+                eq(mload(x), mload(y)),
+                eq(keccak256(add(x, 128), 128), keccak256(add(y, 128), 128))
+            )
+        }
     }
 
     /// @notice Recheck the proposed PoS seats including exact return and authority changes.

@@ -120,6 +120,64 @@ contract SelectionPropertyTest is QualityBase {
         revert("unfinished sweep");
     }
 
+    function test_sharedSingleReplacements() public view {
+        string memory raw = vm.readFile("test/p85/fixtures/lost-members.json");
+        uint256[][] memory rows = abi.decode(vm.parseJson(raw, ".replacements"), (uint256[][]));
+        for (uint256 i; i < rows.length; ++i) {
+            _replacePoorMember(rows[i]);
+        }
+    }
+
+    // Size, votes, poor members, heavy last seat, award, accepted.
+    function _replacePoorMember(uint256[] memory row) private view {
+        uint256 n = row[0];
+        uint256 poor = row[2];
+        Case memory c;
+        if (row[1] == 1) {
+            c.x = sample(n, n + 1, false);
+        } else {
+            c = _committee(n, n + 1);
+        }
+        for (uint256 i; i <= n; ++i) {
+            if (row[1] == 10) _weight(c.x, i, row[3] != 0 && i == n - 1 ? 20 : 10);
+            if (i < poor) c.x.e.rows[i].evmSuccesses = 0;
+        }
+        // Pin the proposed award, independently of the selector's search
+        // for smaller awards on a bid that does not fit.
+        Seat[] memory next = new Seat[](n);
+        for (uint256 i; i < n - 1; ++i) {
+            next[i] = c.x.old[i + 1];
+        }
+        next[n - 1].id = uint64(n + 1);
+        next[n - 1].generation = 1;
+        next[n - 1].principal = row[4] * c.x.p.bondUnit;
+        next[n - 1].weight = next[n - 1].rawWeight = uint64(row[4]);
+        Classes memory classes;
+        classes.poor = classes.poorEvm = uint16((1 << poor) - 1);
+        classes.healthy = uint16((1 << n) - 1) ^ classes.poor;
+        uint8[] memory why = new uint8[](n);
+        why[0] = uint8(Departure.PoorService);
+        assertEq(
+            Limits.checkProven(
+                c.x.p, c.x.old, next, c.x.old, classes, Mode.Routine, why, true, 0, 0
+            ),
+            row[5] == 1
+        );
+        if (row[5] == 0) return;
+        (Decision memory d,) = _compare(c);
+        assertEq(uint8(d.reason), uint8(Reason.Reserved));
+        assertEq(d.departures[0], uint8(Departure.PoorService));
+        assertEq(d.primary.length, n);
+        assertEq(d.primary[n - 1].offerIndex, n);
+        assertEq(d.primary[n - 1].weight, row[4]);
+        for (uint256 i = 1; i < n; ++i) {
+            assertEq(d.departures[i], 0);
+        }
+        c.x.e.rows[poor].evmTurns = c.x.e.rows[poor].evmSuccesses = 0;
+        (d,) = _compare(c);
+        assertEq(d.primary.length, 0);
+    }
+
     function test_keyChangeKeepsAllowance() public view {
         Case memory c = _committee(7, 7);
         uint64[7] memory weights = [uint64(14), 13, 10, 17, 11, 10, 10];

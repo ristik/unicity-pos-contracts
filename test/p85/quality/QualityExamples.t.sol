@@ -74,7 +74,7 @@ contract QualityExamplesTest is QualityBase {
         assertEq(choose(x).primary.length, 0);
     }
 
-    function test_onlyProvenPoorSwapBelowFaultBudgetUsesActualReplacementWeight() public view {
+    function test_poorSwapUsesActualReplacementWeight() public view {
         Input memory x = sample(5, 6, false);
         for (uint256 i; i < 5; ++i) {
             uint64 u = i < 3 ? 20000 : (i == 3 ? 10001 : 9999);
@@ -86,10 +86,12 @@ contract QualityExamplesTest is QualityBase {
         x.q.excluded = 24;
         x.e.rows[3].evmSuccesses = x.e.rows[4].evmSuccesses = 0;
         x.q.offers[5].principal = 10002;
-        // An exclusion alone (e.g. post-term signing) cannot enable this swap.
+        // The installed poor weight exceeds the ordinary reserve.
         (Decision memory d,) =
             engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 0, 0, 0, 0);
-        assertEq(d.primary.length, 0);
+        assertEq(d.primary.length, 5);
+        assertEq(d.departures[3], 1);
+        assertEq(d.primary[4].weight, 5001);
         d = choose(x);
         assertEq(d.primary.length, 5);
         assertEq(d.departures[3], 1);
