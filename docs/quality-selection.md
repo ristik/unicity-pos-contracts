@@ -123,6 +123,15 @@ checked again. For a new roster:
   bit 94). If the change limits don't permit it, all of them stay and the next
   election tries again. Such a weight may still be clipped by the quarter cap.
 
+Governance changes the two values with `SetStakeValues(minimumBond, votingLimit)`,
+change kind 12. Both are whole votes, the minimum is at least ten votes, the
+limit is at least the minimum and at most 4,096 votes. At most a quarter of the
+members may be below a new minimum, and as many as the smallest permitted
+committee must hold it. The registry checks this before it schedules the change;
+the roots check it for the committees of the result that carries the change. The
+Boundary of that result puts the values in force, and the next election uses
+them. Only one such change can be pending.
+
 `test/p85/fixtures/stake-values.json` has accepted and refused rosters for these
 rules, for this repository and for the root.
 
