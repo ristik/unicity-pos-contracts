@@ -31,7 +31,9 @@ contract StakeRangeTest is QualityBase {
         for (uint256 i; i < n; ++i) {
             uint256 v = kind == 0 ? m : m + rnd(top - m + 1);
             // Some were installed under a lower minimum or a higher limit.
-            if (kind == 3 && n >= 7 && rnd(4) == 0) v = rnd(2) == 0 ? 10 : l + rnd(l);
+            if (kind == 3 && n >= 7 && rnd(4) == 0) {
+                v = rnd(2) == 0 ? 10 : l + rnd(Service.MAX_SEAT_VOTES + 1 - l);
+            }
             x.old[i].rawWeight = x.old[i].weight = uint64(v);
             total += v;
         }
@@ -131,10 +133,9 @@ contract StakeRangeTest is QualityBase {
     }
 
     function _range(uint256 n) private {
-        // Minimum 100 to 400 UCT, limit one to four times the minimum.
-        for (uint256 m = 10; m <= 40; m += 10) {
-            for (uint256 q = 4; q <= 16; ++q) {
-                uint256 l = m * q / 4;
+        // Minimum 100 to 200 UCT, limit from there to 200 UCT, the highest permitted.
+        for (uint256 m = 10; m <= Service.MAX_SEAT_VOTES; m += 5) {
+            for (uint256 l = m; l <= Service.MAX_SEAT_VOTES; ++l) {
                 for (uint256 kind; kind < 4; ++kind) {
                     r = uint256(keccak256(abi.encode(n, m, l, kind)));
                     for (uint256 k; k < 2; ++k) {

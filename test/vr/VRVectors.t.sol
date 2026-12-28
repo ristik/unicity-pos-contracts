@@ -106,7 +106,7 @@ contract VRCodecHarness {
 /// MANIFEST): VRCodec (codec.*), the root-record decoder (record.decode), the change payload decoder, queue checks, scopes and binding
 /// selection (change.*), and the fee profile (fee.validate). Every vector of each consumed op must match; the counts are asserted so a
 /// regenerated file that drops or adds vectors is noticed.
-contract VRVectorsTest is Test {
+abstract contract VRVectorsBase is Test {
     string internal constant DIR = "/test/vr/fixtures/";
     VRCodecHarness internal h;
 
@@ -194,7 +194,9 @@ contract VRVectorsTest is Test {
     function _ops(string memory json) internal pure returns (string[] memory ops) {
         ops = abi.decode(vm.parseJson(json, ".vectors[*].op"), (string[]));
     }
+}
 
+contract VRVectorsTest is VRVectorsBase {
     // ---- codec.* ----
 
     function test_codecVectors() public view {
@@ -294,7 +296,10 @@ contract VRVectorsTest is Test {
         }
         assertEq(n, 32, "record.decode vector count");
     }
+}
 
+/// A contract of its own: with all vectors in one, the compiler runs out of stack.
+contract VRChangeVectorsTest is VRVectorsBase {
     // ---- change.payload, change.canonicality, change.queue ----
 
     function test_changePayloadVectors() public view {

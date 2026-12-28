@@ -150,12 +150,24 @@ contract PosGenesisTest is Test {
 
     function test_aGovernedPlanNamesTheVotingLimit() public {
         string memory out = string.concat(OUT, "-nolimit");
-        _refuse(_governed("", "20"), out, bytes("governed voting limit"));
+        _refuse(_governed("", "20"), out, bytes("governed stake values"));
         _refuse(
             _governed('"maxVotingStake":"90000000000000000000",', "9"),
             out,
-            bytes("governed voting limit")
+            bytes("governed stake values")
         );
+    }
+
+    /// The relations are those of a later change, whatever the largest committee of the plan is.
+    function test_theHighestVotingLimitDoesNotDependOnTheCommittee() public {
+        string memory out = string.concat(OUT, "-highlimit");
+        string memory over = _governed('"maxVotingStake":"210000000000000000000",', "20");
+        _refuse(over, out, bytes("governed stake values"));
+        _refuse(vm.replace(over, '"nMax": 16', '"nMax": 8'), out, bytes("governed stake values"));
+        string memory most = _governed('"maxVotingStake":"200000000000000000000",', "20");
+        ElectionPolicy election = _first(vm.replace(most, '"nMax": 16', '"nMax": 8'), "-most");
+        assertEq(election.maxVotingStake(), 200 ether);
+        assertEq(IQuality(_at(3)).qualityPolicy().maxSeats, 8);
     }
 
     uint64 internal constant START = 1_797_900_000;

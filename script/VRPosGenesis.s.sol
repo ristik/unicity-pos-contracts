@@ -11,6 +11,7 @@ import {IVR} from "../src/vr/VRTypes.sol";
 import {MockRootRecords} from "../test/p85/MockRootRecords.sol";
 import {P85ReportProfile} from "./P85ReportProfile.sol";
 import {PosFactory} from "../src/p85/PosFactory.sol";
+import {Service} from "../src/p85/quality/Service.sol";
 import {StakeCustody} from "../src/p85/StakeCustody.sol";
 import {CustodyGenesis} from "../src/p85/CustodyGenesis.sol";
 import {ElectionPolicy} from "../src/p85/ElectionPolicy.sol";
@@ -301,11 +302,8 @@ contract VRPosGenesis is VRGenesis {
         if (governed) {
             require(g.vMax > 8 && g.lMax == 1, "governed custody");
             // Coarser votes can prevent a single-seat repair from improving the margin.
-            require(c.minBond / unit >= 10, "governed minimum needs ten votes");
-            require(
-                c.maxVotingStake >= c.minBond && c.maxVotingStake % unit == 0,
-                "governed voting limit"
-            );
+            // It also needs at most Service.MAX_SEAT_VOTES votes for a member, whatever nMax is.
+            require(Service.stakeValues(c.minBond, c.maxVotingStake, unit), "governed stake values");
             require(
                 vm.parseJsonUint(json, ".pos.emergencyRounds") == c.electionParams.cadenceRounds
                     && vm.parseJsonUint(json, ".pos.emergencySeconds")

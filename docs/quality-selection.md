@@ -125,9 +125,10 @@ checked again. For a new roster:
 
 Governance changes the two values with `SetStakeValues(minimumBond, votingLimit)`,
 change kind 12. Both are whole votes, the minimum is at least ten votes, the
-limit is at least the minimum and at most 4,096 votes. At most a quarter of the
-members may be below a new minimum, and as many as the smallest permitted
-committee must hold it. The registry checks this before it schedules the change;
+limit is at least the minimum and at most 20 votes, because the cost of the rule
+on groups grows with the votes of a seat. A genesis follows the same relations.
+At most a quarter of the members may be below a new minimum, and as many as the
+smallest permitted committee must hold it. The registry checks this before it schedules the change;
 the roots check it for the committees of the result that carries the change. The
 Boundary of that result puts the values in force, and the next election uses
 them. Only one such change can be pending.

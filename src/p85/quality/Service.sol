@@ -21,6 +21,10 @@ import {
 
 /// @notice Pure policy checks on the host's authenticated, post-import snapshot.
 library Service {
+    /// @dev The rule on groups (Limits.groups) costs about 8,100 gas for each of these votes, in each of up to 33 trials of an
+    /// election with 16 seats. Twenty votes keep the most expensive election found below two thirds of the gas of the election call.
+    uint256 internal constant MAX_SEAT_VOTES = 20;
+
     function _gcd(uint256 a, uint256 b) private pure returns (uint256) {
         while (b != 0) (a, b) = (b, a % b);
         return a;
@@ -30,17 +34,23 @@ library Service {
         return r.num == num && r.den == den;
     }
 
+    /// @notice The relations of the minimum bond and the voting limit, at genesis and for every change: whole votes, at least ten
+    /// behind the minimum, and at most MAX_SEAT_VOTES for one member. They do not depend on the committee size in force.
+    function stakeValues(uint256 minimum, uint256 limit, uint256 unit)
+        internal
+        pure
+        returns (bool)
+    {
+        return unit != 0 && minimum % unit == 0 && limit % unit == 0 && minimum >= 10 * unit
+            && limit >= minimum && limit <= MAX_SEAT_VOTES * unit;
+    }
+
     /// @dev The root judges service with the same thresholds, so a policy can't change them alone.
     function validate(PolicySpec memory p) internal pure returns (bool fine) {
         // The legacy, unpaged prototype has no ceiling. Above four units the
         // selector uses three entry levels, so every action fits 32 trials.
         if (p.maxVotingStake != type(uint128).max && p.maxVotingStake > 4 * uint256(p.bondUnit)) {
-            // At least ten votes each, and never a divided vote total.
-            if (
-                p.bondUnit == 0 || p.minBond % p.bondUnit != 0 || p.maxVotingStake % p.bondUnit != 0
-                    || p.minBond < 10 * uint256(p.bondUnit)
-                    || uint256(p.maxVotingStake) * p.maxSeats > 65536 * uint256(p.bondUnit)
-            ) revert InvalidPolicy();
+            if (!stakeValues(p.minBond, p.maxVotingStake, p.bondUnit)) revert InvalidPolicy();
             fine = true;
         }
         uint256 l = p.profile == 1 ? 8 : 64;

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
 
+import {Test} from "forge-std/Test.sol";
 import {R2} from "./Round2.t.sol";
+import {Service} from "../../../src/p85/quality/Service.sol";
 import {VRC} from "../../../src/vr/VRConstants.sol";
 import {VRChanges} from "../../../src/vr/VRChanges.sol";
 import {VRShared} from "../../../src/vr/VRShared.sol";
@@ -169,16 +171,10 @@ contract StakeChangeTest is StakeValuesBase {
 
     function test_enoughMembersMustHoldTheMinimum() public {
         // Everybody is below it.
-        uint64 id = _queue(210, 400);
-        _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
-        vm.expectRevert(VRShared.PreconditionFailed.selector);
-        vr.execute(id);
-        assertEq(vr.change(id).state, VRC.CH_QUEUED);
-        // The exact quarter is allowed. Three of eight are not.
+        assertFalse(quality.enoughHold(uint128(210 * UCT)));
+        // The exact quarter is allowed.
         assertTrue(quality.enoughHold(uint128(140 * UCT)));
-        vm.prank(MULTISIG);
-        vr.cancel(id);
-        _scheduled(140, 400);
+        _scheduled(140, 200);
     }
 
     function test_oneChangeAtATime() public {
@@ -200,11 +196,11 @@ contract StakeChangeTest is StakeValuesBase {
     function test_refusedValues() public {
         _refused(90, 200, VRChanges.STAKE_VALUES); // nine votes
         _refused(105, 200, VRChanges.STAKE_VALUES);
-        _refused(100, 205, VRChanges.STAKE_VALUES);
+        _refused(100, 195, VRChanges.STAKE_VALUES);
         _refused(140, 130, VRChanges.STAKE_VALUES);
-        _refused(100, 40970, VRChanges.STAKE_VALUES);
+        _refused(100, 210, VRChanges.STAKE_VALUES); // 21 votes
         _refused(type(uint128).max / UCT + 1, 200, VRChanges.NARROW);
-        _queue(100, 40960);
+        _queue(200, 200);
     }
 }
 
@@ -223,9 +219,17 @@ contract StakeChangeRangeTest is StakeValuesBase {
         return (i < 2 ? 100 : i == 2 ? 150 : 200) * UCT;
     }
 
-    function test_theSmallestCommitteeMustHoldTheMinimum() public view {
+    function test_theSmallestCommitteeMustHoldTheMinimum() public {
         assertTrue(quality.enoughHold(uint128(100 * UCT)));
         assertFalse(quality.enoughHold(uint128(140 * UCT)));
+        vm.prank(MULTISIG);
+        uint64 id = vr.queue(VRC.K_SET_STAKE_VALUES, abi.encode(140 * UCT, 200 * UCT));
+        _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
+        vm.expectRevert(VRShared.PreconditionFailed.selector);
+        vr.execute(id);
+        assertEq(vr.change(id).state, VRC.CH_QUEUED);
+        vm.prank(MULTISIG);
+        vr.cancel(id);
     }
 }
 
@@ -377,5 +381,34 @@ contract StakeLimitBlockedTest is StakeValuesBase {
         for (uint256 i; i < vr.committee().length; ++i) {
             if (vr.committee()[i].id > 8) assertLe(vr.committee()[i].rawWeight, 15);
         }
+    }
+}
+
+/// One function for a change, a genesis plan and the policy an election runs with. The vectors are made by the Go function.
+contract StakeValuesVectorsTest is Test {
+    function test_stakeValuesVectors() public view {
+        string memory json =
+            vm.readFile(string.concat(vm.projectRoot(), "/test/vr/fixtures/encoding.json"));
+        uint256 n;
+        for (uint256 i; vm.keyExistsJson(json, _at(i, "")); ++i) {
+            string memory op = vm.parseJsonString(json, _at(i, ".op"));
+            if (keccak256(bytes(op)) != keccak256("change.stakeValues")) continue;
+            bool ok = Service.stakeValues(
+                vm.parseJsonUint(json, _at(i, ".input.minimum")),
+                vm.parseJsonUint(json, _at(i, ".input.limit")),
+                vm.parseJsonUint(json, _at(i, ".input.unit"))
+            );
+            assertEq(
+                ok,
+                vm.parseJsonBool(json, _at(i, ".expect.ok")),
+                vm.parseJsonString(json, _at(i, ".name"))
+            );
+            ++n;
+        }
+        assertEq(n, 17);
+    }
+
+    function _at(uint256 i, string memory rel) private pure returns (string memory) {
+        return string.concat(".vectors[", vm.toString(i), "]", rel);
     }
 }

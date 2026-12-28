@@ -281,7 +281,7 @@ contract VRStateMachineTest is VRBase, FastJson {
         }
         if (kind == VRC.K_SET_PARAMETERS) return _timingPayload(800, 500, 10_000, 18_000);
         if (kind == VRC.K_SET_STAKE_VALUES) {
-            return abi.encode(uint128(150 ether), uint128(400 ether));
+            return abi.encode(uint128(150 ether), uint128(200 ether));
         }
         revert("no default payload");
     }

@@ -7,6 +7,7 @@ pragma solidity 0.8.37;
 
 import {VRC} from "./VRConstants.sol";
 import {Pace, Timing} from "./Pace.sol";
+import {Service} from "../p85/quality/Service.sol";
 
 /// @title VRChanges
 /// @notice Strict decoding and structural queue-time validation of governed change payloads (design section 3.5.3; schema v1 sections
@@ -149,17 +150,6 @@ library VRChanges {
         );
     }
 
-    /// @notice Whole votes, at least ten behind the minimum bond, and a vote total that never needs scaling at the largest committee.
-    /// Service.validate requires the same of the policy in force.
-    function stakeValues(uint256 minimum, uint256 limit, uint256 unit)
-        internal
-        pure
-        returns (bool)
-    {
-        return minimum % unit == 0 && limit % unit == 0 && minimum >= 10 * unit && limit >= minimum
-            && limit * VRC.MAX_COMMITTEE <= 65536 * unit;
-    }
-
     /// @notice The rule for a new minimum bond: of `n` members with `below` of them under it, at most a quarter are under it, and the
     /// others are at least the smallest permitted committee.
     function minimumHeld(uint256 n, uint256 below, uint256 nMin) internal pure returns (bool) {
@@ -266,7 +256,7 @@ library VRChanges {
             if (env.parametersVersion == 0) return NO_PARAMETERS;
         } else if (kind == VRC.K_SET_STAKE_VALUES) {
             if (env.bondUnit == 0) return NO_STAKE_VALUES;
-            if (!stakeValues(field(payload, 0), field(payload, 1), env.bondUnit)) {
+            if (!Service.stakeValues(field(payload, 0), field(payload, 1), env.bondUnit)) {
                 return STAKE_VALUES;
             }
             // One at a time, so that nobody can put an earlier one in force after a later one.
