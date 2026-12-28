@@ -120,6 +120,68 @@ contract SelectionPropertyTest is QualityBase {
         revert("unfinished sweep");
     }
 
+    function test_nonVotingNewcomerLeavesBeforeNextVotingMember() public view {
+        uint64[11] memory ids;
+        for (uint64 i; i < 11; ++i) {
+            ids[i] = i + 1;
+        }
+        for (uint64 round; round < 3; ++round) {
+            Case memory c = _committee(10, 11);
+            for (uint256 i; i < 11; ++i) {
+                _weight(c.x, i, 10);
+                c.x.q.offers[i].id = ids[i];
+                if (i < 10) c.x.old[i].id = ids[i];
+            }
+            c.x.e.rows[0].evmSuccesses = c.x.e.rows[1].evmSuccesses = 0;
+            if (round == 0) {
+                c.x.e.rows[2].evmSuccesses = 0;
+            } else {
+                // The newcomer missed votes and has too few EVM turns for silence.
+                c.x.e.rows[9] = QualityRow(0, 0, 1, 0, 1, 0, 0, 0, 3, 0);
+                c.x.e.collectorWeight -= 10;
+            }
+            (Decision memory d,) = _compare(c);
+            assertEq(d.classes.silent, 0);
+            assertEq(d.classes.poorVotes, round == 0 ? 0 : 512);
+            assertEq(d.departures[round == 0 ? 0 : 9], uint8(Departure.PoorService));
+            assertEq(d.primary.length, 10);
+            for (uint256 i; i < 10; ++i) {
+                ids[i] = c.x.q.offers[d.primary[i].offerIndex].id;
+            }
+            assertEq(ids[0], 2);
+            assertEq(ids[1], 3);
+            ids[10]++;
+        }
+    }
+
+    function test_reducedAwardCannotLowerTheReserve() public view {
+        string memory raw = vm.readFile("test/p85/fixtures/lost-members.json");
+        uint256[][] memory rows = abi.decode(vm.parseJson(raw, ".reducedAwards"), (uint256[][]));
+        for (uint256 i; i < rows.length; ++i) {
+            Case memory c = _committee(7, 8);
+            Seat[] memory next = new Seat[](7);
+            for (uint256 j; j < 7; ++j) {
+                _weight(c.x, j, uint64(rows[i][j]));
+                if (j != 0) next[j - 1] = c.x.old[j];
+            }
+            next[6].id = 8;
+            next[6].generation = 1;
+            next[6].principal = rows[i][7] * 1 ether;
+            next[6].weight = next[6].rawWeight = 10;
+            Classes memory classes;
+            classes.healthy = 124;
+            classes.poor = classes.poorEvm = 3;
+            uint8[] memory why = new uint8[](7);
+            why[0] = uint8(Departure.PoorService);
+            assertEq(
+                Limits.checkProven(
+                    c.x.p, c.x.old, next, c.x.old, classes, Mode.Routine, why, true, 0, 0
+                ),
+                rows[i][8] == 1
+            );
+        }
+    }
+
     function test_sharedSingleReplacements() public view {
         string memory raw = vm.readFile("test/p85/fixtures/lost-members.json");
         uint256[][] memory rows = abi.decode(vm.parseJson(raw, ".replacements"), (uint256[][]));

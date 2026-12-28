@@ -103,7 +103,7 @@ The selector test in `SelectionBudget.t.sol` also bounds the uneven
 ## Reproduction
 
 Run from the contracts checkout with pinned submodules. The BFT checkout
-must use the reference model from commit `b46cfad88e12fa9bd29b07bcef674ff2a3c159ae`.
+must use the reference model from commit `064ddb95e9bca22b4e7108145024329828fa2ea4`.
 
 ```sh
 python3 script/quality-crosscheck.py ../bft-core --check
