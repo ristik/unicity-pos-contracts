@@ -21,27 +21,25 @@ contract PaceTest is Test, FastJson {
     PaceHarness internal h = new PaceHarness();
 
     function test_vectors() public {
-        string memory json = vm.readFile(string.concat(vm.projectRoot(), DIR, "pace.json"));
-        uint256 n = vm.parseJsonStringArray(json, ".vectors[*].op").length;
         _jload(string.concat(vm.projectRoot(), DIR, "pace.json"));
+        string[] memory ops = _jsarr(".vectors[*].op");
         uint256 checks;
         uint256 steps;
         uint256 shards;
-        for (uint256 i = 0; i < n; ++i) {
+        for (uint256 i = 0; i < ops.length; ++i) {
             string memory path = string.concat(".vectors[", vm.toString(i), "]");
             string memory name = _js(string.concat(path, ".name"));
-            string memory op = _js(string.concat(path, ".op"));
             uint256 want = _ju(string.concat(path, ".expect.broken"));
-            if (_is(op, "pace.check")) {
+            if (_is(ops[i], "pace.check")) {
                 assertEq(h.check(_timing(string.concat(path, ".input"))), want, name);
                 ++checks;
-            } else if (_is(op, "pace.step")) {
+            } else if (_is(ops[i], "pace.step")) {
                 Timing memory from = _timing(string.concat(path, ".input.from"));
                 Timing memory to = _timing(string.concat(path, ".input.to"));
                 assertEq(h.checkStep(from, to), want, name);
                 ++steps;
             } else {
-                assertEq(op, "pace.shard", name); // a check of the roots alone
+                assertEq(ops[i], "pace.shard", name); // a check of the roots alone
                 ++shards;
             }
         }
