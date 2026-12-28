@@ -18,7 +18,7 @@ Read `IQuality` at the registry address. Pin one certified state for all queries
 
 ## Collateral and authority
 
-Ranking uses the full remaining principal. The reservation includes all open lots and freezes the principal separately from the capped backing units and effective votes. A recovery keeps the original principal snapshot and exposures. The incumbent's request to leave remains pending until a feasible departure. Poor service changes waiting eligibility only on ordinary acknowledgement. It never debits custody or changes the owner of earned credits.
+Ranking uses the full remaining principal. The reservation includes all open lots and freezes the principal separately from the capped backing units and effective votes. A recovery keeps the original principal snapshot and exposures. The scheduled removals of the returned result go back to the queue with their original dates, so the next election performs them. Its other accepted changes stay active. The incumbent's request to leave remains pending until a feasible departure. Poor service changes waiting eligibility only on ordinary acknowledgement. It never debits custody or changes the owner of earned credits.
 
 An incumbent key change needs matching delegation and registry staging. A new authority costs a departure and arrival. A payee change alone preserves authority. Native custody repair only considers incumbent removals and scheduled work. It uses the pinned custody and evidence contracts without entering the failed adapter.
 
