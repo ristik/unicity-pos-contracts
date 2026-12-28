@@ -74,7 +74,7 @@
       "frozenMembers(bytes32)": "046b9998",
       "frozenStandingBinding(bytes32,uint64)": "e4b86a01",
       "hookCaller()": "4dc84f98",
-      "initialize(bytes32,(bytes32,uint256,address,address,address,address,address,address,address,address,uint128,uint128,(uint32,uint32,uint32,uint32),(bytes32,bytes32,uint64,uint64,uint64),(uint32,uint32,uint32,uint64,uint64,uint64,uint64,uint64),uint64,bytes32,(address,address,bytes,bytes,bytes32,bytes32,address,uint256)[],address,address))": "8bf9e339",
+      "initialize(bytes32,(bytes32,uint256,address,address,address,address,address,address,address,address,uint128,uint128,uint128,(uint32,uint32,uint32,uint32),(bytes32,bytes32,uint64,uint64,uint64),(uint32,uint32,uint32,uint64,uint64,uint64,uint64,uint64),uint64,bytes32,(address,address,bytes,bytes,bytes32,bytes32,address,uint256)[],address,address))": "45569aed",
       "initialized()": "158ef93e",
       "isIndexed(uint64)": "0d5b1019",
       "lastAttemptResult()": "00b74a50",
@@ -82,6 +82,7 @@
       "liveIndexAt(uint32)": "f61e2c8e",
       "manifestHash()": "337f3f32",
       "maxBatch()": "67765b87",
+      "maxVotingStake()": "fc0a23fc",
       "network()": "6739afca",
       "openResult()": "5552dcb8",
       "params()": "cff0ab96",
@@ -187,7 +188,7 @@
       "election()": "4b1d3ede",
       "excluded(uint64)": "46b67646",
       "excludedFrom(uint64)": "d316fcc5",
-      "initialize(bytes32,(bytes32,uint256,address,address,address,address,address,address,address,address,uint128,uint128,(uint32,uint32,uint32,uint32),(bytes32,bytes32,uint64,uint64,uint64),(uint32,uint32,uint32,uint64,uint64,uint64,uint64,uint64),uint64,bytes32,(address,address,bytes,bytes,bytes32,bytes32,address,uint256)[],address,address))": "8bf9e339",
+      "initialize(bytes32,(bytes32,uint256,address,address,address,address,address,address,address,address,uint128,uint128,uint128,(uint32,uint32,uint32,uint32),(bytes32,bytes32,uint64,uint64,uint64),(uint32,uint32,uint32,uint64,uint64,uint64,uint64,uint64),uint64,bytes32,(address,address,bytes,bytes,bytes32,bytes32,address,uint256)[],address,address))": "45569aed",
       "initialized()": "158ef93e",
       "manifestHash()": "337f3f32",
       "maxBatch()": "67765b87",
@@ -291,6 +292,15 @@
       "REWARDS()": "c0034e0c"
     }
   },
+  "QualitySelectionCore": {
+    "errors": {
+      "InvalidSnapshot()": "40f08cfe"
+    },
+    "events": {},
+    "methodIdentifiers": {
+      "decide((uint32,bytes32,bytes32,uint8,uint8,uint8,uint8,uint8,uint8,uint8,(uint64,uint64),(uint64,uint64),uint8,uint8,uint8,uint8,uint128,uint128,uint128,uint64,(uint16,uint16),(uint16,uint16),(uint16,uint16),(uint16,uint16),uint8,(uint16,uint16),(uint16,uint16),uint8,uint8,uint8),(uint64,uint64,uint64,uint64,bytes32,bytes32,bytes32,bytes32,address,bytes32,uint256)[],((uint64,uint64,uint256,bytes32,bytes32,bytes32,(uint64,uint64),bool,bool,(uint64,uint64),uint64,uint256,uint256,bool)[],(uint64,uint64,uint64,uint64,bytes32)[],uint16,uint16),(uint64,uint64),(uint16,uint16,uint16,uint16,uint16,uint16,uint16),uint8,bool,uint16,uint16,uint16,uint160)": "5405e84b"
+    }
+  },
   "QualitySelectionEngine": {
     "errors": {
       "InvalidEvidence()": "c9779e3c",
@@ -299,6 +309,7 @@
     },
     "events": {},
     "methodIdentifiers": {
+      "CORE()": "6b6c0774",
       "select((uint32,bytes32,bytes32,uint8,uint8,uint8,uint8,uint8,uint8,uint8,(uint64,uint64),(uint64,uint64),uint8,uint8,uint8,uint8,uint128,uint128,uint128,uint64,(uint16,uint16),(uint16,uint16),(uint16,uint16),(uint16,uint16),uint8,(uint16,uint16),(uint16,uint16),uint8,uint8,uint8),(uint64,uint64,uint64,uint64,bytes32,bytes32,bytes32,bytes32,address,bytes32,uint256)[],((uint64,uint64,uint256,bytes32,bytes32,bytes32,(uint64,uint64),bool,bool,(uint64,uint64),uint64,uint256,uint256,bool)[],(uint64,uint64,uint64,uint64,bytes32)[],uint16,uint16),(bool,uint8,uint8,bytes32,bytes32,uint64,uint64,uint64,uint8,uint8,(uint64,uint64),bytes32),bytes32,(bytes32,bytes32,bytes32,uint64,uint8,uint64,uint64,uint64,bytes32,uint8,uint16,uint64,uint16,(uint16,uint16,uint16,uint16,uint16,uint8,uint8,uint32,uint8,uint8)[]),bool,uint16,uint16,uint16,uint160)": "3ccfb702"
     }
   },
@@ -515,7 +526,7 @@
       "retirements(uint64,uint64)": "a09fe98c",
       "roots()": "393fe1cd",
       "sealGenesis()": "08fadb98",
-      "seedGenesis(address,address,bytes,bytes,address,bytes32,bytes32)": "9c814a80",
+      "seedGenesis(address,address,bytes,bytes,address,bytes32,bytes32,uint128)": "71415c38",
       "session(bytes32)": "5903d97c",
       "termAnchors(bytes32)": "895915f0",
       "topUp(uint64,uint64,uint256)": "1a34a042",
