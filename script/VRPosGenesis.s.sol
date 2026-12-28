@@ -38,6 +38,7 @@ import {
 /// FULL shard configuration, which the roots close), `rewardFunding`, `rewardRate` (decimal base units), `cadenceRounds`, `cadenceSeconds`,
 /// and `genesisUcTime` from the B1 profile (Unix seconds). The optional `minBond` and `minTopUp`
 /// are decimal base units. Older plans default to one bond unit and 1 UCT respectively.
+/// `maxVotingStake` (decimal base units) is the most stake that counts for votes at genesis. A governed plan must name it.
 contract VRPosGenesis is VRGenesis {
     uint32 internal constant MAX_COMMITTEE = 16;
     uint32 internal constant MAX_POOL = 20;
@@ -163,6 +164,9 @@ contract VRPosGenesis is VRGenesis {
         vm.serializeBytes32(d, "electionPublicationCodeHash", publicationImpl.codehash);
         vm.serializeAddress(d, "evidence", address(PosFactoryRef(factory).EVIDENCE()));
         vm.serializeAddress(d, "selection", address(e.selection()));
+        address core = address(e.selection().CORE());
+        vm.serializeAddress(d, "selectionCore", core);
+        vm.serializeBytes32(d, "selectionCoreCodeHash", core.codehash);
         vm.serializeAddress(d, "reader", address(e.reader()));
         vm.serializeAddress(d, "policy", address(PosFactoryRef(factory).POLICY()));
         vm.serializeBytes32(d, "policyCodeHash", address(PosFactoryRef(factory).POLICY()).codehash);
@@ -250,6 +254,9 @@ contract VRPosGenesis is VRGenesis {
         c.minBond = vm.keyExistsJson(json, ".pos.minBond")
             ? SafeCast.toUint128(vm.parseJsonUint(json, ".pos.minBond"))
             : unit;
+        if (vm.keyExistsJson(json, ".pos.maxVotingStake")) {
+            c.maxVotingStake = SafeCast.toUint128(vm.parseJsonUint(json, ".pos.maxVotingStake"));
+        }
         c.limits = Limits({vMax: g.vMax, lMax: g.lMax, rMax: g.rMax, maxBatch: g.maxBatch});
         c.genesis = GenesisAssignment({
             assignmentID: vm.parseJsonBytes32(json, ".pos.assignmentId"),
@@ -295,6 +302,10 @@ contract VRPosGenesis is VRGenesis {
             require(g.vMax > 8 && g.lMax == 1, "governed custody");
             // Coarser votes can prevent a single-seat repair from improving the margin.
             require(c.minBond / unit >= 10, "governed minimum needs ten votes");
+            require(
+                c.maxVotingStake >= c.minBond && c.maxVotingStake % unit == 0,
+                "governed voting limit"
+            );
             require(
                 vm.parseJsonUint(json, ".pos.emergencyRounds") == c.electionParams.cadenceRounds
                     && vm.parseJsonUint(json, ".pos.emergencySeconds")

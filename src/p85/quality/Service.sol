@@ -32,12 +32,15 @@ library Service {
 
     /// @dev The root judges service with the same thresholds, so a policy can't change them alone.
     function validate(PolicySpec memory p) internal pure returns (bool fine) {
-        // The legacy, unpaged prototype has no ceiling. A finite limit must
-        // let even the most expensive single action finish in 32 trials.
+        // The legacy, unpaged prototype has no ceiling. Above four units the
+        // selector uses three entry levels, so every action fits 32 trials.
         if (p.maxVotingStake != type(uint128).max && p.maxVotingStake > 4 * uint256(p.bondUnit)) {
-            if (p.bondUnit != 10 ether || p.minBond != 100 ether || p.maxVotingStake != 200 ether) {
-                revert InvalidPolicy();
-            }
+            // At least ten votes each, and never a divided vote total.
+            if (
+                p.bondUnit == 0 || p.minBond % p.bondUnit != 0 || p.maxVotingStake % p.bondUnit != 0
+                    || p.minBond < 10 * uint256(p.bondUnit)
+                    || uint256(p.maxVotingStake) * p.maxSeats > 65536 * uint256(p.bondUnit)
+            ) revert InvalidPolicy();
             fine = true;
         }
         uint256 l = p.profile == 1 ? 8 : 64;

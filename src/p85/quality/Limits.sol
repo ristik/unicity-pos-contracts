@@ -7,9 +7,6 @@ import {Service} from "./Service.sol";
 /// @notice Exact integer conversion and the joint O -> S -> O authorization.
 /// @dev Reuse the scratch arrays across rejected trials. No accepted state aliases them.
 library Limits {
-    /// Immutable governed genesis parameter in base units, independent of the bond floor.
-    uint128 internal constant MAX_VOTING_STAKE = 200 ether;
-
     function votingUnits(PolicySpec memory p, uint256 principal) internal pure returns (uint256) {
         return (principal > p.maxVotingStake ? p.maxVotingStake : principal) / p.bondUnit;
     }
@@ -138,9 +135,13 @@ library Limits {
         uint64 last = 0;
         for (uint256 i = 0; i < t.n; ++i) {
             Seat memory a = roster[i];
-            if (a.id <= last || a.principal < p.minBond) revert InvalidSnapshot();
             uint256 backed = votingUnits(p, a.principal);
-            if (a.rawWeight > backed) revert InvalidSnapshot();
+            // Only the genesis roster is measured against the minimum and limit here.
+            // Later checks do it for every seat that is not simply carried over.
+            if (
+                a.id <= last || (genesis && a.principal < p.minBond)
+                    || a.rawWeight > (genesis ? backed : a.principal / p.bondUnit)
+            ) revert InvalidSnapshot();
             if (a.rawWeight < backed || a.principal > p.maxVotingStake) t.capped |= 1 << i;
             t.units[i] = genesis ? backed : a.rawWeight;
             last = a.id;
@@ -452,6 +453,8 @@ library Limits {
                 // the quarter cap so incidental clipping is still allowed.
                 if (next[j].rawWeight < old[i].rawWeight && proven & excluded & (1 << i) == 0) {
                     uint256 backed = votingUnits(p, next[j].principal);
+                    // Still above the limit, it was only clipped by the quarter cap.
+                    if (next[j].rawWeight > backed) backed = next[j].principal / p.bondUnit;
                     t.units[j] = old[i].rawWeight < backed ? old[i].rawWeight : backed;
                 }
                 t.bit[j] = 1 << i;
@@ -495,7 +498,14 @@ library Limits {
         if (!service && a != 0) return false;
         if (!feasible(b, t, mask, d, a, poorDeparture)) return false;
         for (uint256 i = 0; i < next.length; ++i) {
-            if (t.raw[i] != next[i].rawWeight) return false;
+            Seat memory seat = next[i];
+            if (t.raw[i] != seat.rawWeight) return false;
+            // Below the minimum or above the limit only a carried seat may stay,
+            // and only without gaining votes.
+            if (
+                (seat.principal < p.minBond || seat.rawWeight > votingUnits(p, seat.principal))
+                    && (t.bit[i] == 0 || t.votes[i] > t.prior[i])
+            ) return false;
         }
         return true;
     }

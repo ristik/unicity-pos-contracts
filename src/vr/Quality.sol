@@ -149,6 +149,7 @@ interface IQuality {
 }
 
 interface IQualityPolicy {
+    function maxVotingStake() external view returns (uint128);
     function activateQuality(uint64 p, uint64 t) external;
     function policySource() external view returns (address);
     function openResult() external view returns (bytes32);
@@ -267,7 +268,10 @@ library Quality {
     }
 
     function forward(uint256 i) internal {
-        address target = facet(i);
+        run(facet(i));
+    }
+
+    function run(address target) internal {
         // forge-lint: disable-next-line(controlled-delegatecall)
         assembly ("memory-safe") {
             let ptr := mload(0x40)

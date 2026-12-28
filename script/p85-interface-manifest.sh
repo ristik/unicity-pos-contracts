@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 
 forge build >/dev/null
 
-modules=(StakeCustody Evidence ElectionPolicy FixedPolicy GovernanceParams RewardPool PosFactory QualitySelectionEngine EligibilityReader)
+modules=(StakeCustody Evidence ElectionPolicy FixedPolicy GovernanceParams RewardPool PosFactory QualitySelectionEngine QualitySelectionCore EligibilityReader)
 result='{}'
 for name in "${modules[@]}"; do
 	selectors=$(forge inspect "$name" methodIdentifiers --json | jq -S .)

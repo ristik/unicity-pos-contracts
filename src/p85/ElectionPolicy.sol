@@ -261,6 +261,10 @@ abstract contract ElectionStorage {
     // Set by initialize on the policy instance.
     // forge-lint: disable-next-line(uninitialized-state)
     uint64 public emergencySeconds;
+    /// @notice The most stake that counts for votes at genesis. The registry holds the value in force.
+    // Set by initialize on the policy instance.
+    // forge-lint: disable-next-line(uninitialized-state)
+    uint128 public maxVotingStake;
 
     // The publication delegate has no factory and uses address(0).
     // forge-lint: disable-next-line(missing-zero-check)
@@ -373,6 +377,7 @@ contract ElectionPolicy is ElectionStorage {
         params = p;
         emergencyRounds = p.cadenceRounds;
         emergencySeconds = p.cadenceSeconds;
+        maxVotingStake = m.maxVotingStake;
         anchorProgress = IRootRecords(m.roots).progress();
         anchorTime = IRootRecords(m.roots).ucTime();
         for (uint256 i = 0; i < m.identities.length; ++i) {

@@ -41,6 +41,7 @@ contract PosFactory {
         address treasury;
         uint128 bondUnit;
         uint128 minBond;
+        uint128 maxVotingStake; // the most stake that counts for votes at genesis (compact VR generations only)
         Limits limits;
         GenesisAssignment genesis;
         ElectionParams electionParams;
@@ -99,6 +100,7 @@ contract PosFactory {
             treasury: c.treasury,
             bondUnit: c.bondUnit,
             minBond: c.minBond,
+            maxVotingStake: c.maxVotingStake,
             limits: c.limits,
             genesis: c.genesis,
             electionParams: c.electionParams,
@@ -139,7 +141,8 @@ contract PosFactory {
                 g.evmKey,
                 g.operatorPayee,
                 g.rootNodeID,
-                g.evmNodeID
+                g.evmNodeID,
+                c.maxVotingStake
             );
         }
         if (total + c.rewardFunding != msg.value) revert GenesisValueMismatch();

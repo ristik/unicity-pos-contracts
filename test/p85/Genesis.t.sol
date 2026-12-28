@@ -131,13 +131,13 @@ contract GenesisTest is P85Base {
 
     function test_seedGenesisOnlyByFactory() public {
         vm.expectRevert(CustodyStorage.NotFactory.selector);
-        custody.seedGenesis(address(1), address(2), "", "", address(3), bytes32(0), bytes32(0));
+        custody.seedGenesis(address(1), address(2), "", "", address(3), bytes32(0), bytes32(0), 0);
     }
 
     function test_seedGenesisAfterSealReverts() public {
         vm.prank(address(factory));
         vm.expectRevert(CustodyStorage.NotInitialized.selector);
-        custody.seedGenesis(address(1), address(2), "", "", address(3), bytes32(0), bytes32(0));
+        custody.seedGenesis(address(1), address(2), "", "", address(3), bytes32(0), bytes32(0), 0);
     }
 
     function test_sealGenesisOnlyByFactoryAndOnce() public {
@@ -512,6 +512,7 @@ contract GenesisTest is P85Base {
             treasury: treasury,
             bondUnit: uint128(100 * UCT),
             minBond: uint128(100 * UCT),
+            maxVotingStake: _maxVotingStake(),
             limits: Limits({vMax: 128, lMax: 8, rMax: 4, maxBatch: 32}),
             genesis: GenesisAssignment({
                 assignmentID: GENESIS_ASSIGNMENT,

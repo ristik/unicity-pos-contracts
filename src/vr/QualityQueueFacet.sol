@@ -40,6 +40,7 @@ import {Service} from "../p85/quality/Service.sol";
 import {Limits} from "../p85/quality/Limits.sol";
 
 import {QualityRoster} from "./QualityRoster.sol";
+import {QualityLimitsFacet} from "./QualityLimitsFacet.sol";
 import {Delegation} from "../p85/P85Types.sol";
 
 interface IDelegations {
@@ -50,7 +51,14 @@ interface IDelegations {
 }
 
 contract QualityQueueFacet is VRShared {
+    address public immutable LIMITS;
+
+    constructor() {
+        LIMITS = address(new QualityLimitsFacet());
+    }
+
     fallback() external {
+        if (msg.sig == IQuality.checkLimits.selector) Quality.run(LIMITS);
         Quality.forward(2);
     }
 
@@ -98,13 +106,14 @@ contract QualityQueueFacet is VRShared {
             uint256 stake = QualityRoster.stake(IStakeCustody(s.custody), a.id, a.generation);
             // Native repair carries installed stake while it remains covered.
             if (stake < a.principal) plan.samePrincipal = false;
-            plan.units[i] = Limits.votingUnits(p, stake);
+            plan.units[i] = stake / p.bondUnit;
             if (plan.units[i] > a.rawWeight) plan.units[i] = a.rawWeight;
             if (IEvidence(s.evidence).excluded(a.id)) {
                 plan.reasons[i] = 1;
                 plan.excluded |= 1 << i;
                 if (IEvidence(s.evidence).doubleSigned(a.id)) plan.base.lostMask |= 1 << i;
-            } else if (stake < p.minBond || plan.units[i] == 0) {
+            } else if ((stake < p.minBond && stake < a.principal) || plan.units[i] == 0) {
+                // Below a raised minimum alone a member keeps its seat here.
                 plan.reasons[i] = 2;
             }
             if (plan.reasons[i] != 0) todo |= 1 << i;
@@ -208,59 +217,6 @@ contract QualityQueueFacet is VRShared {
             m.rawWeight = uint64(t.raw[k]);
             members[k++] = m;
         }
-    }
-
-    // A recovered committee can carry genesis exposure references. Custody
-    // verifies the fresh reservation independently of membership equality.
-    function _unchanged(Seat[] memory old, QualityResult calldata r) private pure returns (bool) {
-        if (
-            r.mode != uint8(Mode.Routine) || old.length != r.primary.length
-                || old.length != r.departures.length
-        ) return false;
-        for (uint256 i = 0; i < old.length; ++i) {
-            if (r.departures[i] != 0) return false;
-            Seat memory a = old[i];
-            Seat calldata b = r.primary[i];
-            // Compare all static fields except the fresh exposure digest.
-            bool same;
-            assembly ("memory-safe") {
-                let tmp := mload(0x40)
-                calldatacopy(tmp, b, 288)
-                same := and(
-                    eq(keccak256(a, 288), keccak256(tmp, 288)),
-                    eq(mload(add(a, 320)), calldataload(add(b, 320)))
-                )
-            }
-            if (!same) return false;
-        }
-        return true;
-    }
-
-    function checkLimits(QualityResult calldata r) external view returns (bool) {
-        Seat[] memory old = QualityRoster.seats();
-        PolicySpec memory p = r.policy;
-        VRLayout.VRStorage storage v = VRLayout.load();
-        if (
-            r.authority == 2 && v.outputs[r.resultId].native
-                && v.outputChanges[r.resultId].length != 0
-                && (old.length < p.minSeats || old.length > p.maxSeats) && _unchanged(old, r)
-        ) {
-            // The committed policy remains unchanged. Only the local range
-            // predicate admits O, after binding real scheduled work.
-            p.minSeats = p.maxSeats = uint8(old.length);
-        }
-        return Limits.checkProven(
-            p,
-            old,
-            r.primary,
-            r.recovery,
-            r.classes,
-            Mode(r.mode),
-            r.departures,
-            r.authority == 1,
-            r.doubleSigned,
-            r.excluded
-        );
     }
 
     function _offer(uint64 id) private view returns (Offer memory a, bool excluded) {

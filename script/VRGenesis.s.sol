@@ -170,6 +170,9 @@ contract VRGenesis is Script {
         address views = VRGovernanceFacet(g.governanceFacet).VIEWS();
         vm.serializeAddress(d, "views", views);
         vm.serializeBytes32(d, "viewsCodeHash", views.codehash);
+        address limits = QualityQueueFacet(g.qualityFacets[1]).LIMITS();
+        vm.serializeAddress(d, "qualityLimits", limits);
+        vm.serializeBytes32(d, "qualityLimitsCodeHash", limits.codehash);
         vm.serializeUint(d, "qualityProfile", g.qualityProfile);
         for (uint256 i = 0; i < 4; ++i) {
             string memory key = string.concat("qualityFacet", vm.toString(i));

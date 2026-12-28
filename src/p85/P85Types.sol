@@ -73,6 +73,7 @@ struct Manifest {
     address treasury;
     uint128 bondUnit;
     uint128 minBond;
+    uint128 maxVotingStake; // the most stake that counts for votes at genesis, on a compact VR generation
     Limits limits;
     GenesisAssignment genesis;
     ElectionParams electionParams;
