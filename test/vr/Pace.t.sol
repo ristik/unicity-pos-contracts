@@ -28,16 +28,16 @@ contract PaceTest is Test, FastJson {
         uint256 steps;
         uint256 shards;
         for (uint256 i = 0; i < n; ++i) {
-            string memory at = string.concat(".vectors[", vm.toString(i), "]");
-            string memory name = _js(string.concat(at, ".name"));
-            string memory op = _js(string.concat(at, ".op"));
-            uint256 want = _ju(string.concat(at, ".expect.broken"));
+            string memory path = string.concat(".vectors[", vm.toString(i), "]");
+            string memory name = _js(string.concat(path, ".name"));
+            string memory op = _js(string.concat(path, ".op"));
+            uint256 want = _ju(string.concat(path, ".expect.broken"));
             if (_is(op, "pace.check")) {
-                assertEq(h.check(_timing(string.concat(at, ".input"))), want, name);
+                assertEq(h.check(_timing(string.concat(path, ".input"))), want, name);
                 ++checks;
             } else if (_is(op, "pace.step")) {
-                Timing memory from = _timing(string.concat(at, ".input.from"));
-                Timing memory to = _timing(string.concat(at, ".input.to"));
+                Timing memory from = _timing(string.concat(path, ".input.from"));
+                Timing memory to = _timing(string.concat(path, ".input.to"));
                 assertEq(h.checkStep(from, to), want, name);
                 ++steps;
             } else {
@@ -90,15 +90,15 @@ contract PaceTest is Test, FastJson {
         assertLe(h.checkStep(from, to), Pace.RANGE);
     }
 
-    function _timing(string memory at) internal view returns (Timing memory t) {
+    function _timing(string memory path) internal view returns (Timing memory t) {
         t.rootRound = _value(at, ".rootRound");
         t.earlyEnd = _value(at, ".earlyEnd");
         t.blockInterval = _value(at, ".blockInterval");
         t.t2 = _value(at, ".t2");
     }
 
-    function _value(string memory at, string memory key) internal view returns (uint64) {
-        uint256 v = vm.parseUint(_js(string.concat(at, key)));
+    function _value(string memory path, string memory key) internal view returns (uint64) {
+        uint256 v = vm.parseUint(_js(string.concat(path, key)));
         assertLe(v, type(uint64).max);
         return uint64(v);
     }
