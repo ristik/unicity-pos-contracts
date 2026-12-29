@@ -225,7 +225,9 @@ contract StakeChangeTest is StakeValuesBase {
         bytes memory payload = _switchPayload(holder);
         vm.mockCall(holder, abi.encodeCall(IStakeCustody.bondUnit, ()), abi.encode(20 * UCT));
         vm.prank(MULTISIG);
-        vm.expectRevert(abi.encodeWithSelector(VRShared.QueueRefused.selector, VRChanges.BAD_METADATA));
+        vm.expectRevert(
+            abi.encodeWithSelector(VRShared.QueueRefused.selector, VRChanges.BAD_METADATA)
+        );
         vr.queue(VRC.K_SET_MODULE, payload);
     }
 
