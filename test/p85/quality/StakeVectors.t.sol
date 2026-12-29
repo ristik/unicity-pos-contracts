@@ -75,7 +75,8 @@ contract StakeVectorsTest is QualityBase {
             seats[i].generation = 1;
             seats[i].principal = row[1] * 1 ether;
             seats[i].weight = seats[i].rawWeight = uint64(row[2]);
-            if (row.length == 4) seats[i].rootKeyHash = bytes32(row[3]);
+            if (row.length >= 4) seats[i].rootKeyHash = bytes32(row[3]);
+            if (row.length == 5) seats[i].weight = uint64(row[4]);
         }
     }
 }

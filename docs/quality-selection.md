@@ -113,8 +113,8 @@ checked again. For a new roster:
 
 - A new member, or one with new keys, needs the minimum bond and gets no weight
   above the limit.
-- A sitting member may stay below the minimum bond or above the limit if its
-  votes don't rise.
+- A sitting member may stay below the minimum bond or above the limit if neither
+  its raw weight nor its votes rise.
 - Members below the minimum bond leave after scheduled removals and silent
   members, smallest stake first. If the change limits don't permit it, they
   stay, and the rest of the election goes on. The registry's own repair keeps

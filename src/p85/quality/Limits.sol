@@ -529,6 +529,7 @@ library Limits {
         uint256 mask = 0;
         uint256 d = 0;
         uint256 servicePoor = 0;
+        uint256[16] memory priorRaw;
         bool poorDeparture = false;
         uint256 j = 0;
         for (uint256 i = 0; i < old.length; ++i) {
@@ -546,6 +547,7 @@ library Limits {
                     t.units[j] = old[i].rawWeight < backed ? old[i].rawWeight : backed;
                 }
                 t.bit[j] = 1 << i;
+                priorRaw[j] = old[i].rawWeight;
                 t.prior[j] = old[i].weight;
                 continue;
             }
@@ -589,10 +591,10 @@ library Limits {
             Seat memory seat = next[i];
             if (t.raw[i] != seat.rawWeight) return false;
             // Below the minimum or above the limit only a carried seat may stay,
-            // and only without gaining votes.
+            // and only without gaining raw weight or votes.
             if (
                 (seat.principal < p.minBond || seat.rawWeight > votingUnits(p, seat.principal))
-                    && (t.bit[i] == 0 || t.votes[i] > t.prior[i])
+                    && (t.bit[i] == 0 || seat.rawWeight > priorRaw[i] || t.votes[i] > t.prior[i])
             ) return false;
         }
         return true;
