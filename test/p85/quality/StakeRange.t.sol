@@ -78,12 +78,21 @@ contract StakeRangeTest is QualityBase {
             if (x.q.excluded & (1 << i) != 0) excluded += x.old[i].weight;
         }
         if (3 * excluded >= x.e.collectorWeight) x.q.excluded = 0;
+        // In two of three cases two members have a new key staged, for the whole sweep.
+        uint16 staged = 0;
+        if (rnd(3) != 0) {
+            uint256 first = rnd(x.old.length);
+            uint256 second = (first + 1 + rnd(x.old.length - 1)) % x.old.length;
+            staged = uint16((1 << first) | (1 << second));
+            x.q.offers[first].bindingRef = bytes32("first key");
+            x.q.offers[second].bindingRef = bytes32("second key");
+        }
         uint160 done = 0;
         for (uint256 page = 1;; ++page) {
             vm.cool(address(engine));
             uint256 g = gasleft();
             (Decision memory d, uint256 trials) = engine.select(
-                x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 0, 0, x.q.excluded, done
+                x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, staged, staged, x.q.excluded, done
             );
             g -= gasleft();
             if (g > high) high = g;
@@ -114,6 +123,8 @@ contract StakeRangeTest is QualityBase {
             if (pick.offerIndex >= x.old.length) {
                 require(o.principal >= x.p.minBond, "below minimum");
                 require(uint256(pick.rawWeight) * x.p.bondUnit <= x.p.maxVotingStake, "above limit");
+            } else if (d.departures[pick.offerIndex] == uint8(Departure.AuthorizedRebinding)) {
+                next[i].rootKeyHash = o.bindingRef;
             }
         }
         require(
@@ -175,6 +186,8 @@ contract StakeRangeTest is QualityBase {
         for (uint256 l = 128; l <= Service.MAX_SEAT_VOTES; l *= 2) {
             _pair(n, 10, l);
             _pair(n, 100, l);
+            _pair(n, 10, l - 1);
+            _pair(n, 100, l - 1);
         }
         _report(n);
     }
@@ -210,6 +223,9 @@ contract StakeRangeTest is QualityBase {
 
     function test_seats13() public {
         _near(13);
+    }
+
+    function test_seats13Distant() public {
         _distant(13);
     }
 

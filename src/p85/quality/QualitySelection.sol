@@ -48,6 +48,7 @@ library QualitySelection {
         bool fine;
         uint256 floor; // lowest award of an entrant
         uint256 grid; // distance between its awards
+        uint256 limit; // most votes of a seat
         uint256 over; // O bits above the voting limit
         uint256 members; // offer bits
         uint256 departed; // O bits
@@ -536,7 +537,8 @@ library QualitySelection {
             for (uint256 i = 0; i < s.old.length; ++i) {
                 if (over & (1 << i) == 0) continue;
                 uint256 j = s.index[i];
-                s.units[j] = pass == 0 ? s.maximum[j] : s.old[i].rawWeight;
+                // Not maximum: with a staged key that is the entry level of the new key.
+                s.units[j] = pass == 0 ? s.limit : s.old[i].rawWeight;
             }
             if (pass == 0 && _test(s, s.members, s.departed, s.departures, s.arrivals)) {
                 s.resized = true;
@@ -673,9 +675,10 @@ library QualitySelection {
         s.bounded = p.maxVotingStake != type(uint128).max;
         s.fine = s.bounded && p.maxVotingStake > 4 * uint256(p.bondUnit);
         s.floor = s.grid = 1;
+        s.limit = p.maxVotingStake / p.bondUnit;
         if (s.fine) {
             s.floor = p.minBond / p.bondUnit;
-            uint256 range = p.maxVotingStake / p.bondUnit - s.floor;
+            uint256 range = s.limit - s.floor;
             if (range != 0) s.grid = (range + 1) / 2;
         }
 
