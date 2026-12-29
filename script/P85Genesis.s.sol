@@ -91,6 +91,7 @@ contract P85Genesis is Script {
                     json, vm.keyExistsJson(json, ".minBond") ? ".minBond" : ".bondUnit"
                 )
             ),
+            maxVotingStake: 0, // without the registry the stake that counts has no limit
             limits: Limits({
                 vMax: uint32(vm.envUint("P85_V_MAX")),
                 lMax: uint32(vm.envUint("P85_L_MAX")),
@@ -182,6 +183,7 @@ contract P85Genesis is Script {
         vm.serializeBytes32(d, "electionPublicationCodeHash", publicationImpl.codehash);
         vm.serializeAddress(d, "evidence", address(factory.EVIDENCE()));
         vm.serializeAddress(d, "selection", address(factory.ELECTION().selection()));
+        vm.serializeAddress(d, "selectionCore", address(factory.ELECTION().selection().CORE()));
         vm.serializeAddress(d, "reader", address(factory.ELECTION().reader()));
         vm.serializeAddress(d, "policy", address(factory.POLICY()));
         vm.serializeAddress(d, "rewardPool", address(factory.REWARDS()));

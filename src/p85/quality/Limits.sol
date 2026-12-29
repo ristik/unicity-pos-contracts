@@ -7,9 +7,6 @@ import {Service} from "./Service.sol";
 /// @notice Exact integer conversion and the joint O -> S -> O authorization.
 /// @dev Reuse the scratch arrays across rejected trials. No accepted state aliases them.
 library Limits {
-    /// Immutable governed genesis parameter in base units, independent of the bond floor.
-    uint128 internal constant MAX_VOTING_STAKE = 200 ether;
-
     function votingUnits(PolicySpec memory p, uint256 principal) internal pure returns (uint256) {
         return (principal > p.maxVotingStake ? p.maxVotingStake : principal) / p.bondUnit;
     }
@@ -138,9 +135,13 @@ library Limits {
         uint64 last = 0;
         for (uint256 i = 0; i < t.n; ++i) {
             Seat memory a = roster[i];
-            if (a.id <= last || a.principal < p.minBond) revert InvalidSnapshot();
             uint256 backed = votingUnits(p, a.principal);
-            if (a.rawWeight > backed) revert InvalidSnapshot();
+            // Only the genesis roster is measured against the minimum and limit here.
+            // Later checks do it for every seat that is not simply carried over.
+            if (
+                a.id <= last || (genesis && a.principal < p.minBond)
+                    || a.rawWeight > (genesis ? backed : a.principal / p.bondUnit)
+            ) revert InvalidSnapshot();
             if (a.rawWeight < backed || a.principal > p.maxVotingStake) t.capped |= 1 << i;
             t.units[i] = genesis ? backed : a.rawWeight;
             last = a.id;
@@ -221,38 +222,126 @@ library Limits {
         }
     }
 
-    /// Largest surviving vote sum over subsets costing at most the residual F.
-    /// Descending capacities use each surviving identity once, including
-    /// a changed key. An entrant has no prior votes. K itself is frozen O.
-    function _groups(Trial memory t, uint256 budget, uint256 limit) private pure returns (bool) {
-        uint256[] memory best = new uint256[](budget + 1);
+    /// True if no group whose old votes fit in the budget has more than limit surviving votes. A member contributes the smaller of
+    /// its old and new votes. An entrant has no old votes. K itself is frozen O.
+    /// Two members are set aside and the others are dealt into two halves of at most seven. Each half has a list of its groups (old
+    /// votes in the high word, surviving votes in the low one), sorted, without groups above the budget and without those that
+    /// another group beats at no higher cost. For each choice of the two, one pass over both lists finds the best pair. So the
+    /// work has a bound that does not depend on the votes.
+    function _groups(Trial memory t, uint256 budget, uint256 limit) private pure returns (bool ok) {
         uint256[16] memory prior = t.prior;
         uint256[16] memory votes = t.votes;
         uint256 n = t.n;
-        bool ok = true;
-        // Descending cells keep the preceding row available at k-cost.
-        // Each array has 16 cells, and the budget is at most 21845.
+        // The lists are scratch after the free pointer, reused by the next trial: three buffers of 128 groups and the end mark.
         assembly ("memory-safe") {
-            let last := add(add(best, 32), shl(5, budget))
+            // Add a member to the list at src: merge the list with a copy that has the member in every group. The next group is the
+            // smaller of x and y, so the first one above the budget ends both. It is written after the tail, which moves only if
+            // the group has more surviving votes.
+            function join(src, tail, member, cap) {
+                let shifted := src
+                let y := member
+                mstore(tail, 0)
+                src := add(src, 32)
+                let x := mload(src)
+                for {} 1 {} {
+                    for {} lt(y, x) {} {
+                        if gt(y, cap) {
+                            mstore(add(tail, 32), shl(128, 1))
+                            leave
+                        }
+                        let more := gt(and(y, 0xffffffff), and(mload(tail), 0xffffffff))
+                        mstore(add(tail, 32), y)
+                        tail := add(tail, shl(5, more))
+                        shifted := add(shifted, 32)
+                        y := add(mload(shifted), member)
+                    }
+                    if gt(x, cap) {
+                        mstore(add(tail, 32), shl(128, 1))
+                        leave
+                    }
+                    let more := gt(and(x, 0xffffffff), and(mload(tail), 0xffffffff))
+                    mstore(add(tail, 32), x)
+                    tail := add(tail, shl(5, more))
+                    src := add(src, 32)
+                    x := mload(src)
+                }
+            }
+
+            // Up the left list while the groups fit with this partner, then down the right one from its last group. In both more
+            // votes cost more, so the last one that fits is the best for the partner. Returns the low bits of all best groups.
+            function pass(left, right, last, chosen, cap) -> bits {
+                let both := 0
+                for {} 1 {} {
+                    let partner := add(mload(last), chosen)
+                    for {} 1 {} {
+                        let next := add(mload(left), partner)
+                        if gt(next, cap) { break }
+                        both := next
+                        left := add(left, 32)
+                    }
+                    bits := or(bits, both)
+                    if eq(last, right) { break }
+                    last := sub(last, 32)
+                }
+                bits := and(bits, 0xffffffff)
+            }
+
+            let cap := or(shl(32, budget), 0xffffffff)
+            let left := mload(0x40)
+            let right := add(left, 0x1020)
+            let spare := add(right, 0x1020)
+            mstore(left, 0)
+            mstore(add(left, 32), shl(128, 1))
+            mstore(right, 0)
+            mstore(add(right, 32), shl(128, 1))
+            let first := 0
+            let second := 0
+            let turn := 0
             for { let i := 0 } lt(i, shl(5, n)) { i := add(i, 32) } {
                 let cost := mload(add(prior, i))
                 if iszero(cost) { continue }
-                let value := mload(add(votes, i))
-                if gt(value, cost) { value := cost }
-                let delta := shl(5, cost)
-                let end := add(best, delta)
-                for { let cell := last } gt(cell, end) { cell := sub(cell, 32) } {
-                    let gain := add(mload(sub(cell, delta)), value)
-                    if gt(gain, limit) {
-                        ok := 0
-                        break
-                    }
-                    if gt(gain, mload(cell)) { mstore(cell, gain) }
+                let member := mload(add(votes, i))
+                if gt(member, cost) { member := cost }
+                member := or(shl(32, cost), member)
+                if iszero(first) {
+                    first := member
+                    continue
                 }
-                if iszero(ok) { break }
+                if iszero(second) {
+                    second := member
+                    continue
+                }
+                // In turn a member for each list. Two calls keep the function apart in the compiled code, with its variables on
+                // the stack; inline it costs twice the gas.
+                let extended := spare
+                turn := iszero(turn)
+                switch turn
+                case 0 {
+                    join(left, extended, member, cap)
+                    spare := left
+                    left := extended
+                }
+                default {
+                    join(right, extended, member, cap)
+                    spare := right
+                    right := extended
+                }
             }
+            let last := right
+            for {} iszero(shr(128, mload(add(last, 32)))) {} { last := add(last, 32) }
+            // All sums are below 2^17. With this start, bit 31 of a group is set exactly if it has more than limit votes.
+            let start := sub(0x7fffffff, limit)
+            first := add(first, start)
+            let bits := pass(left, right, last, start, cap)
+            if lt(bits, 0x80000000) { bits := pass(left, right, last, first, cap) }
+            if lt(bits, 0x80000000) {
+                bits := pass(left, right, last, add(start, second), cap)
+            }
+            if lt(bits, 0x80000000) {
+                bits := pass(left, right, last, add(first, second), cap)
+            }
+            ok := lt(bits, 0x80000000)
         }
-        return ok;
     }
 
     function _distance(Base memory b, uint256 n) private pure returns (uint256) {
@@ -440,6 +529,7 @@ library Limits {
         uint256 mask = 0;
         uint256 d = 0;
         uint256 servicePoor = 0;
+        uint256[16] memory priorRaw;
         bool poorDeparture = false;
         uint256 j = 0;
         for (uint256 i = 0; i < old.length; ++i) {
@@ -452,9 +542,12 @@ library Limits {
                 // the quarter cap so incidental clipping is still allowed.
                 if (next[j].rawWeight < old[i].rawWeight && proven & excluded & (1 << i) == 0) {
                     uint256 backed = votingUnits(p, next[j].principal);
+                    // Still above the limit, it was only clipped by the quarter cap.
+                    if (next[j].rawWeight > backed) backed = next[j].principal / p.bondUnit;
                     t.units[j] = old[i].rawWeight < backed ? old[i].rawWeight : backed;
                 }
                 t.bit[j] = 1 << i;
+                priorRaw[j] = old[i].rawWeight;
                 t.prior[j] = old[i].weight;
                 continue;
             }
@@ -495,7 +588,14 @@ library Limits {
         if (!service && a != 0) return false;
         if (!feasible(b, t, mask, d, a, poorDeparture)) return false;
         for (uint256 i = 0; i < next.length; ++i) {
-            if (t.raw[i] != next[i].rawWeight) return false;
+            Seat memory seat = next[i];
+            if (t.raw[i] != seat.rawWeight) return false;
+            // Below the minimum or above the limit only a carried seat may stay,
+            // and only without gaining raw weight or votes.
+            if (
+                (seat.principal < p.minBond || seat.rawWeight > votingUnits(p, seat.principal))
+                    && (t.bit[i] == 0 || seat.rawWeight > priorRaw[i] || t.votes[i] > t.prior[i])
+            ) return false;
         }
         return true;
     }

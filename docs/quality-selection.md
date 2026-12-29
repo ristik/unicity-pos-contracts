@@ -68,9 +68,13 @@ uses fixed thresholds for this, so the policy must have the same ones.
 
 ## Voting increments and page limits
 
-The fine policy uses a 10 UCT vote unit, a 100 UCT minimum bond and a 200 UCT
-voting ceiling. It applies only to this exact combination. Rank applicants by
-their full principal and try entry awards of 200, 150 and 100 UCT, starting at
+The fine policy applies when the voting limit is above four vote units. The
+minimum bond and the limit must then be multiples of the unit, the minimum at
+least ten units, and the limit times the largest roster at most 65,536 units.
+The genesis plan sets all three values, for example a unit of 10 UCT, a minimum
+bond of 100 UCT and a voting limit of 200 UCT. Rank applicants by their full
+principal and try up to three entry awards: the limit, the minimum and one
+between them (200, 150 and 100 UCT in the example), starting at
 the largest backed level. Keep the cap flag if the award leaves whole units
 unused. The remaining stake can qualify for an increase in a later election.
 Changing keys also uses the entry awards. For example, a validator with
@@ -79,8 +83,8 @@ remaining vote at a later election as a healthy survivor.
 
 Routine first completes the roster changes and any proven reductions. It then
 tries the largest outstanding increment for all eligible healthy survivors,
-limiting each to its backed weight. Decrease the common increment one unit at
-a time until it passes. Then try one further unit per raiser in increasing ID
+limiting each to its backed weight. Decrease the common increment in at most
+ten equal steps until it passes. Then try one further unit per raiser in increasing ID
 order, even if no common step passed. Hold and emergency repair skip raises.
 Each trial and the final check use the existing continuity and service limits.
 
@@ -89,7 +93,7 @@ the earlier finite policies stop at four units. With the fine policy a
 departure takes at most 26 trials. Each of three entry levels can occur with
 or without a cap, with at most three, two or one awards respectively. Include
 removal alone and allow a second attempt with proven reductions in every case.
-The common step has its own action at bit 95 and takes at most 20 trials.
+The common step has its own action at bit 95 and takes at most ten trials.
 Growth uses bits starting at 80 and cannot reach 95 under the turnover limit.
 Each individual increase uses its existing seat action.
 
@@ -99,6 +103,38 @@ advertise only 10 million at genesis. They require a healthy reservation
 under that lower limit and bound the whole cold evidence call separately.
 The selector test in `SelectionBudget.t.sol` also bounds the uneven
 16-seat case with a full waiting list.
+
+## Members outside the values in force
+
+The registry's policy holds the minimum bond and the voting limit in force. If
+they differ from the values under which a committee was elected, that committee
+and an exact return to it stay valid. Only the stake behind each weight is
+checked again. For a new roster:
+
+- A new member, or one with new keys, needs the minimum bond and gets no weight
+  above the limit.
+- A sitting member may stay below the minimum bond or above the limit if neither
+  its raw weight nor its votes rise.
+- Members below the minimum bond leave after scheduled removals and silent
+  members, smallest stake first. If the change limits don't permit it, they
+  stay, and the rest of the election goes on. The registry's own repair keeps
+  them unless their stake has fallen since they were elected.
+- Weights above the limit are lowered together after the departures (action
+  bit 94). If the change limits don't permit it, all of them stay and the next
+  election tries again. Such a weight may still be clipped by the quarter cap.
+
+Governance changes the two values with `SetStakeValues(minimumBond, votingLimit)`,
+change kind 12. Both are whole votes, the minimum is at least ten votes, the
+limit is at least the minimum and at most 4,096 votes, so that the votes of
+sixteen members are never divided. A genesis follows the same relations.
+At most a quarter of the members may be below a new minimum, and as many as the
+smallest permitted committee must hold it. The registry checks this before it schedules the change;
+the roots check it for the committees of the result that carries the change. The
+Boundary of that result puts the values in force, and the next election uses
+them. Only one such change can be pending.
+
+`test/p85/fixtures/stake-values.json` has accepted and refused rosters for these
+rules, for this repository and for the root.
 
 ## Reproduction
 

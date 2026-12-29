@@ -147,6 +147,10 @@ abstract contract P85Base is Test {
         return uint128(100 * UCT);
     }
 
+    function _maxVotingStake() internal pure virtual returns (uint128) {
+        return uint128(200 * UCT);
+    }
+
     function _manifestLimits() internal view virtual returns (Limits memory) {
         return Limits({vMax: 128, lMax: 8, rMax: 4, maxBatch: 32});
     }
@@ -207,6 +211,7 @@ abstract contract P85Base is Test {
             treasury: treasury,
             bondUnit: _bondUnit(),
             minBond: _minimumBond(),
+            maxVotingStake: _maxVotingStake(),
             limits: _manifestLimits(),
             genesis: GenesisAssignment({
                 assignmentID: GENESIS_ASSIGNMENT,
@@ -276,6 +281,7 @@ abstract contract P85Base is Test {
             treasury: treasury,
             bondUnit: uint128(100 * UCT),
             minBond: manualMinBond,
+            maxVotingStake: _maxVotingStake(),
             limits: limits,
             genesis: g,
             electionParams: _electionParams(),
@@ -311,7 +317,8 @@ abstract contract P85Base is Test {
                 ids[i].evmKey,
                 ids[i].operatorPayee,
                 ids[i].rootNodeID,
-                ids[i].evmNodeID
+                ids[i].evmNodeID,
+                _maxVotingStake()
             );
         }
         custody.sealGenesis();

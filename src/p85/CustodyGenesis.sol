@@ -101,14 +101,15 @@ contract CustodyGenesis is CustodyStorage {
         bytes calldata evmKey,
         address operatorPayee,
         bytes32 rootNode,
-        bytes32 evmNode
+        bytes32 evmNode,
+        uint128 maxVotingStake
     ) external payable {
         if (msg.sender != FACTORY) revert NotFactory();
         if (!genesisStarted || initialized) revert NotInitialized();
         // Only voting units are capped. Preserve the full funded lot.
         uint256 weight = msg.value / bondUnit;
-        if (_compact() && weight > VoteLimits.MAX_VOTING_STAKE / bondUnit) {
-            weight = VoteLimits.MAX_VOTING_STAKE / bondUnit;
+        if (_compact() && weight > maxVotingStake / bondUnit) {
+            weight = maxVotingStake / bondUnit;
         }
         if (
             owner == address(0) || withdrawal == address(0) || operatorPayee == address(0)
@@ -363,7 +364,7 @@ contract CustodyGenesis is CustodyStorage {
             ) revert WrongKey();
             uint256 lot = _generationLots[m.id][m.generation][0];
             uint256 backing = _lots[lot].remaining;
-            if (backing < minBond || backing < uint256(m.rawWeight) * bondUnit) {
+            if (backing < uint256(m.rawWeight) * bondUnit) {
                 revert InsufficientCoverage();
             }
             uint256 installed = assignmentPrincipal(lastAckedAssignment, m.id);
@@ -399,7 +400,7 @@ contract CustodyGenesis is CustodyStorage {
             for (uint256 k = 0; k < lots.length; ++k) {
                 backing += _lots[lots[k]].remaining;
             }
-            if (backing < minBond || backing < uint256(m.rawWeight) * bondUnit) {
+            if (backing < uint256(m.rawWeight) * bondUnit) {
                 revert InsufficientCoverage();
             }
             uint256 installed = assignmentPrincipal(lastAckedAssignment, m.id);

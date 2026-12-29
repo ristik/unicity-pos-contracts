@@ -95,7 +95,8 @@ contract StakeCustody is CustodyStorage {
         bytes calldata,
         address,
         bytes32,
-        bytes32
+        bytes32,
+        uint128
     ) external payable {
         _genesis();
     }

@@ -96,6 +96,9 @@ contract QualityGateFacet is VRShared {
         p.maxSeats = uint8(v.committeeLimits.nMax);
         p.regular = Interval(v.module.maxElectionInterval, v.module.maxElectionSeconds);
         p.emergencyMin = Interval(v.emergency.progress, v.emergency.ucTime);
+        // The values in force outlive a change of module.
+        p.minBond = s.spec.minBond;
+        p.maxVotingStake = s.spec.maxVotingStake;
         s.retryService = false;
         s.policy = address(0);
         s.custody = address(0);
@@ -114,10 +117,15 @@ contract QualityGateFacet is VRShared {
             p.gapOffset = 4;
             p.maxOffers = 20;
             p.maxLots = 1;
-            p.bondUnit = IStakeCustody(s.custody).bondUnit();
-            p.minBond = IStakeCustody(s.custody).minBond();
-            // Only compact governed custody uses the regen13 stake ceiling.
-            p.maxVotingStake = v.hookLimits.vMax > 8 ? Limits.MAX_VOTING_STAKE : type(uint128).max;
+            if (s.fixedBondUnit == 0) s.fixedBondUnit = IStakeCustody(s.custody).bondUnit();
+            p.bondUnit = s.fixedBondUnit;
+            if (p.minBond == 0) {
+                p.minBond = IStakeCustody(s.custody).minBond();
+                // Only compact governed custody uses the stake ceiling.
+                p.maxVotingStake = v.hookLimits.vMax > 8
+                    ? IQualityPolicy(s.policy).maxVotingStake()
+                    : type(uint128).max;
+            }
             p.maxVotes = 65536;
             p.shareCap = Rate(1, 4);
             p.poorRate = Rate(1, 2);

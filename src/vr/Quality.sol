@@ -145,10 +145,12 @@ interface IQuality {
     ) external;
 
     function consumeOrdinary(bytes32 origin) external returns (uint8);
+    function enoughHold(uint128 minimum) external view returns (bool);
     function checkLimits(QualityResult calldata r) external view returns (bool);
 }
 
 interface IQualityPolicy {
+    function maxVotingStake() external view returns (uint128);
     function activateQuality(uint64 p, uint64 t) external;
     function policySource() external view returns (address);
     function openResult() external view returns (bytes32);
@@ -249,6 +251,8 @@ library Quality {
         bool retryService;
         uint16 moved;
         uint16 evaluatedExclusions;
+        // The first PoS unit survives a switch to a module without stakes.
+        uint128 fixedBondUnit;
     }
 
     function state() internal pure returns (State storage s) {
@@ -267,7 +271,10 @@ library Quality {
     }
 
     function forward(uint256 i) internal {
-        address target = facet(i);
+        run(facet(i));
+    }
+
+    function run(address target) internal {
         // forge-lint: disable-next-line(controlled-delegatecall)
         assembly ("memory-safe") {
             let ptr := mload(0x40)

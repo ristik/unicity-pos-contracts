@@ -6,6 +6,7 @@ import {VRBase} from "./VRBase.sol";
 import {FastJson} from "./FastJson.sol";
 import {MockModule, MockHolder} from "./VRMocks.sol";
 import {VRShared} from "../../src/vr/VRShared.sol";
+import {IQuality} from "../../src/vr/Quality.sol";
 import {VRC} from "../../src/vr/VRConstants.sol";
 import {VRChanges} from "../../src/vr/VRChanges.sol";
 
@@ -40,6 +41,15 @@ contract VRStateMachineTest is VRBase, FastJson {
         _setUpVR(5, 1, 5, 16);
         baseP = progress;
         baseT = ucTime;
+        // The module of these traces has no stake. A bond unit in Quality.State.spec and a mocked rule admit SetStakeValues.
+        vm.store(
+            address(vr),
+            bytes32(uint256(keccak256("unicity.vr.quality.storage.v1")) + 32),
+            bytes32(uint256(10 ether) << 32)
+        );
+        vm.mockCall(
+            address(vr), abi.encodeWithSelector(IQuality.enoughHold.selector), abi.encode(true)
+        );
     }
 
     // =============================================================================================
@@ -59,7 +69,7 @@ contract VRStateMachineTest is VRBase, FastJson {
 
     function test_changeLifecycle() public {
         _load();
-        assertEq(_runOps("change.lifecycle"), 5, "change.lifecycle vector count");
+        assertEq(_runOps("change.lifecycle"), 7, "change.lifecycle vector count");
     }
 
     function test_parameters() public {
@@ -270,6 +280,9 @@ contract VRStateMachineTest is VRBase, FastJson {
             return abi.encode(uint64(2_000_000), uint64(8), address(0xFEE));
         }
         if (kind == VRC.K_SET_PARAMETERS) return _timingPayload(800, 500, 10_000, 18_000);
+        if (kind == VRC.K_SET_STAKE_VALUES) {
+            return abi.encode(uint128(150 ether), uint128(200 ether));
+        }
         revert("no default payload");
     }
 
@@ -290,6 +303,20 @@ contract VRStateMachineTest is VRBase, FastJson {
         }
         _clock(a);
         uint8 kind = uint8(_ju(string.concat(a, ".kind")));
+        if (!_jhas(string.concat(a, ".id"))) {
+            bool full = _is(want, "TooManyPending");
+            assertTrue(full || bytes(want).length == 0);
+            vm.prank(governor);
+            if (full) {
+                vm.expectRevert(
+                    abi.encodeWithSelector(
+                        VRShared.QueueRefused.selector, VRChanges.TOO_MANY_PENDING
+                    )
+                );
+            }
+            vr.queue(kind, _payload(kind, 0));
+            return;
+        }
         uint64 id = uint64(_ju(string.concat(a, ".id")));
         assertEq(_queue(kind, _payload(kind, id)), id, _m("queue id"));
     }

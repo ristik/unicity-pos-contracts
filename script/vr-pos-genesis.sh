@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the PoS-prototype VR generation's contracts genesis (VT-04, bft-core#1144): ValidatorRegistry 0xff..03 with its facets 0xff..04-06,
-# the PosElectionAdapter 0xff..07, the FoundationMultisig 0xff..09 and the P85 stack (custody holder 0, election, evidence, selection engine,
+# the PosElectionAdapter 0xff..07, the FoundationMultisig 0xff..09 and the P85 stack (custody holder 0, election, evidence, selection engine and its core,
 # reader, governed policy, reward pool, factory) constructed from the plan `ubft vr-genesis plan` writes plus its `pos` object, and folds the
 # state into:
 #   <out>/alloc.json       genesis alloc entries {address: {balance, code, storage, nonce}} of exactly those accounts
@@ -24,10 +24,10 @@ from pathlib import Path
 work, out = sys.argv[1], sys.argv[2]
 state = json.load(open(f"{work}/state.json"))
 dep = json.load(open(f"{work}/deployment.json"))
-core = ("views", "qualityFacet0", "qualityFacet1", "qualityFacet2", "qualityFacet3", "registry", "governanceFacet", "repairFacet", "recordsFacet", "module", "governor")
+core = ("views", "qualityFacet0", "qualityFacet1", "qualityFacet2", "qualityFacet3", "qualityLimits", "registry", "governanceFacet", "repairFacet", "recordsFacet", "module", "governor")
 if "standingFacet" in dep:
     core += ("standingFacet",)
-stack = ("factory", "custody", "genesisImpl", "identityImpl", "election", "electionPublication", "evidence", "selection", "reader", "policy", "rewardPool")
+stack = ("factory", "custody", "genesisImpl", "identityImpl", "election", "electionPublication", "evidence", "selection", "selectionCore", "reader", "policy", "rewardPool")
 keep = {dep[k].lower() for k in core + stack}
 if len(keep) != len(core) + len(stack):
     sys.exit("the deployment names fewer distinct accounts than expected")
@@ -48,6 +48,7 @@ if missing:
 names = [
     "ValidatorRegistryPos", "VRGovernanceFacetPos", "VRRecordsFacetPos", "VRRepairFacetPos",
     "VRViews", "QualityGateFacet", "QualityQueueFacet", "QualityActionFacet", "QualityHistoryFacet",
+    "QualityLimitsFacet", "QualitySelectionCore",
     "PosElectionAdapter", "FoundationMultisig", "PosFactory", "StakeCustody", "CustodyGenesis",
     "CustodyIdentity", "ElectionPolicy", "ElectionPublication", "Evidence", "QualitySelectionEngine",
     "EligibilityReader", "GovernanceParams", "RewardPool",

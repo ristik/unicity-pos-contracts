@@ -10,6 +10,7 @@ import {VRCodec} from "./VRCodec.sol";
 import {VRC} from "./VRConstants.sol";
 import {VRChanges} from "./VRChanges.sol";
 import {Quality, IQuality, IQualityAdapter} from "./Quality.sol";
+import {PolicySpec} from "../p85/quality/QualityTypes.sol";
 import {VRLayout} from "./VRLayout.sol";
 import {VRShared} from "./VRShared.sol";
 import {
@@ -90,8 +91,10 @@ contract VRGovernanceFacet is VRShared {
             knownRootEpoch: $.status.knownRootEpoch,
             ucTime: t,
             pending: $.pending.pendingCount,
-            pendingParameters: _pendingParameters(),
+            pendingParameters: _pending(VRC.K_SET_PARAMETERS),
             parametersVersion: $.parameters.version,
+            stakeValuesPending: _pending(VRC.K_SET_STAKE_VALUES) != 0,
+            bondUnit: _bondUnit(),
             pendingForce: $.pending.pendingForce,
             removalPending: kind == VRC.K_FORCE_REMOVE && _removalPending(keccak256(payload)),
             committee: _committeeIds(),
@@ -109,6 +112,7 @@ contract VRGovernanceFacet is VRShared {
                 address(uint160(VRChanges.field(payload, 0))), bytes32(VRChanges.field(payload, 1))
             );
             if (me != 0) revert QueueRefused(me);
+            if (!_matchesBondUnit(meta)) revert QueueRefused(VRChanges.BAD_METADATA);
             $.changeModule[$.counters.nextChangeId] = meta;
             $.changeEmergency[$.counters.nextChangeId] =
                 VRLayout.ElectionClock(meta.maxElectionInterval, meta.maxElectionSeconds, 0);
@@ -149,12 +153,17 @@ contract VRGovernanceFacet is VRShared {
         return false;
     }
 
-    function _pendingParameters() private view returns (uint256 count) {
+    function _pending(uint8 kind_) private view returns (uint256 count) {
         VRLayout.VRStorage storage $ = VRLayout.load();
         uint256 n = $.pendingIds.length;
         for (uint256 i = 0; i < n; ++i) {
-            if ($.changes[$.pendingIds[i]].kind == VRC.K_SET_PARAMETERS) ++count;
+            if ($.changes[$.pendingIds[i]].kind == kind_) ++count;
         }
+    }
+
+    function _bondUnit() private view returns (uint128) {
+        PolicySpec storage p = Quality.state().spec;
+        return p.maxVotingStake == type(uint128).max ? 0 : p.bondUnit;
     }
 
     /// @notice Cancels a Queued or Scheduled change (governor only); never once Bound.
@@ -191,6 +200,11 @@ contract VRGovernanceFacet is VRShared {
             }
             if ($.changes[latest].state == VRC.CH_SCHEDULED) _supersede(latest);
             $.pending.parameters = changeId;
+        } else if (ch.kind == VRC.K_SET_STAKE_VALUES) {
+            // The change can be tried again when more members hold the minimum. The roots judge the committee of the result.
+            uint256 minimum = VRChanges.field($.changePayload[changeId], 0);
+            // forge-lint: disable-next-line(unsafe-typecast)
+            if (!IQuality(address(this)).enoughHold(uint128(minimum))) revert PreconditionFailed();
         }
         if (ch.kind != VRC.K_MODULE_ACTION) {
             ch.state = VRC.CH_SCHEDULED;

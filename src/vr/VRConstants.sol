@@ -105,6 +105,7 @@ library VRC {
     uint8 internal constant K_SCHEDULE_ACTIVATION = 9;
     uint8 internal constant K_FORCE_REMOVE = 10;
     uint8 internal constant K_SET_PARAMETERS = 11;
+    uint8 internal constant K_SET_STAKE_VALUES = 12;
     uint8 internal constant CH_NONE = 0;
     uint8 internal constant CH_QUEUED = 1;
     uint8 internal constant CH_SCHEDULED = 2;

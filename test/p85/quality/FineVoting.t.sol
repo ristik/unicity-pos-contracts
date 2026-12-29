@@ -33,15 +33,103 @@ contract FineVotingTest is QualityBase {
         _check(x, d);
     }
 
-    function test_onlyTheExactFinePolicyExtendsTheBudget() public {
-        for (uint256 i; i < 3; ++i) {
-            Input memory x = _input(4, 4);
-            if (i == 0) ++x.p.bondUnit;
-            if (i == 1) --x.p.minBond;
-            if (i == 2) ++x.p.maxVotingStake;
+    function _stakes(uint128 unit, uint128 minimum, uint128 limit)
+        private
+        pure
+        returns (Input memory x)
+    {
+        x = _input(7, 7);
+        x.p.bondUnit = unit;
+        x.p.minBond = minimum;
+        x.p.maxVotingStake = limit;
+        x.gate.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), x.p));
+    }
+
+    function test_stakeValuesKeepTheirRelations() public {
+        uint128[3][8] memory refused = [
+            [uint128(10 ether + 1), 100 ether, 200 ether],
+            [uint128(10 ether), 100 ether - 1, 200 ether],
+            [uint128(10 ether), 100 ether, 200 ether + 1],
+            [uint128(10 ether), 90 ether, 200 ether], // nine votes
+            [uint128(10 ether), 105 ether, 200 ether],
+            [uint128(10 ether), 140 ether, 130 ether],
+            [uint128(0), 100 ether, 200 ether],
+            [uint128(10 ether), 100 ether, 40970 ether] // votes of 16 members would be divided
+        ];
+        for (uint256 i; i < refused.length; ++i) {
+            Input memory x = _stakes(refused[i][0], refused[i][1], refused[i][2]);
             vm.expectRevert(InvalidPolicy.selector);
             engine.select(x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 0, 0, 0, 0);
         }
+        uint128[2][4] memory allowed = [
+            [uint128(100 ether), 100 ether],
+            [uint128(100 ether), 150 ether],
+            [uint128(100 ether), 400 ether],
+            [uint128(100 ether), 40960 ether]
+        ];
+        for (uint256 i; i < allowed.length; ++i) {
+            Input memory x = _stakes(10 ether, allowed[i][0], allowed[i][1]);
+            assertEq(uint8(choose(x).reason), uint8(Reason.NoChange));
+        }
+    }
+
+    /// Eight members with 200 UCT, the first below a minimum of 140. Only one may leave.
+    function _below() private pure returns (Input memory x) {
+        x = _input(8, 8);
+        x.p.minBond = 140 ether;
+        x.gate.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), x.p));
+        for (uint256 i = 1; i < 8; ++i) {
+            x.q.offers[i].principal = x.old[i].principal = 200 ether;
+            x.old[i].weight = x.old[i].rawWeight = 20;
+        }
+        x.e.collectorWeight = 150;
+        x.q.underbonded = 1;
+        x.q.offers[0].eligible = false;
+    }
+
+    function test_scheduledRemovalGoesBeforeAMemberBelowTheMinimum() public view {
+        Input memory x = _below();
+        Decision memory d = choose(x);
+        assertEq(d.departures[0], uint8(Departure.BondIneligible));
+        x.q.removals = new ChangeRef[](1);
+        x.q.removals[0] = ChangeRef(1, 5, 1, 1, bytes32("remove"));
+        d = choose(x);
+        assertEq(uint8(d.reason), uint8(Reason.Reserved));
+        assertEq(d.departures[4], uint8(Departure.GovernanceRemoval));
+        assertEq(d.departures[0], 0);
+        _check(x, d);
+    }
+
+    function test_silentMemberGoesBeforeAMemberBelowTheMinimum() public view {
+        Input memory x = _below();
+        x.e.rows[7] = QualityRow(0, 0, 1, 0, 1, 0, 0, 0, 6, 0);
+        x.e.collectorWeight -= 20;
+        // Its silence was already measured once.
+        (Decision memory d,) = engine.select(
+            x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 0, 0, 0, uint160(1 << 7) << 128
+        );
+        assertEq(uint8(d.mode), uint8(Mode.Routine));
+        assertEq(uint8(d.reason), uint8(Reason.Reserved));
+        assertEq(d.departures[7], uint8(Departure.PoorService));
+        assertEq(d.departures[0], 0);
+        _check(x, d);
+    }
+
+    function test_silentMemberBelowTheMinimumGoesFirst() public view {
+        Input memory x = _below();
+        // Another member below the minimum, with more stake, is silent.
+        x.q.offers[7].principal = x.old[7].principal = 130 ether;
+        x.old[7].weight = x.old[7].rawWeight = 13;
+        x.q.underbonded |= 1 << 7;
+        x.q.offers[7].eligible = false;
+        x.e.rows[7] = QualityRow(0, 0, 1, 0, 1, 0, 0, 0, 6, 0);
+        x.e.collectorWeight = 130;
+        (Decision memory d,) = engine.select(
+            x.p, x.old, x.q, x.gate, x.e.origin, x.e, false, 0, 0, 0, uint160(1 << 7) << 128
+        );
+        assertEq(d.departures[7], uint8(Departure.BondIneligible));
+        assertEq(d.departures[0], 0);
+        _check(x, d);
     }
 
     function _check(Input memory x, Decision memory d) private pure {

@@ -44,7 +44,7 @@ contract VRSchemaVectorsTest is Test {
     bytes32 internal constant RETIREMENT_V2_DOMAIN = keccak256(bytes(RETIREMENT_V2_TEXT));
 
     uint256 internal constant MAX_CHANGE_PAYLOAD = 16 * 1024;
-    uint8 internal constant CHANGE_KINDS = 11;
+    uint8 internal constant CHANGE_KINDS = 12;
     uint8 internal constant RECORD_KINDS = 9;
     uint8 internal constant MAX_HOLDERS = 8;
     uint8 internal constant REJ_EXPIRED = 1;
@@ -583,6 +583,7 @@ contract VRSchemaVectorsTest is Test {
                 _vU32(v, i, 0), _vU64(v, i, 1), _vU64(v, i, 2), _vU64(v, i, 3), _vU64(v, i, 4)
             );
         }
+        if (kind == 12) return abi.encode(_vU128(v, i, 0), _vU128(v, i, 1));
         revert("unknown change kind");
     }
 
@@ -633,6 +634,10 @@ contract VRSchemaVectorsTest is Test {
                 abi.decode(p, (uint32, uint64, uint64, uint64, uint64));
             return abi.encode(a, b, c, d, e);
         }
+        if (kind == 12) {
+            (uint128 a, uint128 b) = abi.decode(p, (uint128, uint128));
+            return abi.encode(a, b);
+        }
         revert("unknown change kind");
     }
 
@@ -648,6 +653,7 @@ contract VRSchemaVectorsTest is Test {
         if (kind == 9) return "bytes32,bytes32,uint64,uint64,string";
         if (kind == 10) return "uint64";
         if (kind == 11) return "uint32,uint64,uint64,uint64,uint64";
+        if (kind == 12) return "uint128,uint128";
         revert("unknown change kind");
     }
 
@@ -663,6 +669,7 @@ contract VRSchemaVectorsTest is Test {
         if (kind == 9) return "ruleId,releaseDigest,rootEpoch,notBeforeUcTime,label";
         if (kind == 10) return "id";
         if (kind == 11) return "version,rootRound,earlyEnd,blockInterval,t2";
+        if (kind == 12) return "minimumBond,votingLimit";
         revert("unknown change kind");
     }
 
@@ -863,6 +870,12 @@ contract VRSchemaVectorsTest is Test {
 
     function _vU64(Vectors memory v, uint256 i, uint256 k) internal pure returns (uint64) {
         return _u64(v, i, _val(k));
+    }
+
+    function _vU128(Vectors memory v, uint256 i, uint256 k) internal pure returns (uint128) {
+        uint256 x = _u(v, i, _val(k));
+        assertLe(x, type(uint128).max, _val(k));
+        return uint128(x);
     }
 
     function _vU32(Vectors memory v, uint256 i, uint256 k) internal pure returns (uint32) {

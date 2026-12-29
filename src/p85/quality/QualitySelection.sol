@@ -46,6 +46,10 @@ library QualitySelection {
         bool uncached;
         bool unpaged;
         bool fine;
+        uint256 floor; // lowest award of an entrant
+        uint256 grid; // distance between its awards
+        uint256 limit; // most votes of a seat
+        uint256 over; // O bits above the voting limit
         uint256 members; // offer bits
         uint256 departed; // O bits
         uint256 governance;
@@ -109,7 +113,12 @@ library QualitySelection {
                 s.index[k] = j;
                 s.oldBit[j] = bit;
                 s.oldVote[j] = prior.weight;
-                if (s.units[j] > prior.rawWeight) s.units[j] = prior.rawWeight;
+                // The installed weight stays while its stake covers it. A
+                // reduction to the limit is tried on its own.
+                if (o.principal / p.bondUnit >= prior.rawWeight) {
+                    s.units[j] = prior.rawWeight;
+                    if (prior.rawWeight > s.maximum[j]) s.over |= bit;
+                }
                 s.members |= 1 << j;
                 if (o.exitPending) s.exits |= bit;
                 // A withdrawn offer can only carry the installed authority.
@@ -125,12 +134,11 @@ library QualitySelection {
             }
             // Entrants and rebindings. Rank by principal, keeping the cap
             // bit for any whole units left outstanding (Limits.load).
-            if (s.fine && s.oldBit[j] & ~s.rebound == 0) {
-                // Round down to a multiple of five voting units.
-                // forge-lint: disable-next-line(divide-before-multiply)
-                uint256 round = s.maximum[j] / 5 * 5;
-                if (round < s.maximum[j]) s.capped |= 1 << j;
-                s.maximum[j] = round;
+            if (s.oldBit[j] & ~s.rebound == 0 && s.maximum[j] > s.floor) {
+                // Round down to one of the three entry levels.
+                uint256 rest = (s.maximum[j] - s.floor) % s.grid;
+                if (rest != 0) s.capped |= 1 << j;
+                s.maximum[j] -= rest;
             }
         }
         if (k != s.old.length) revert InvalidSnapshot();
@@ -167,7 +175,7 @@ library QualitySelection {
     // and removal alone. The fine policy has three entry levels, each
     // capped or uncapped: <= 2*(2*(3+2+1)+1) = 26 including removal.
     // 0..47 departures, 48..63 rebindings, 64..79 resizes,
-    // 80..94 growth (at most four arrivals), 95 common raise,
+    // 80..93 growth (at most four arrivals), 94 lowering to the limit, 95 common raise,
     // 96..111 displacements (20 offers minus >=4 incumbents).
     // Repair has exactly one action per silent seat, regardless of reason.
     uint128 internal constant REPAIR = uint128(type(uint16).max) << 112;
@@ -298,8 +306,8 @@ library QualitySelection {
             }
             // Only the fixed-cap policy enumerates units. The legacy
             // unbounded profile can have 128-bit principal amounts.
-            if (!adding || award <= (s.fine ? 10 : 1) || !s.bounded || s.stopped) break;
-            award -= s.fine ? 5 : 1;
+            if (!adding || award <= s.floor || !s.bounded || s.stopped) break;
+            award -= s.grid;
         }
         s.units[j] = old;
         return false;
@@ -400,9 +408,12 @@ library QualitySelection {
             uint256 priority = 0;
             for (uint256 i = 0; i < s.old.length; ++i) {
                 if (todo & (1 << i) == 0) continue;
+                Offer memory o = s.q.offers[s.index[i]];
                 uint256 score = why == Departure.VoluntaryExit
-                    ? type(uint256).max - _pos(s.q.offers[s.index[i]].exitAt)
-                    : s.old[i].weight;
+                    ? type(uint256).max - _pos(o.exitAt)
+                    : why == Departure.BondIneligible
+                        ? type(uint256).max - o.principal
+                        : s.old[i].weight;
                 if (score > priority) {
                     best = i;
                     priority = score;
@@ -497,6 +508,8 @@ library QualitySelection {
             uint256 gap = s.maximum[j] - s.units[j];
             if (gap > step) step = gap;
         }
+        // At most ten trials, whatever the values in force.
+        uint256 less = (step + 9) / 10;
         while (true) {
             for (uint256 i = 0; i < s.old.length; ++i) {
                 if (healthy & (1 << i) == 0) continue;
@@ -512,7 +525,26 @@ library QualitySelection {
                 }
                 return;
             }
-            step = s.stopped ? 0 : step - 1;
+            step = s.stopped || step < less ? 0 : step - less;
+        }
+    }
+
+    /// Bring every seat above the limit down to it, in one trial. If the change
+    /// limits forbid that, all keep their weight and the next sweep tries again.
+    function _lower(State memory s, uint256 over) private pure {
+        if (over == 0 || !_enter(s, 94)) return;
+        for (uint256 pass = 0; pass < 2; ++pass) {
+            for (uint256 i = 0; i < s.old.length; ++i) {
+                if (over & (1 << i) == 0) continue;
+                uint256 j = s.index[i];
+                // Not maximum: with a staged key that is the entry level of the new key.
+                s.units[j] = pass == 0 ? s.limit : s.old[i].rawWeight;
+            }
+            if (pass == 0 && _test(s, s.members, s.departed, s.departures, s.arrivals)) {
+                s.resized = true;
+                s.over = 0;
+                return;
+            }
         }
     }
 
@@ -552,7 +584,8 @@ library QualitySelection {
         s.waited &= ~(bars | s.governance);
         s.base.lostMask |= s.base.proven | s.waited;
         s.base.carryMask = bars | s.paused | s.exits | (routine ? s.rebound : s.changed);
-        _ordered(s, routine ? bars : bars & s.result.classes.silent, Departure.Retained);
+        uint256 silent = s.result.classes.silent;
+        _ordered(s, routine ? s.q.excluded : s.q.excluded & silent, Departure.Retained);
         // A failed exclusion stays marked. It cannot veto work that
         // changes the next election's roster, budget or governance.
         if (routine) {
@@ -560,23 +593,20 @@ library QualitySelection {
                 _depart(s, _oldIndex(s.old, s.q.removals[i].id), Departure.GovernanceRemoval);
             }
         }
-        _ordered(
-            s, s.result.classes.silent & ~s.departed & ~bars & ~s.waited, Departure.PoorService
-        );
+        _ordered(s, silent & ~s.departed & ~s.q.excluded & ~s.waited, Departure.PoorService);
         if (routine) {
+            // Members below the minimum bond, smallest first, once scheduled and
+            // silent members had their turn. They stay while they don't fit.
+            _ordered(s, bars & ~s.q.excluded & ~s.departed, Departure.BondIneligible);
             _routine(s);
-            uint256 survivors = ~s.departed;
+            _lower(s, s.over & ~s.departed);
+            uint256 survivors = ~s.departed & (~s.over | s.base.proven);
             if (s.fine) {
                 _resize(s, survivors & s.base.proven);
                 survivors &= s.result.classes.healthy & ~s.base.carryMask;
                 _common(s, survivors);
             }
             _resize(s, survivors);
-        }
-        if (s.q.underbonded & ~s.departed != 0) {
-            s.result.reason = Reason.Infeasible;
-            s.result.departures = new uint8[](s.old.length);
-            return;
         }
         // A failed optional request stays pending. Independent scheduled work
         // can still bind in Routine, subject to all final eligibility and limits checks.
@@ -609,31 +639,53 @@ library QualitySelection {
         s.result.reason = Reason.Reserved;
     }
 
-    function select(
+    /// @dev Everything about the inputs that needs the evidence: policy, gate, roster and classes.
+    function open(
         PolicySpec memory p,
         Seat[] memory old,
         Queue memory q,
         Gate memory gate,
         bytes32 origin,
-        QualityEvidence memory e,
+        QualityEvidence memory e
+    ) internal pure returns (Decision memory result) {
+        Service.validate(p);
+        result.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), p));
+        Service.checkGate(gate, origin, e, result.policyDigest);
+        Limits.Trial memory t;
+        Limits.load(old, p, t, false);
+        (result.classes, result.mode) = Service.classify(old, e, p);
+        result.queueDigest = keccak256(abi.encode(keccak256("unicity.vr.queue.v1"), q));
+        result.evidenceDigest = keccak256(abi.encode(keccak256("unicity.vr.evidence.v1"), e));
+    }
+
+    /// @dev The caller has passed the inputs through open.
+    function decide(
+        PolicySpec memory p,
+        Seat[] memory old,
+        Queue memory q,
+        Clock memory nowClock,
+        Decision memory result,
         bool boundary,
         uint16 changed,
         uint16 rebound,
         uint16 proven,
         uint160 resume,
         State memory s
-    ) internal pure returns (Decision memory result, uint256 trials) {
-        s.fine = Service.validate(p);
-        result.policyDigest = keccak256(abi.encode(keccak256("unicity.vr.policy.v1"), p));
-        Service.checkGate(gate, origin, e, result.policyDigest);
+    ) internal pure returns (Decision memory, uint256) {
         s.bounded = p.maxVotingStake != type(uint128).max;
+        s.fine = s.bounded && p.maxVotingStake > 4 * uint256(p.bondUnit);
+        s.floor = s.grid = 1;
+        s.limit = p.maxVotingStake / p.bondUnit;
+        if (s.fine) {
+            s.floor = p.minBond / p.bondUnit;
+            uint256 range = s.limit - s.floor;
+            if (range != 0) s.grid = (range + 1) / 2;
+        }
 
         s.changed = changed;
         s.rebound = rebound & ~q.excluded;
         s.old = old;
         s.q = q;
-        Limits.load(old, p, s.trial, false);
-        (result.classes, result.mode) = Service.classify(old, e, p);
         // Disjoint sweeps. On completion clear only the active sweep.
         // On interruption _test saves both, excluding the unfinished action.
         // The high two masks are read from the previous completed
@@ -641,11 +693,9 @@ library QualitySelection {
         // forge-lint: disable-next-line(unsafe-typecast)
         s.done = uint128(resume);
         result.resume = s.done & (result.mode == Mode.Routine ? REPAIR : ~REPAIR);
-        result.queueDigest = keccak256(abi.encode(keccak256("unicity.vr.queue.v1"), q));
-        result.evidenceDigest = keccak256(abi.encode(keccak256("unicity.vr.evidence.v1"), e));
         result.departures = new uint8[](old.length);
         s.result = result;
-        _prepare(s, p, gate.nowClock);
+        _prepare(s, p, nowClock);
         if (result.mode == Mode.Hold) {
             result.resume = s.done;
             result.reason = Reason.Hold;
@@ -662,11 +712,61 @@ library QualitySelection {
         _run(s, boundary);
         return (s.result, s.trials);
     }
+
+    function select(
+        PolicySpec memory p,
+        Seat[] memory old,
+        Queue memory q,
+        Gate memory gate,
+        bytes32 origin,
+        QualityEvidence memory e,
+        bool boundary,
+        uint16 changed,
+        uint16 rebound,
+        uint16 proven,
+        uint160 resume,
+        State memory s
+    ) internal pure returns (Decision memory, uint256) {
+        Decision memory result = open(p, old, q, gate, origin, e);
+        return
+            decide(p, old, q, gate.nowClock, result, boundary, changed, rebound, proven, resume, s);
+    }
+}
+
+/// @notice The trials alone. Reached from the engine, which pins this contract and has checked the inputs.
+contract QualitySelectionCore {
+    function decide(
+        PolicySpec memory p,
+        Seat[] memory old,
+        Queue memory q,
+        Clock memory nowClock,
+        Classes memory classes,
+        Mode mode,
+        bool boundary,
+        uint16 changed,
+        uint16 rebound,
+        uint16 proven,
+        uint160 resume
+    ) external pure returns (Decision memory, uint256) {
+        Decision memory result;
+        result.classes = classes;
+        result.mode = mode;
+        QualitySelection.State memory state;
+        return QualitySelection.decide(
+            p, old, q, nowClock, result, boundary, changed, rebound, proven, resume, state
+        );
+    }
 }
 
 /// @notice Stateless host. Integration must derive gate, origin, queue and O from
 /// authenticated state before invoking this code. No calls to the prior selector.
 contract QualitySelectionEngine {
+    QualitySelectionCore public immutable CORE;
+
+    constructor() {
+        CORE = new QualitySelectionCore();
+    }
+
     /// @dev The registry independently authenticates the scheduled boundary.
     function select(
         PolicySpec memory p,
@@ -680,7 +780,7 @@ contract QualitySelectionEngine {
         uint16 rebound,
         uint16 proven,
         uint160 resume
-    ) external pure returns (Decision memory result, uint256 trials) {
+    ) external view returns (Decision memory result, uint256 trials) {
         if (
             proven & ~q.excluded != 0 || rebound & ~changed != 0
                 || uint256(changed) >> old.length != 0 || msg.data.length > 4 + 758 * 32
@@ -695,9 +795,22 @@ contract QualitySelectionEngine {
                     )
                 )
         ) revert InvalidSnapshot();
-        QualitySelection.State memory state;
-        return QualitySelection.select(
-            p, old, q, gate, origin, e, boundary, changed, rebound, proven, resume, state
+        Decision memory opened = QualitySelection.open(p, old, q, gate, origin, e);
+        (result, trials) = CORE.decide(
+            p,
+            old,
+            q,
+            gate.nowClock,
+            opened.classes,
+            opened.mode,
+            boundary,
+            changed,
+            rebound,
+            proven,
+            resume
         );
+        result.policyDigest = opened.policyDigest;
+        result.queueDigest = opened.queueDigest;
+        result.evidenceDigest = opened.evidenceDigest;
     }
 }

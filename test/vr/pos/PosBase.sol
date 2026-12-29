@@ -145,7 +145,7 @@ abstract contract PosBase is P85Flow {
                 nonce: 0
             });
             uint256 stake = _initialBond(i);
-            if (g.vMax > 8 && stake > 200 * UCT) stake = 200 * UCT;
+            if (g.vMax > 8 && stake > _maxVotingStake()) stake = _maxVotingStake();
             g.identities[i].rawWeight = uint64(stake / _bondUnit());
         }
     }

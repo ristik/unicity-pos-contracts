@@ -45,7 +45,11 @@ contract SelectionPropertyTest is QualityBase {
             Pick memory pick = d.primary[i];
             uint256 j = pick.offerIndex;
             Offer memory o = x.q.offers[j];
-            assertGe(o.principal, x.p.minBond);
+            // Only a sitting member may be below the minimum, and it never gains votes.
+            if (o.principal < x.p.minBond) {
+                assertLt(j, x.old.length);
+                assertLe(pick.weight, x.old[j].weight);
+            }
             Seat memory seat = next[i];
             seat.id = o.id;
             seat.generation = o.generation;

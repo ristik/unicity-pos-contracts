@@ -121,6 +121,7 @@ contract XRepoNativeClosureTest is P85Base {
             treasury: treasury,
             bondUnit: uint128(BOND_UNIT),
             minBond: manualMinBond,
+            maxVotingStake: _maxVotingStake(),
             limits: _manifestLimits(),
             genesis: g,
             electionParams: _electionParams(),
@@ -160,7 +161,8 @@ contract XRepoNativeClosureTest is P85Base {
                 ids[i].evmKey,
                 ids[i].operatorPayee,
                 ids[i].rootNodeID,
-                ids[i].evmNodeID
+                ids[i].evmNodeID,
+                _maxVotingStake()
             );
         }
         custody.sealGenesis();

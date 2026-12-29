@@ -8,6 +8,8 @@ import {VRPosGenesis} from "../../../script/VRPosGenesis.s.sol";
 import {VRC} from "../../../src/vr/VRConstants.sol";
 import {VRCodec} from "../../../src/vr/VRCodec.sol";
 import {IVR, Member} from "../../../src/vr/VRTypes.sol";
+import {IQuality} from "../../../src/vr/Quality.sol";
+import {QualityQueueFacet} from "../../../src/vr/QualityQueueFacet.sol";
 import {StakeCustody} from "../../../src/p85/StakeCustody.sol";
 import {ElectionPolicy} from "../../../src/p85/ElectionPolicy.sol";
 import {GovernanceParams} from "../../../src/p85/GovernanceParams.sol";
@@ -102,6 +104,70 @@ contract PosGenesisTest is Test {
         assertEq(policy.AUTHORITY(), _at(9));
         assertEq(vr.config().governor, _at(9));
         assertEq(custody.recordCursor(), 0);
+    }
+
+    /// Four members with 200 UCT each and this limit on the stake that counts, in UCT.
+    function _governed(string memory limit, string memory raw)
+        private
+        view
+        returns (string memory plan)
+    {
+        plan = vm.replace(_input(), '"nMax": 5', '"nMax": 16');
+        plan = vm.replace(plan, '"vMax": 8', '"vMax": 20');
+        plan = vm.replace(
+            plan,
+            '"rawWeight": 1',
+            string.concat('"principal": "200000000000000000000", "rawWeight": ', raw)
+        );
+        plan = vm.replace(
+            plan,
+            '"pos":{"bondUnit":"1000000000000000000",',
+            string.concat(
+                '"qualityProfile":1,"pos":{"bondUnit":"10000000000000000000","minBond":"100000000000000000000",',
+                limit,
+                '"emergencyRounds":600,"emergencySeconds":1200,'
+            )
+        );
+    }
+
+    function test_theVotingLimitAtGenesisComesFromThePlan() public {
+        ElectionPolicy election =
+            _first(_governed('"maxVotingStake":"150000000000000000000",', "15"), "-limit");
+        assertEq(election.maxVotingStake(), 150 ether);
+        assertEq(IQuality(_at(3)).qualityPolicy().maxVotingStake, 150 ether);
+        assertEq(IQuality(_at(3)).qualityPolicy().minBond, 100 ether);
+        for (uint256 i; i < 4; ++i) {
+            assertEq(IVR(_at(3)).committee()[i].rawWeight, 15);
+        }
+        string memory d = vm.readFile(string.concat(OUT, "-limit/deployment.json"));
+        address limits = vm.parseJsonAddress(d, ".qualityLimits");
+        assertEq(limits, QualityQueueFacet(_at(12)).LIMITS());
+        assertEq(vm.parseJsonBytes32(d, ".qualityLimitsCodeHash"), limits.codehash);
+        address core = vm.parseJsonAddress(d, ".selectionCore");
+        assertEq(core, address(election.selection().CORE()));
+        assertEq(vm.parseJsonBytes32(d, ".selectionCoreCodeHash"), core.codehash);
+    }
+
+    function test_aGovernedPlanNamesTheVotingLimit() public {
+        string memory out = string.concat(OUT, "-nolimit");
+        _refuse(_governed("", "20"), out, bytes("governed stake values"));
+        _refuse(
+            _governed('"maxVotingStake":"90000000000000000000",', "9"),
+            out,
+            bytes("governed stake values")
+        );
+    }
+
+    /// The relations are those of a later change, whatever the largest committee of the plan is.
+    function test_theHighestVotingLimitDoesNotDependOnTheCommittee() public {
+        string memory out = string.concat(OUT, "-highlimit");
+        string memory over = _governed('"maxVotingStake":"40970000000000000000000",', "20");
+        _refuse(over, out, bytes("governed stake values"));
+        _refuse(vm.replace(over, '"nMax": 16', '"nMax": 8'), out, bytes("governed stake values"));
+        string memory most = _governed('"maxVotingStake":"40960000000000000000000",', "20");
+        ElectionPolicy election = _first(vm.replace(most, '"nMax": 16', '"nMax": 8'), "-most");
+        assertEq(election.maxVotingStake(), 40960 ether);
+        assertEq(IQuality(_at(3)).qualityPolicy().maxSeats, 8);
     }
 
     uint64 internal constant START = 1_797_900_000;

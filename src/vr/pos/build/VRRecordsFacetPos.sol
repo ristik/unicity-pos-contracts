@@ -12,6 +12,7 @@ import {VRC} from "../../VRConstants.sol";
 import {VRCodec} from "../../VRCodec.sol";
 import {VRChanges} from "../../VRChanges.sol";
 import {Quality, IQuality, IQualityAdapter} from "../../Quality.sol";
+import {PolicySpec} from "../../../p85/quality/QualityTypes.sol";
 import {VRLayout} from "../../VRLayout.sol";
 import {VRSharedPos} from "./VRSharedPos.sol";
 import {IVRNativeCustody} from "../../VRNativeCustody.sol";
@@ -362,6 +363,10 @@ contract VRRecordsFacetPos is VRSharedPos {
             $.timing = VRChanges.timing(p);
             $.parameters =
                 VRLayout.Parameters(uint32(VRChanges.field(p, 0)), id, uint64(block.number + 1));
+        } else if (kind == VRC.K_SET_STAKE_VALUES) {
+            PolicySpec storage spec = Quality.state().spec;
+            spec.minBond = uint128(VRChanges.field(p, 0));
+            spec.maxVotingStake = uint128(VRChanges.field(p, 1));
         } else if (kind == VRC.K_SCHEDULE_ACTIVATION) {
             _appendActivation(
                 id,
@@ -452,6 +457,7 @@ contract VRRecordsFacetPos is VRSharedPos {
                 idx = $.status.holderCount;
             }
         }
+        if (reason == 0 && !_matchesBondUnit(meta)) reason = VRC.R_HOLDER_MISMATCH;
         if (reason != 0) {
             _terminate(changeId, VRC.CH_REJECTED, reason);
             emit ChangeReleased(changeId, $.changes[changeId].boundTo, VRC.CH_REJECTED, reason);
