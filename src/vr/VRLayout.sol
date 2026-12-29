@@ -3,11 +3,13 @@ pragma solidity 0.8.37;
 
 import {VRC} from "./VRConstants.sol";
 import {StandingConsent} from "./StandingConsent.sol";
+import {Timing} from "./Pace.sol";
 
 /// @title VRLayout
 /// @notice The ValidatorRegistry storage: one ERC-7201 struct at V = `unicity.vr.registry.v1` whose natural Solidity packing is the
 /// frozen layout of schema v1 section 2.1 (V+0 .. V+15 and V+32 .. V+37, which the roots prove), plus VR-internal state in the reserved
-/// ranges V+16 .. V+31 and V+38 .. V+59. Standing-consent output proofs use V+60 and V+61.
+/// ranges V+16 .. V+31 and V+38 .. V+59. Standing-consent output proofs use V+60 and V+61. Shard nodes
+/// and roots read the timing record in force from V+62 and V+63.
 /// `test/vr/VRLayout.t.sol` writes the frozen scenarios
 /// through this struct and compares every slot with the shared vectors.
 library VRLayout {
@@ -112,7 +114,7 @@ library VRLayout {
         uint64 workSince; // progress at which the current work began
         bool workPending; // Scheduled boundary work or an executed ModuleAction with no completed boundary since
         bool actionWork; // an executed ModuleAction is part of the pending work
-        uint64 epochStartProgress; // progress at which VR applied the current epoch's Boundary (genesis: the pinned value)
+        uint64 epochStartProgress; // progress of the last Ack or RecoveryAck record (genesis: the pinned value)
         uint64 cachedProgress; // SealRegistry progress at the last hook (invalidate calls nothing)
     }
 
@@ -129,6 +131,16 @@ library VRLayout {
         uint8 pendingCount; // changes not Active, Cancelled or Rejected
         uint8 pendingForce; // ForceRemove changes Queued, Scheduled or Bound
         uint8 pendingSchedules; // ScheduleActivation changes not yet terminal
+        uint64 parameters; // greatest id of a SetParameters change ever scheduled: the only one that can be bound
+        uint64 parametersRetry; // progress before which a failed parameter result is not tried again
+        bool parametersFirst; // the ordinary election left too little gas for the record: it goes first in the next block
+    }
+
+    /// @dev Where the timing record in force comes from (V+63).
+    struct Parameters {
+        uint32 version; // 0 when the genesis has no record
+        uint64 changeId; // 0 for the genesis record
+        uint64 firstBlock; // the first block it applies to
     }
 
     /// @dev The generation's fixed parameters (V+24, V+25): the genesis EVM PDR continuity budget and the fee profile's fixed fields.
@@ -239,6 +251,8 @@ library VRLayout {
         mapping(uint64 => mapping(uint64 => ConsentOffer)) offers; // V+59: id -> version -> immutable consent
         mapping(bytes32 => mapping(uint64 => uint64)) outputConsent; // V+60: result -> id -> captured version
         mapping(bytes32 => bytes32) standingRoster; // V+61: result -> ordered consent fold
+        Timing timing; // V+62: the timing values in force
+        Parameters parameters; // V+63
     }
 
     function load() internal pure returns (VRStorage storage $) {

@@ -6,6 +6,7 @@ pragma solidity 0.8.37;
 // forge-lint: disable-start(boolean-cst, divide-before-multiply, unsafe-typecast)
 
 import {VRC} from "./VRConstants.sol";
+import {Pace, Timing} from "./Pace.sol";
 
 /// @title VRChanges
 /// @notice Strict decoding and structural queue-time validation of governed change payloads (design section 3.5.3; schema v1 sections
@@ -41,6 +42,8 @@ library VRChanges {
     uint8 internal constant CODE_HASH_MISMATCH = 21;
     uint8 internal constant BAD_METADATA = 22;
     uint8 internal constant TOO_MANY_ACTIVATIONS = 23;
+    uint8 internal constant TIMING = 24; // an unknown record version, or values that do not work together (part of the pure check)
+    uint8 internal constant NO_PARAMETERS = 25; // the genesis has no record
 
     // Field type codes of the kind signatures.
     uint8 internal constant T_ADDRESS = 0xa0;
@@ -56,6 +59,8 @@ library VRChanges {
         uint64 knownRootEpoch;
         uint64 ucTime;
         uint256 pending; // changes not Active, Cancelled or Rejected
+        uint256 pendingParameters; // SetParameters among them
+        uint32 parametersVersion; // of the record in force, 0 when the genesis has none
         uint256 pendingForce; // ForceRemove changes Queued, Scheduled or Bound
         bool removalPending; // one of them has this payload, so it names the same member
         uint64[] committee; // ids of the committee in force
@@ -81,6 +86,9 @@ library VRChanges {
             return abi.encodePacked(T_BYTES32, T_BYTES32, T_UINT64, T_UINT64, T_DYNAMIC);
         }
         if (kind == VRC.K_FORCE_REMOVE) return abi.encodePacked(T_UINT64);
+        if (kind == VRC.K_SET_PARAMETERS) {
+            return abi.encodePacked(T_UINT32, T_UINT64, T_UINT64, T_UINT64, T_UINT64);
+        }
         return "";
     }
 
@@ -125,6 +133,16 @@ library VRChanges {
         return _word(data, 32 * i);
     }
 
+    /// @notice The values of an already checked SetParameters payload; its first field is the version.
+    function timing(bytes memory data) internal pure returns (Timing memory) {
+        return Timing(
+            uint64(field(data, 1)),
+            uint64(field(data, 2)),
+            uint64(field(data, 3)),
+            uint64(field(data, 4))
+        );
+    }
+
     /// @notice Dynamic field `i` of an already checked payload, copied out.
     function dynField(bytes memory data, uint256 i) internal pure returns (bytes memory out) {
         uint256 off = _word(data, 32 * i);
@@ -163,8 +181,16 @@ library VRChanges {
 
     /// @notice The structural, state-light queue check (design section 3.5.3, schema 6.2; vrschema QueueCheck).
     function check(uint8 kind, bytes memory payload, Env memory env) internal pure returns (uint8) {
-        if (kind == 0 || kind > VRC.K_FORCE_REMOVE) return UNKNOWN_KIND;
-        if (env.pending >= VRC.MAX_PENDING_CHANGES) return TOO_MANY_PENDING;
+        if (kind == 0 || kind > VRC.K_SET_PARAMETERS) return UNKNOWN_KIND;
+        // The places of SetParameters stay free for it, so a full queue does not keep out a correction.
+        if (kind == VRC.K_SET_PARAMETERS) {
+            if (env.pendingParameters >= VRC.MAX_PENDING_PARAMETERS) return TOO_MANY_PENDING;
+        } else if (
+            env.pending - env.pendingParameters
+                >= VRC.MAX_PENDING_CHANGES - VRC.MAX_PENDING_PARAMETERS
+        ) {
+            return TOO_MANY_PENDING;
+        }
         uint8 e = checkPayload(kind, payload);
         if (e != OK) return e;
         if (kind == VRC.K_SET_MODULE || kind == VRC.K_SET_GOVERNOR) {
@@ -210,6 +236,11 @@ library VRChanges {
             if (!member) return NOT_IN_COMMITTEE;
             if (env.removalPending) return REMOVAL_PENDING;
             if (env.pendingForce >= VRC.MAX_PENDING_FORCE) return TOO_MANY_FORCE_REMOVES;
+        } else if (kind == VRC.K_SET_PARAMETERS) {
+            if (field(payload, 0) != VRC.PARAMETERS_VERSION || Pace.check(timing(payload)) != 0) {
+                return TIMING;
+            }
+            if (env.parametersVersion == 0) return NO_PARAMETERS;
         }
         return OK;
     }
@@ -223,14 +254,14 @@ library VRChanges {
         bytes32[16] scopes;
     }
 
-    /// @notice Whether a Scheduled change fits the selection: never a ModuleAction; a ForceRemove only if performed; at most 16 changes,
+    /// @notice Whether a Scheduled change fits the selection: never a ModuleAction or SetParameters; a ForceRemove only if performed; at most 16 changes,
     /// 8 root-side and 64 KiB of payload; its scope (if any) not yet bound. A change that does not fit is deferred.
     function fits(Selection memory s, uint8 kind, uint256 size, bytes32 sc, bool performed)
         internal
         pure
         returns (bool)
     {
-        if (kind == VRC.K_MODULE_ACTION) return false;
+        if (!VRC.electionWork(kind)) return false;
         if (kind == VRC.K_FORCE_REMOVE && !performed) return false;
         if (s.total >= VRC.MAX_BOUND_TOTAL || s.payloadBytes + size > VRC.MAX_BOUND_PAYLOAD) {
             return false;
@@ -252,7 +283,7 @@ library VRChanges {
     }
 
     /// @notice The binding scope of a checked payload (schema 6.3): its kind for 1, 3, 4 and 5; its shard for 6 and 8 (shared); its
-    /// partition for 7; its rule for 9; none (zero) for 2 and 10.
+    /// partition for 7; its rule for 9; none (zero) for 2, 10 and 11.
     function scope(uint8 kind, bytes memory payload) internal pure returns (bytes32) {
         if (
             kind == VRC.K_SET_MODULE || kind == VRC.K_SET_GOVERNOR || kind == VRC.K_COMMITTEE_LIMITS

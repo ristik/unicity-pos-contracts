@@ -10,16 +10,19 @@ pragma solidity 0.8.37;
 
 import {VRC} from "../../VRConstants.sol";
 import {VRCodec} from "../../VRCodec.sol";
-import {IQuality, Quality} from "../../Quality.sol";
+import {VRChanges} from "../../VRChanges.sol";
+import {Pace} from "../../Pace.sol";
+import {IQuality, Quality, QualityStatus} from "../../Quality.sol";
 import {VRLayout} from "../../VRLayout.sol";
 import {VRSharedPos} from "./VRSharedPos.sol";
 import {IVRNativeCustody} from "../../VRNativeCustody.sol";
-import {Member, IVRRecordSource} from "../../VRTypes.sol";
+import {Member, IVRRecordSource, IVRSteps} from "../../VRTypes.sol";
 import {Quantize} from "../../../p85/Quantize.sol";
 
 /// @title VRRepairFacetPos
 /// @notice The watchdogs and the registry-native repair path of the ValidatorRegistryPos (design sections 3.6.2, 3.6.3 and the 3.7.3 trial
-/// rules for ForceRemove), run by DELEGATECALL from VR's `elect` only (the fallback never routes here).
+/// rules for ForceRemove), and the registry's own result for SetParameters, run by DELEGATECALL from VR's `elect` only (the fallback
+/// never routes here).
 contract VRRepairFacetPos is VRSharedPos {
     address internal immutable SELF;
 
@@ -44,6 +47,62 @@ contract VRRepairFacetPos is VRSharedPos {
                 || (msg.sender != VRC.SYSTEM_CALLER && msg.sender != address(this))
         ) revert NotSelf();
         return _electNative(origin, p);
+    }
+
+    /// @notice Makes the result for a scheduled SetParameters change, if it is its turn (VR's `elect`, under its lock, after an ordinary
+    /// election that made no result, or before it if the last one left too little gas). A failure changes nothing but the time of the
+    /// next try: the ordinary outcome stands. Returns Reserved, NoCandidate after a failure, or NotDue without a try.
+    function electParameters(bytes32 origin) external onlyDelegated returns (uint8) {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        uint64 id = $.pending.parameters;
+        uint64 p = $.watch.cachedProgress;
+        if ($.pending.parametersFirst) $.pending.parametersFirst = false;
+        if (
+            $.changes[id].state != VRC.CH_SCHEDULED || $.openOutput != 0 || $.pendingPair != 0
+                || $.status.health == VRC.INCONSISTENT || p < $.pending.parametersRetry
+                || uint256(p) < uint256($.watch.epochStartProgress) + VRC.MIN_EPOCH_GAP
+                || $.status.recordCursor != IVRRecordSource(VRC.SEAL_REGISTRY).recordCount()
+        ) return VRC.ELECT_NOT_DUE;
+        if (gasleft() < _nativeBudget() + PARAMETERS_VR_GAS) {
+            $.pending.parametersFirst = true;
+            return VRC.ELECT_NOT_DUE;
+        }
+        if (Quality.enabled()) {
+            // The gate of this block admits no result.
+            if (Quality.state().gate.path == 0) return VRC.ELECT_NOT_DUE;
+            QualityStatus memory status = IQuality(address(this)).qualityStatus();
+            if (!status.caughtUp || !status.acknowledged) return VRC.ELECT_NOT_DUE;
+        }
+        if (Pace.checkStep($.timing, VRChanges.timing($.changePayload[id])) != Pace.HOLDS) {
+            _terminate(id, VRC.CH_REJECTED, VRC.R_STEP);
+            emit ChangeReleased(id, 0, VRC.CH_REJECTED, VRC.R_STEP);
+            return VRC.ELECT_NOT_DUE;
+        }
+        (bool ok,) = _contained(
+            STEP_PARAMETERS, _nativeBudget(), abi.encodeCall(IVRSteps.stepParameters, (origin))
+        );
+        if (!ok) $.pending.parametersRetry = p + VRC.MIN_EPOCH_GAP;
+        return ok ? VRC.ELECT_RESERVED : VRC.ELECT_NO_CANDIDATE;
+    }
+
+    /// @notice The contained step of `electParameters`: the committee in force with its weights and bindings, and only this change.
+    function reserveParameters(bytes32 origin) external onlyDelegated {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        uint64 id = $.pending.parameters;
+        uint64 attempt = $.counters.nativeAttempt;
+        bytes32 rid = VRCodec.nativeResultId($.network, address(this), $.lastAcked, attempt, origin);
+        if ($.outputs[rid].state != VRC.OUT_NONE) revert StepFailed();
+        $.counters.nativeAttempt = attempt + 1;
+        _reserve(rid, address(0), true, attempt);
+        $.changes[id].state = VRC.CH_BOUND;
+        $.changes[id].boundTo = rid;
+        $.outputChanges[rid].push(id);
+        emit ChangeBound(id, rid);
+        Member[] memory ms = _committeeMembers();
+        for (uint256 i = 0; i < ms.length; ++i) {
+            ms[i].exposureDigest = VRCodec.exposureDigest($.network, address(this), rid, ms[i].id);
+        }
+        _publishNative(rid, attempt, ms);
     }
 
     /// @dev Work deadline and ForceRemove age, evaluated from both SealRegistry clocks. Only a Healthy module can become Stalled; the
@@ -158,6 +217,14 @@ contract VRRepairFacetPos is VRSharedPos {
         }
         if (governed) Quality.state().nativeReasons[rid] = reasons;
         else ms = _nativeMembers(rid, removed);
+        _publishNative(rid, attempt, ms);
+        return VRC.ELECT_RESERVED;
+    }
+
+    /// @dev Takes the exposures of a registry-native result from the custody that backs the active module, and publishes it.
+    function _publishNative(bytes32 rid, uint64 attempt, Member[] memory ms) private {
+        VRLayout.VRStorage storage $ = VRLayout.load();
+        address custody = _standingCustody();
         if (custody != address(0) && $.holders[0].module == $.activeModule) {
             if ($.holders[0].holder != custody || custody.codehash != $.holders[0].holderCodeHash) {
                 revert StepFailed();
@@ -173,7 +240,6 @@ contract VRRepairFacetPos is VRSharedPos {
             }
         }
         _publish(rid, $.outputs[rid], ms);
-        return VRC.ELECT_RESERVED;
     }
 
     /// @dev Scheduled ForceRemoves of committee members (distinct ids), feasible first by ascending scheduledAt, then the others, at most
@@ -190,7 +256,7 @@ contract VRRepairFacetPos is VRSharedPos {
         for (uint256 i = 0; i < np; ++i) {
             uint64 cid = $.pendingIds[i];
             VRLayout.Change storage ch = $.changes[cid];
-            if (ch.state != VRC.CH_SCHEDULED || ch.kind == VRC.K_MODULE_ACTION) continue;
+            if (ch.state != VRC.CH_SCHEDULED || !VRC.electionWork(ch.kind)) continue;
             if (ch.kind != VRC.K_FORCE_REMOVE) {
                 ++dueWork;
                 continue;

@@ -153,7 +153,9 @@ contract VRRecordsFacet is VRShared {
                     return 0;
                 }
                 bool rec = kind == VRC.REC_RECOVERY_ACK;
-                if (!rec) {
+                // Every result, also of the roots, keeps MIN_EPOCH_GAP from the progress in this record.
+                $.watch.epochStartProgress = r.progress;
+                if (!rec && !_parameterResult(rid)) {
                     _noteElection(r.progress, r.ucTime);
                     if (Quality.enabled()) {
                         Quality.state().ack.progress = r.progress;
@@ -203,7 +205,6 @@ contract VRRecordsFacet is VRShared {
             Quality.state().shardEpoch = uint64(_w(d, 3));
             IQuality(address(this)).updateQuality(rid, recovered, epoch);
         }
-        $.watch.epochStartProgress = $.watch.cachedProgress;
         emit OutputAcknowledged(rid, recovered, epoch);
         sw = _release(rid, o, recovered ? VRC.RES_RECOVERED : VRC.RES_ACKNOWLEDGED, bitmap, epoch);
         _latch(epoch);
@@ -266,7 +267,16 @@ contract VRRecordsFacet is VRShared {
             uint64 id = ids[i];
             VRLayout.Change storage ch = $.changes[id];
             if (ch.state != VRC.CH_BOUND || ch.boundTo != rid) continue; // released once
-            if (
+            if (ch.kind == VRC.K_SET_PARAMETERS && resolution != VRC.RES_ACKNOWLEDGED) {
+                // Judged afresh when it is bound again, unless a later record was scheduled meanwhile.
+                if (id < $.pending.parameters) {
+                    _supersede(id);
+                    continue;
+                }
+                ch.state = VRC.CH_SCHEDULED;
+                ch.boundTo = 0;
+                emit ChangeReleased(id, rid, VRC.CH_SCHEDULED, 0);
+            } else if (
                 resolution == VRC.RES_CLOSED
                     || (resolution == VRC.RES_RECOVERED && ch.kind == VRC.K_FORCE_REMOVE)
             ) {
@@ -345,6 +355,10 @@ contract VRRecordsFacet is VRShared {
                 address(uint160(VRChanges.field(p, 2)))
             );
             $.feesEffectiveBlock = uint64(block.number + 1);
+        } else if (kind == VRC.K_SET_PARAMETERS) {
+            $.timing = VRChanges.timing(p);
+            $.parameters =
+                VRLayout.Parameters(uint32(VRChanges.field(p, 0)), id, uint64(block.number + 1));
         } else if (kind == VRC.K_SCHEDULE_ACTIVATION) {
             _appendActivation(
                 id,

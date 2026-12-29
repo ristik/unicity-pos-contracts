@@ -13,6 +13,7 @@ import {Limits as VoteLimits} from "../../../p85/quality/Limits.sol";
 import {VRC} from "../../VRConstants.sol";
 import {VRCodec} from "../../VRCodec.sol";
 import {VRChanges} from "../../VRChanges.sol";
+import {Pace, Timing} from "../../Pace.sol";
 import {IVRNativeCustody} from "../../VRNativeCustody.sol";
 import {IModuleContext} from "../../Quality.sol";
 import {Quality, IQuality, IQualityAdapter} from "../../Quality.sol";
@@ -100,6 +101,7 @@ contract ValidatorRegistryPos is VRSharedPos {
         address election;
         address[4] qualityFacets;
         uint8 qualityProfile;
+        Timing timing; // the first record; all zero for a generation whose timing values stay fixed
     }
 
     constructor(Genesis memory g) {
@@ -169,6 +171,11 @@ contract ValidatorRegistryPos is VRSharedPos {
             VRLayout.Fees(g.fees.baseFeeFloor, g.fees.changeDenominator, g.fees.feeCollector);
         $.feesCurrent = $.feesPrevious;
         $.watch.epochStartProgress = g.epochStartProgress;
+        if (g.timing.t2 != 0) {
+            if (Pace.check(g.timing) != Pace.HOLDS) revert BadGenesis(15);
+            $.timing = g.timing;
+            $.parameters.version = uint32(VRC.PARAMETERS_VERSION);
+        }
         if (meta.maxElectionSeconds != 0) {
             IVRRecordSource seal = IVRRecordSource(VRC.SEAL_REGISTRY);
             _noteElection(seal.progress(), seal.ucTime());
@@ -346,6 +353,14 @@ contract ValidatorRegistryPos is VRSharedPos {
         _tstore(RESULT_SLOT, abi.decode(ret, (uint8)));
     }
 
+    function stepParameters(bytes32 origin) external onlySelf {
+        _delegate(
+            REPAIR_FACET,
+            REPAIR_FACET_HASH,
+            abi.encodeCall(VRRepairFacetPos.reserveParameters, (origin))
+        );
+    }
+
     /// @dev outputOf(R), decoded; Pending and NotMine pass through (unless `mustBeReady`); Ready is validated, its performed
     /// ForceRemoves bound (or, when `fullBind`, the whole selection made) and the output published.
     function _readyOutput(bytes32 rid, address m, bool fullBind) private returns (uint8) {
@@ -427,7 +442,29 @@ contract ValidatorRegistryPos is VRSharedPos {
         _readyOutput(rid, VRLayout.load().activeModule, true);
     }
 
+    /// @dev The ordinary election goes first. A record of timing values that waits for its result has the block if that made none. An
+    /// election that leaves too little gas for it every time only does so in every second block (`parametersFirst`).
     function elect(bytes32 origin) external onlySystem locked returns (uint8 outcome) {
+        outcome = _elect(origin);
+        if (
+            outcome != VRC.ELECT_RESERVED && VRLayout.load().pending.parameters != 0
+                && gasleft() > PARAMETERS_CHECK_GAS
+                && _electParameters(origin) == VRC.ELECT_RESERVED
+        ) outcome = VRC.ELECT_RESERVED;
+    }
+
+    function _electParameters(bytes32 origin) private returns (uint8) {
+        return abi.decode(
+            _delegate(
+                REPAIR_FACET,
+                REPAIR_FACET_HASH,
+                abi.encodeCall(VRRepairFacetPos.electParameters, (origin))
+            ),
+            (uint8)
+        );
+    }
+
+    function _elect(bytes32 origin) private returns (uint8 outcome) {
         VRLayout.VRStorage storage $ = VRLayout.load();
         IVRRecordSource seal = IVRRecordSource(VRC.SEAL_REGISTRY);
         uint64 p = seal.progress();
@@ -437,6 +474,11 @@ contract ValidatorRegistryPos is VRSharedPos {
             if (path < 2) return path;
         } else {
             $.watch.cachedProgress = p;
+            if ($.pending.parametersFirst) {
+                outcome = _electParameters(origin);
+                // Also after a failure the block is over: its gas may be missing for the ordinary election.
+                if (outcome != VRC.ELECT_NOT_DUE) return outcome;
+            }
             if ($.status.health == VRC.INCONSISTENT) return VRC.ELECT_DISABLED;
             if ($.status.recordCursor != seal.recordCount()) return VRC.ELECT_DISABLED;
             _delegate(REPAIR_FACET, REPAIR_FACET_HASH, abi.encodeCall(VRRepairFacetPos.watch, (p)));
@@ -447,9 +489,7 @@ contract ValidatorRegistryPos is VRSharedPos {
         if (h == VRC.FAULTED || h == VRC.STALLED) {
             if (_standingCustody() != address(0)) {
                 (bool repaired, bool shortNative) = _contained(
-                    STEP_ELECT,
-                    _inner(CAP_ELECT) + NATIVE_VR_GAS + _qualityWrites(),
-                    abi.encodeCall(this.stepNative, (origin, p))
+                    STEP_ELECT, _nativeBudget(), abi.encodeCall(this.stepNative, (origin, p))
                 );
                 if (shortNative) revert BudgetShort(STEP_ELECT);
                 outcome = repaired ? uint8(_tload(RESULT_SLOT)) : VRC.ELECT_NO_CANDIDATE;
@@ -480,12 +520,6 @@ contract ValidatorRegistryPos is VRSharedPos {
                 Quality.state().attempt.ucTime = t;
             }
         }
-    }
-
-    // Native and other-module results write two cold seat arrays and a policy
-    // snapshot at publication. Service already wrote these at reservation.
-    function _qualityWrites() private view returns (uint256) {
-        return Quality.enabled() ? 11_000_000 : 0;
     }
 
     function _electModule(bytes32 origin, uint64 p, uint64 t) private returns (uint8) {

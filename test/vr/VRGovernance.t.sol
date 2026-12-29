@@ -118,7 +118,7 @@ contract VRGovernanceTest is VRBase {
         vm.prank(governor);
         vr.cancel(1);
         _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(5)));
-        for (uint256 i = 0; i < 28; ++i) {
+        for (uint256 i = 0; i < 26; ++i) {
             _queue(VRC.K_COMMITTEE_LIMITS, _limitsPayload(1, 5, 16));
         }
         _refused(VRC.K_COMMITTEE_LIMITS, _limitsPayload(1, 5, 16), VRChanges.TOO_MANY_PENDING);

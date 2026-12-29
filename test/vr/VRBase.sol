@@ -3,6 +3,7 @@ pragma solidity 0.8.37;
 
 import {NodeIdText} from "./NodeIdText.sol";
 import {Test, Vm} from "forge-std/Test.sol";
+import {Timing} from "../../src/vr/Pace.sol";
 import {ValidatorRegistry} from "../../src/vr/ValidatorRegistry.sol";
 import {VRGovernanceFacet} from "../../src/vr/VRGovernanceFacet.sol";
 import {VRRepairFacet} from "../../src/vr/VRRepairFacet.sol";
@@ -126,6 +127,7 @@ abstract contract VRBase is Test {
         g.maxM = 4;
         g.distNum = 1;
         g.distDen = 2;
+        g.timing = Timing(800, 500, 10_000, 18_000);
         g.identities = new ValidatorRegistry.GenesisIdentity[](n);
         for (uint256 i = 0; i < n; ++i) {
             Keys memory k = _freshKeys();
@@ -283,6 +285,14 @@ abstract contract VRBase is Test {
 
     function _limitsPayload(uint32 a, uint32 b, uint32 c) internal pure returns (bytes memory) {
         return abi.encode(a, b, c);
+    }
+
+    function _timingPayload(uint64 rootRound, uint64 earlyEnd, uint64 blockInterval, uint64 t2)
+        internal
+        pure
+        returns (bytes memory)
+    {
+        return abi.encode(uint32(1), rootRound, earlyEnd, blockInterval, t2);
     }
 
     // ---- outputs ----

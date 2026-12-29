@@ -74,7 +74,8 @@ contract PoaGasTest is PoaBase {
         );
     }
 
-    function test_gasElectSearchBound() public {
+    /// @dev Sixteen members with staged bindings, two joiners and four removals, and a continuity budget that no trial passes.
+    function _fruitlessSearch(bool record) private returns (uint64 change) {
         contMaxM = 1;
         contDistNum = 1;
         contDistDen = 100;
@@ -88,12 +89,35 @@ contract PoaGasTest is PoaBase {
         for (uint256 i = 0; i < 4; ++i) {
             _queue(VRC.K_FORCE_REMOVE, abi.encode(fr[i]));
         }
+        if (record) {
+            change = _queue(VRC.K_SET_PARAMETERS, _timingPayload(800, 400, 10_000, 18_000));
+        }
         _passDelays();
         uint64[] memory p = vr.pendingChanges();
         for (uint256 i = 0; i < p.length; ++i) {
             vr.execute(p[i]);
         }
         _advance(VRC.MIN_EPOCH_GAP, 1);
+    }
+
+    /// The search takes so much of the call's gas in every block that the record has its turn before it in the next one.
+    function test_recordBesideAFruitlessSearch() public {
+        uint64 id = _fruitlessSearch(true);
+        assertEq(vr.change(id).state, VRC.CH_SCHEDULED);
+        for (uint256 i = 0; i < 2; ++i) {
+            _cool();
+            vm.prank(VRC.SYSTEM_CALLER);
+            uint8 outcome = vr.elect{gas: 9_900_000}(keccak256(abi.encode("origin", i)));
+            assertEq(outcome, i == 0 ? VRC.ELECT_NO_CANDIDATE : VRC.ELECT_RESERVED);
+            _advance(1, 1);
+        }
+        assertEq(vr.health(), VRC.HEALTHY);
+        assertEq(vr.change(id).boundTo, vr.openOutput());
+        assertEq(poa.queue().length, 2, "the joiners still wait");
+    }
+
+    function test_gasElectSearchBound() public {
+        _fruitlessSearch(false);
         bytes memory ctx = _ctx(0, uint16((1 << 2) | (1 << 5) | (1 << 8) | (1 << 11)));
         _cool();
         vm.prank(VR_ADDR);
@@ -230,7 +254,8 @@ contract PoaGasTest is PoaBase {
 
     function test_gasAttachAndGovernance() public {
         _setUpPoa(16, 1, 16, 16);
-        _admitBatch(31, false);
+        _admitBatch(16, false);
+        _admitBatch(15, false);
         uint64 id = _registerNew();
         _submit(id);
         _cool();

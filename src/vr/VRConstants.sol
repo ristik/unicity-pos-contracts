@@ -31,6 +31,7 @@ library VRC {
     uint64 internal constant DELAY_ROUNDS = 2_000;
     uint64 internal constant DELAY_SECONDS = 3_600;
     uint256 internal constant MAX_PENDING_CHANGES = 32;
+    uint256 internal constant MAX_PENDING_PARAMETERS = 2; // of the 32, kept for SetParameters
     uint256 internal constant MAX_BOUND_ROOT_SIDE = 8;
     uint256 internal constant MAX_BOUND_TOTAL = 16;
     uint256 internal constant MAX_BOUND_PAYLOAD = 64 * 1024;
@@ -44,6 +45,7 @@ library VRC {
     uint256 internal constant ELASTICITY = 2;
     uint8 internal constant NO_HOLDER = 0xff;
     uint256 internal constant ATTACH_CONTEXT_VERSION = 1;
+    uint256 internal constant PARAMETERS_VERSION = 1;
 
     // ---- return caps, ABI envelope included (schema 1, 5) ----
     uint256 internal constant MAX_RET_ELECT = 160;
@@ -102,6 +104,7 @@ library VRC {
     uint8 internal constant K_UPDATE_PARTITION = 8;
     uint8 internal constant K_SCHEDULE_ACTIVATION = 9;
     uint8 internal constant K_FORCE_REMOVE = 10;
+    uint8 internal constant K_SET_PARAMETERS = 11;
     uint8 internal constant CH_NONE = 0;
     uint8 internal constant CH_QUEUED = 1;
     uint8 internal constant CH_SCHEDULED = 2;
@@ -118,6 +121,8 @@ library VRC {
     uint8 internal constant R_ACTION_FAILED = 19;
     uint8 internal constant R_NOT_ACTIVE = 20;
     uint8 internal constant R_HOLDER_CEILING = 21;
+    uint8 internal constant R_SUPERSEDED = 22; // a later record was scheduled
+    uint8 internal constant R_STEP = 23; // the record cannot follow the current one on a running network
 
     // ---- activation states (schema 3.2) ----
     uint8 internal constant ACT_ACTIVE = 1;
@@ -134,6 +139,12 @@ library VRC {
     uint8 internal constant REC_OUTPUT_REJECTED = 7;
     uint8 internal constant REC_HOLDER_RETIREMENT = 8;
     uint8 internal constant REC_POP_MISSED = 9;
+
+    /// @dev Whether a scheduled change of this kind waits for an election result. A ModuleAction runs at once, and SetParameters has a
+    /// result of its own.
+    function electionWork(uint8 kind) internal pure returns (bool) {
+        return kind != K_MODULE_ACTION && kind != K_SET_PARAMETERS;
+    }
 
     function rootSide(uint8 kind) internal pure returns (bool) {
         return kind == K_REPLACE_AGGREGATOR || kind == K_ADD_PARTITION || kind == K_UPDATE_PARTITION

@@ -390,6 +390,11 @@ contract QualityRegistryTest is QualityRegistryBase {
             vm.prank(MULTISIG);
             if (i <= 4) {
                 vr.queue(VRC.K_FORCE_REMOVE, abi.encode(mixed ? i + 4 : i));
+            } else if (i > 30) {
+                vr.queue(
+                    VRC.K_SET_PARAMETERS,
+                    abi.encode(uint32(1), uint64(800), 460 - 2 * i, uint64(10_000), uint64(18_000))
+                );
             } else {
                 vr.queue(
                     VRC.K_UPDATE_PARTITION,
@@ -403,7 +408,8 @@ contract QualityRegistryTest is QualityRegistryBase {
             }
         }
         _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
-        for (uint64 i = 1; i <= 32; ++i) {
+        // Only one SetParameters can be Scheduled, so the last stays Queued.
+        for (uint64 i = 1; i <= 31; ++i) {
             vr.execute(i);
         }
         assertEq(vr.pendingChanges().length, 32);

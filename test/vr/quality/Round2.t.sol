@@ -2,10 +2,10 @@
 pragma solidity 0.8.37;
 
 import {QualityRegistryBase} from "./QualityRegistry.t.sol";
-import {RecordKind} from "../../../src/p85/P85Types.sol";
+import {RecordKind, RecoveryAckData} from "../../../src/p85/P85Types.sol";
 import {Member} from "../../../src/vr/VRTypes.sol";
 import {VRC} from "../../../src/vr/VRConstants.sol";
-import {Gate, QualityEvidence} from "../../../src/p85/quality/QualityTypes.sol";
+import {Gate, QualityEvidence, Seat} from "../../../src/p85/quality/QualityTypes.sol";
 
 abstract contract R2 is QualityRegistryBase {
     mapping(uint64 => bool) poor;
@@ -69,6 +69,50 @@ abstract contract R2 is QualityRegistryBase {
         while (vr.recordCursor() != roots.recordCount()) _vrApply(1);
         assertEq(_state(rid), VRC.OUT_ACKNOWLEDGED);
         (, uint64 root, uint64 shard,,) = quality.qualityAssignment();
+        Member[] memory roster = vr.committee();
+        bytes[] memory keys = new bytes[](roster.length);
+        uint64[] memory votes = new uint64[](roster.length);
+        for (uint256 i; i < roster.length; ++i) {
+            keys[i] = vr.identity(roster[i].id).current.rootKey;
+            votes[i] = roster[i].weight;
+        }
+        roots.installEpoch(root, 1, false, 0, 1, 0, keys, votes);
+        roots.prepareQuality(ORIGIN, root, shard);
+    }
+
+    /// @dev The root returns to the acknowledged committee, and the mocked root installs it again.
+    function _exactReturn(bytes32 rid) internal {
+        (,,,, Seat[] memory before) = quality.qualityAssignment();
+        _advance(10, 10);
+        lastH = 150 + progress;
+        pushRecord(
+            RecordKind.Closure, closureData(custody.lastAckedAssignment(), lastH, "incumbent")
+        );
+        pushRecord(
+            RecordKind.Closure, closureData(election.result(rid).assignmentID, lastH, "primary")
+        );
+        pushRecord(
+            RecordKind.RecoveryAck,
+            abi.encode(
+                RecoveryAckData(
+                    rid,
+                    keccak256(abi.encode("returned", rid)),
+                    progress + 5,
+                    progress + 6,
+                    lastH,
+                    160 + progress,
+                    161 + progress,
+                    3,
+                    3
+                )
+            )
+        );
+        _boundaryRecord(rid, true);
+        while (vr.recordCursor() != roots.recordCount()) _vrApply(1);
+        assertEq(_state(rid), VRC.OUT_RECOVERED);
+        assertEq(vr.health(), VRC.HEALTHY);
+        (, uint64 root, uint64 shard,, Seat[] memory carried) = quality.qualityAssignment();
+        assertEq(abi.encode(before), abi.encode(carried));
         Member[] memory roster = vr.committee();
         bytes[] memory keys = new bytes[](roster.length);
         uint64[] memory votes = new uint64[](roster.length);

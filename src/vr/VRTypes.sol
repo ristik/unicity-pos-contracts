@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.37;
 
+import {Timing} from "./Pace.sol";
+
 /// @notice A registration or binding proposal (design section 3.1). Both keys sign its digest (schema section 4.6).
 struct Registration {
     string rootNodeID; // libp2p peer id, 1..128 bytes
@@ -128,7 +130,7 @@ struct ConfigView {
     uint64 delayRounds;
     uint64 delaySeconds;
     uint64 knownRootEpoch;
-    uint64 epochStartProgress;
+    uint64 epochStartProgress; // progress of the last Ack or RecoveryAck record: the next result waits MIN_EPOCH_GAP from it
     uint64 maxGas; // the generation's fixed fee-profile fields
     uint64 systemGas;
     uint64 continuityMaxM;
@@ -252,6 +254,7 @@ interface IVRSteps {
     function stepAdoption(address module, uint256 cap, bytes calldata ctx) external;
     function stepElect(bytes calldata ctx) external;
     function stepPublish(bytes32 rid) external;
+    function stepParameters(bytes32 origin) external;
 }
 
 /// @notice The complete external ABI of the VR account (core plus facets).
@@ -267,4 +270,8 @@ interface IVR is IValidatorRegistry, IVRSteps {
         view
         returns (uint64[] memory changeIds, uint64[] memory targets, uint64[] memory scheduledAt);
     function bindingOf(uint64 id, bool staged) external view returns (Member memory);
+    function parameters()
+        external
+        view
+        returns (Timing memory timing, uint32 version, uint64 changeId, uint64 firstBlock);
 }

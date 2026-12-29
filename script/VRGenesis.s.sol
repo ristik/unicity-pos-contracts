@@ -8,6 +8,7 @@ import {QualityActionFacet} from "../src/vr/QualityActionFacet.sol";
 import {QualityHistoryFacet} from "../src/vr/QualityHistoryFacet.sol";
 import {Script} from "forge-std/Script.sol";
 import {ValidatorRegistry} from "../src/vr/ValidatorRegistry.sol";
+import {Timing} from "../src/vr/Pace.sol";
 import {FoundationMultisig} from "../src/vr/FoundationMultisig.sol";
 import {PoaElection} from "../src/vr/poa/PoaElection.sol";
 import {PoaComposerEngine} from "../src/vr/poa/PoaComposer.sol";
@@ -196,7 +197,7 @@ contract VRGenesis is Script {
 
     function _genesis(string memory json)
         internal
-        pure
+        view
         returns (ValidatorRegistry.Genesis memory g)
     {
         g.network = vm.parseJsonBytes32(json, ".network");
@@ -219,6 +220,16 @@ contract VRGenesis is Script {
         g.maxM = uint64(vm.parseJsonUint(json, ".continuity.maxM"));
         g.distNum = uint64(vm.parseJsonUint(json, ".continuity.distNum"));
         g.distDen = uint64(vm.parseJsonUint(json, ".continuity.distDen"));
+        // whole milliseconds; without the object the generation's timing values cannot be changed
+        if (vm.keyExistsJson(json, ".timing")) {
+            g.timing = Timing(
+                uint64(vm.parseJsonUint(json, ".timing.rootRound")),
+                uint64(vm.parseJsonUint(json, ".timing.earlyEnd")),
+                uint64(vm.parseJsonUint(json, ".timing.blockInterval")),
+                uint64(vm.parseJsonUint(json, ".timing.t2"))
+            );
+            require(g.timing.t2 != 0, "VR genesis: timing");
+        }
         uint256 n = vm.parseJsonUint(json, ".identityCount");
         g.identities = new ValidatorRegistry.GenesisIdentity[](n);
         for (uint256 i; i < n; ++i) {

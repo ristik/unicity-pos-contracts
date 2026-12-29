@@ -8,6 +8,7 @@ import {Limits} from "../../../src/p85/P85Types.sol";
 import {NodeIdText} from "../NodeIdText.sol";
 import {P85Flow} from "../../p85/P85Flow.sol";
 import {MockRootRecords} from "../../p85/MockRootRecords.sol";
+import {Timing} from "../../../src/vr/Pace.sol";
 import {ValidatorRegistry} from "../../../src/vr/ValidatorRegistry.sol";
 import {VRGovernanceFacetPos} from "../../../src/vr/pos/build/VRGovernanceFacetPos.sol";
 import {VRRepairFacetPos} from "../../../src/vr/pos/build/VRRepairFacetPos.sol";
@@ -127,6 +128,7 @@ abstract contract PosBase is P85Flow {
         g.maxM = p.maxM;
         g.distNum = p.distNum;
         g.distDen = p.distDen;
+        g.timing = Timing(800, 500, 10_000, 18_000);
         g.identities = new ValidatorRegistry.GenesisIdentity[](_initialCount());
         for (uint256 i; i < _initialCount(); ++i) {
             g.identities[i].owner = vm.addr(ownerPk(i));

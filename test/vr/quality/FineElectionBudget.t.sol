@@ -52,6 +52,13 @@ abstract contract FineElectionBudget is R2 {
         _raiseAndBid([uint16(125), 140, 150, 105], false);
         for (uint64 i = 1; i <= 32; ++i) {
             vm.prank(MULTISIG);
+            if (i > 30) {
+                vr.queue(
+                    VRC.K_SET_PARAMETERS,
+                    abi.encode(uint32(1), uint64(800), 460 - 2 * i, uint64(10_000), uint64(18_000))
+                );
+                continue;
+            }
             vr.queue(
                 VRC.K_UPDATE_PARTITION,
                 abi.encode(
@@ -63,7 +70,8 @@ abstract contract FineElectionBudget is R2 {
             );
         }
         _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
-        for (uint64 i = 1; i <= 32; ++i) {
+        // Only one SetParameters can be Scheduled, so the last stays Queued.
+        for (uint64 i = 1; i <= 31; ++i) {
             vr.execute(i);
         }
         _electCold(true, healthy);

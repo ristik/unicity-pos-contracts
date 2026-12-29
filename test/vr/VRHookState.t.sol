@@ -1325,12 +1325,14 @@ contract VRHookStateTest is PoaBase {
         );
     }
 
-    /// @dev Fills the pending queue to 32 with changes that stay unbound: sixteen UpdatePartitions on distinct partitions queued and
+    /// @dev Fills the pending queue to 32 with changes that stay unbound: fourteen UpdatePartitions on distinct partitions and two SetParameters, queued and
     /// executed (due) after the scenario's own sixteen, which have already taken the bound set (root-side cap 8, total cap 16).
     function _occupyPending() internal {
         if (!isPos) return;
         uint64[] memory ids = new uint64[](16);
-        for (uint256 i = 0; i < 16; ++i) {
+        ids[14] = _queue(VRC.K_SET_PARAMETERS, _timingPayload(800, 400, 10_000, 18_000));
+        ids[15] = _queue(VRC.K_SET_PARAMETERS, _timingPayload(800, 300, 10_000, 18_000));
+        for (uint256 i = 0; i < 14; ++i) {
             ids[i] = _queue(
                 VRC.K_UPDATE_PARTITION,
                 abi.encode(
@@ -1342,7 +1344,8 @@ contract VRHookStateTest is PoaBase {
             );
         }
         _passDelays();
-        for (uint256 i = 0; i < 16; ++i) {
+        // Only one SetParameters can be Scheduled, so the last stays Queued.
+        for (uint256 i = 0; i < 15; ++i) {
             vr.execute(ids[i]);
         }
         assertEq(vr.pendingChanges().length, 32, "the pending queue is full");
@@ -1664,11 +1667,11 @@ contract VRHookStateTest is PoaBase {
         );
     }
 
-    /// @dev The custody repair scenarios' queue at its legal maximum: MAX_PENDING_CHANGES (32) Scheduled changes, every one of them
+    /// @dev The custody repair scenarios' queue at its legal maximum: MAX_PENDING_CHANGES (32) changes, every one of them
     /// scanned by the candidate search and the binding. Four ForceRemoves of members 3, 7, 11 and 15 (MAX_PENDING_FORCE) come first;
     /// then the sixteen largest-payload changes of _bindSixteenMax (MAX_BOUND_TOTAL, 64 KiB, 8 root-side), which the native output
-    /// binds as far as the root-side and total bounds let it after the ForceRemoves it performs; then twelve UpdatePartitions on
-    /// distinct partitions that no selection can still take.
+    /// binds as far as the root-side and total bounds let it after the ForceRemoves it performs; then ten UpdatePartitions on
+    /// distinct partitions that no selection can still take, and the two SetParameters that never bind with others.
     function _nativeQueueFull() internal {
         for (uint64 i = 0; i < 4; ++i) {
             _queue(VRC.K_FORCE_REMOVE, abi.encode(uint64(3 + 4 * i)));
@@ -1682,11 +1685,13 @@ contract VRHookStateTest is PoaBase {
         _executeFull(extra);
     }
 
-    /// @dev Queues twelve UpdatePartitions on distinct partitions after _bindSixteenMax's sixteen: once Scheduled no selection can
-    /// still take them (the 16-change and 8-root-side bounds are full), and the pending queue is full.
+    /// @dev Queues ten UpdatePartitions on distinct partitions after _bindSixteenMax's sixteen: once Scheduled no selection can
+    /// still take them (the 16-change and 8-root-side bounds are full). Two SetParameters fill the pending queue.
     function _queueUnbindable() internal returns (uint64[] memory extra) {
         extra = new uint64[](12);
-        for (uint256 i = 0; i < 12; ++i) {
+        extra[10] = _queue(VRC.K_SET_PARAMETERS, _timingPayload(800, 400, 10_000, 18_000));
+        extra[11] = _queue(VRC.K_SET_PARAMETERS, _timingPayload(800, 300, 10_000, 18_000));
+        for (uint256 i = 0; i < 10; ++i) {
             extra[i] = _queue(
                 VRC.K_UPDATE_PARTITION,
                 abi.encode(
@@ -1700,7 +1705,8 @@ contract VRHookStateTest is PoaBase {
     }
 
     function _executeFull(uint64[] memory extra) internal {
-        for (uint256 i = 0; i < extra.length; ++i) {
+        // The two SetParameters stay Queued: a Scheduled one would take the block of the module failure that starts a repair.
+        for (uint256 i = 0; i + 2 < extra.length; ++i) {
             vr.execute(extra[i]);
         }
         assertEq(vr.pendingChanges().length, VRC.MAX_PENDING_CHANGES, "the pending queue is full");
