@@ -3,6 +3,7 @@ pragma solidity 0.8.37;
 
 import {Test} from "forge-std/Test.sol";
 import {R2} from "./Round2.t.sol";
+import {IStakeCustody} from "../../../src/p85/IP85.sol";
 import {Service} from "../../../src/p85/quality/Service.sol";
 import {VRC} from "../../../src/vr/VRConstants.sol";
 import {VRChanges} from "../../../src/vr/VRChanges.sol";
@@ -207,6 +208,43 @@ contract StakeChangeTest is StakeValuesBase {
         _refused(100, 40970, VRChanges.STAKE_VALUES);
         _refused(type(uint128).max / UCT + 1, 200, VRChanges.NARROW);
         _queue(100, 40960);
+    }
+
+    function _switchPayload(address holder) private returns (bytes memory) {
+        address next = makeAddr("next module");
+        vm.etch(next, ADAPTER.code);
+        vm.etch(holder, address(custody).code);
+        vm.mockCall(
+            next, abi.encodeCall(adapter.liabilityHolder, ()), abi.encode(holder, holder.codehash)
+        );
+        return abi.encode(next, next.codehash, bytes(""));
+    }
+
+    function test_refuseAnotherBondUnitAtQueue() public {
+        address holder = makeAddr("next custody");
+        bytes memory payload = _switchPayload(holder);
+        vm.mockCall(holder, abi.encodeCall(IStakeCustody.bondUnit, ()), abi.encode(20 * UCT));
+        vm.prank(MULTISIG);
+        vm.expectRevert(abi.encodeWithSelector(VRShared.QueueRefused.selector, VRChanges.BAD_METADATA));
+        vr.queue(VRC.K_SET_MODULE, payload);
+    }
+
+    function test_recheckBondUnitAtActivation() public {
+        address holder = makeAddr("next custody");
+        bytes memory payload = _switchPayload(holder);
+        vm.mockCall(holder, abi.encodeCall(IStakeCustody.bondUnit, ()), abi.encode(10 * UCT));
+        vm.prank(MULTISIG);
+        uint64 id = vr.queue(VRC.K_SET_MODULE, payload);
+        _advance(VRC.DELAY_ROUNDS, VRC.DELAY_SECONDS);
+        vr.execute(id);
+        bytes32 rid = _bound(id);
+        vm.mockCall(holder, abi.encodeCall(IStakeCustody.bondUnit, ()), abi.encode(20 * UCT));
+        _ackR2(rid);
+        assertEq(vr.change(id).state, VRC.CH_REJECTED);
+        assertEq(vr.change(id).rejectReason, VRC.R_HOLDER_MISMATCH);
+        assertEq(vr.activeModule().module, ADAPTER);
+        assertEq(quality.qualityPolicy().bondUnit, 10 * UCT);
+        assertEq(vr.health(), VRC.HEALTHY);
     }
 }
 

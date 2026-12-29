@@ -117,7 +117,8 @@ contract QualityGateFacet is VRShared {
             p.gapOffset = 4;
             p.maxOffers = 20;
             p.maxLots = 1;
-            p.bondUnit = IStakeCustody(s.custody).bondUnit();
+            if (s.fixedBondUnit == 0) s.fixedBondUnit = IStakeCustody(s.custody).bondUnit();
+            p.bondUnit = s.fixedBondUnit;
             if (p.minBond == 0) {
                 p.minBond = IStakeCustody(s.custody).minBond();
                 // Only compact governed custody uses the stake ceiling.

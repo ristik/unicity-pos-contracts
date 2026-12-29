@@ -251,6 +251,8 @@ library Quality {
         bool retryService;
         uint16 moved;
         uint16 evaluatedExclusions;
+        // The first PoS unit survives a switch to a module without stakes.
+        uint128 fixedBondUnit;
     }
 
     function state() internal pure returns (State storage s) {

@@ -115,6 +115,7 @@ contract VRGovernanceFacetPos is VRSharedPos {
                 address(uint160(VRChanges.field(payload, 0))), bytes32(VRChanges.field(payload, 1))
             );
             if (me != 0) revert QueueRefused(me);
+            if (!_matchesBondUnit(meta)) revert QueueRefused(VRChanges.BAD_METADATA);
             $.changeModule[$.counters.nextChangeId] = meta;
             $.changeEmergency[$.counters.nextChangeId] =
                 VRLayout.ElectionClock(meta.maxElectionInterval, meta.maxElectionSeconds, 0);

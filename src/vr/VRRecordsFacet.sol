@@ -454,6 +454,7 @@ contract VRRecordsFacet is VRShared {
                 idx = $.status.holderCount;
             }
         }
+        if (reason == 0 && !_matchesBondUnit(meta)) reason = VRC.R_HOLDER_MISMATCH;
         if (reason != 0) {
             _terminate(changeId, VRC.CH_REJECTED, reason);
             emit ChangeReleased(changeId, $.changes[changeId].boundTo, VRC.CH_REJECTED, reason);

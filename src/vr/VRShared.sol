@@ -15,6 +15,7 @@ import {StandingConsent} from "./StandingConsent.sol";
 import {Member, Registration, IElectionModule, IVRSteps, IVRRecordSource} from "./VRTypes.sol";
 import {Quantize} from "../p85/Quantize.sol";
 import {Continuity} from "../p85/Continuity.sol";
+import {IStakeCustody} from "../p85/IP85.sol";
 
 /// @title VRShared
 /// @notice The ValidatorRegistry's shared state machine pieces: errors, events, constants, the lock, the outer containment layer and
@@ -663,6 +664,18 @@ abstract contract VRShared {
             }
         }
         return (0, m);
+    }
+
+    /// @dev Only a quality module with stakes needs a custody bond unit.
+    function _matchesBondUnit(VRLayout.ModuleCache memory meta) internal view returns (bool) {
+        if (meta.maxElectionSeconds == 0 || !Quality.enabled()) return true;
+        uint128 unit = Quality.state().fixedBondUnit;
+        if (unit == 0) return true;
+        uint16[8] memory bits;
+        bits[0] = 128;
+        (bool ok, uint256[8] memory words) =
+            _getter(meta.liabilityHolder, IStakeCustody.bondUnit.selector, 1, bits);
+        return ok && words[0] == unit;
     }
 
     /// @dev One metadata getter: a 50,000-gas staticcall whose return is refused above 32 x 8 bytes before any copy.
