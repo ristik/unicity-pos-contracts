@@ -65,6 +65,8 @@ contract VRRepairFacet is VRShared {
             return VRC.ELECT_NOT_DUE;
         }
         if (Quality.enabled()) {
+            // The gate of this block admits no result.
+            if (Quality.state().gate.path == 0) return VRC.ELECT_NOT_DUE;
             QualityStatus memory status = IQuality(address(this)).qualityStatus();
             if (!status.caughtUp || !status.acknowledged) return VRC.ELECT_NOT_DUE;
         }
